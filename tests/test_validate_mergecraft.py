@@ -84,6 +84,17 @@ class CheckedInMergecraftReleaseTests(unittest.TestCase):
         plugin = VALIDATE_MERGECRAFT.locate_plugin(REPO_ROOT)
         VALIDATE_MERGECRAFT.validate_content_lock(REPO_ROOT, plugin)
 
+    def test_checked_in_tree_validates_apart_from_retained_evidence(self) -> None:
+        # Fixtures restore retained evidence inputs, so check the live tree here.
+        with contextlib.redirect_stdout(io.StringIO()):
+            VALIDATE_MERGECRAFT.validate(
+                REPO_ROOT,
+                check_markdown_evidence=False,
+                check_relation_evidence=False,
+                emit_success=False,
+            )
+            VALIDATE_MERGECRAFT.validate(REPO_ROOT, source_stage=True, emit_success=False)
+
 
 class ValidateMergecraftTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -113,6 +124,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         shutil.copy2(REPO_ROOT / CONTENT_LOCK, self.repo / CONTENT_LOCK)
         self.plugin = self.repo / PLUGIN
         self.retirement_ledger = self.repo / RETIREMENT_LEDGER
+        self.restore_retained_evidence_inputs()
         self.construct_relation_evidence()
         VALIDATE_MERGECRAFT.write_content_lock(self.repo, self.plugin)
 
@@ -127,6 +139,22 @@ class ValidateMergecraftTests(unittest.TestCase):
             check=False,
             timeout=30,
         )
+
+    def restore_retained_evidence_inputs(self) -> None:
+        # Start each test from the inputs the checked-in evidence was graded on,
+        # so a release-pending source change in the repository does not leave
+        # every fixture with stale evidence.
+        for relative, source_root in (
+            (RELATION_EVIDENCE, self.repo),
+            (MARKDOWN_EVIDENCE, self.repo / MARKDOWN_EVIDENCE.parent),
+        ):
+            pending = self.repo / relative / "release-pending.json"
+            if not pending.exists():
+                continue
+            retained = json.loads(pending.read_bytes())["retained_inputs"]
+            for path, content in retained.items():
+                (source_root / path).write_bytes(content.encode("utf-8"))
+            pending.unlink()
 
     def construct_relation_evidence(
         self,
@@ -1786,8 +1814,10 @@ class ValidateMergecraftTests(unittest.TestCase):
                 changed_input.write_bytes(before_input)
 
     def test_markdown_authoring_eval_corpus_has_a_blind_executor_boundary(self) -> None:
-        VALIDATE_MERGECRAFT.validate_markdown_authoring_eval_corpus(self.plugin)
-        eval_root = self.plugin / "skills" / MARKDOWN_AUTHORING_SKILL / "evals"
+        # Check the live corpus: setUp may restore retained inputs in the copy.
+        plugin = REPO_ROOT / PLUGIN
+        VALIDATE_MERGECRAFT.validate_markdown_authoring_eval_corpus(plugin)
+        eval_root = plugin / "skills" / MARKDOWN_AUTHORING_SKILL / "evals"
         delivery = json.loads((eval_root / "delivery.json").read_text())
         document = json.loads((eval_root / "evals.json").read_text())
 
@@ -1799,10 +1829,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         self.assertNotIn("expectations", delivery["executor"]["inputs"])
         for item in document["evals"]:
             fixture = (
-                self.plugin
-                / "skills"
-                / MARKDOWN_AUTHORING_SKILL
-                / item["fixture_paths"][0]
+                plugin / "skills" / MARKDOWN_AUTHORING_SKILL / item["fixture_paths"][0]
             )
             self.assertTrue(fixture.is_file())
             self.assertFalse(

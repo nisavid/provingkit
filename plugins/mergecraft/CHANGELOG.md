@@ -5,6 +5,12 @@
 - Add `configuring-repositories` for GitHub repository creation, assessment,
   contextual defaults, authorized focused changes, and project-specific CI
   hardening, with native-tool application and explicit evidence boundaries.
+- Never post `@coderabbitai approve` or a top-level `@coderabbitai resolve`,
+  and judge whether CodeRabbit reviewed the head from its own reports for that
+  head rather than a passing check. Request `@coderabbitai review` only for an
+  unreviewed head, `@coderabbitai full review` only to clear a stale
+  changes-requested review that no open thread supports, and count a Greptile
+  approval as the hosted review when CodeRabbit has not reviewed the head.
 
 ## Historical source changes (mistakenly labeled 1.0.0)
 
