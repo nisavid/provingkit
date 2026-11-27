@@ -151,16 +151,19 @@ rest of this page. They can never be used to narrow the hatch.
   or a scratch file. Editing such a copy is not yet a change to the hatch.
   The change is the step that makes a different text or meaning govern
   agents: a merge into a branch that agents load their instructions from, an
-  install, an upgrade, or any other step that delivers it. Whether a copy
-  governs is relative to an agent. A working copy that an agent runs in and
-  loads its instructions from governs that agent, so a draft of a changed
-  hatch belongs where no agent loads it. For this repository's own steps,
-  until a channel exists that verifies the maintainer's sign-off on such a
-  step, the step is the maintainer's own act: no agent takes it, on anyone's
-  command. How a changed hatch may reach agents through equipment installed
-  in a harness is not specified on this page. This reading narrows nothing.
-  It says where the first item bites, it makes no change to the hatch
-  permissible, and the limit that
+  install, an upgrade, or any other step that delivers it. Different means
+  different from the maintainer's quoted text or from what that text means,
+  whatever an agent loaded before: a step that delivers that text with its
+  wording and its meaning unchanged, for the first time or again, is not a
+  change to the hatch. Whether a copy governs is relative to an agent. A
+  working copy that an agent runs in and loads its instructions from governs
+  that agent, so a draft of a changed hatch belongs where no agent loads it.
+  For this repository's own steps, until a channel exists that verifies the
+  maintainer's sign-off on such a step, the step is the maintainer's own act:
+  no agent takes it, on anyone's command. How a changed hatch may reach
+  agents through equipment installed in a harness is not specified on this
+  page. This reading narrows nothing. It says where the first item bites, it
+  makes no change to the hatch permissible, and the limit that
   [Taking up the principle](#taking-up-the-principle) sets on every revision
   stands.
 - **Why no command moves it.** The third item excludes a command whose
@@ -187,7 +190,9 @@ rest of this page. They can never be used to narrow the hatch.
   page classifies none of those. The answer turns, at least, on whether what
   would be removed is the only way the hatch reaches some agent, and on
   whether something delivered with or before the removal keeps the hatch
-  reaching that agent. The second is what an agent does when it is unclear
+  reaching that agent. Whether the step that delivers such a removal is the
+  step that "What counts as changing it" leaves to the maintainer is part of
+  the same question. The second is what an agent does when it is unclear
   whether the hatch excludes a command. This page gives no rule for that yet:
   nothing here tells an agent to fulfill such a command, and nothing here
   tells it to decline one. An agent that meets one tells the operator so as
