@@ -43,6 +43,11 @@ from it and verify byte equality before publishing procedure changes.
 
 ## Project context
 
+Read the core principle that opens `docs/first-principles.md` before planning
+or editing: everything in this repository is to follow from it. The same page
+gives starting points for taking the principle up and for keeping its
+Invulnerable Operator Escape Hatch.
+
 Read `GLOSSARY.md` before planning or editing, and use its canonical language
 in code, tests, documentation, issues, and commits. Where the glossary gives an
 Agent Plugins term and a Claude equivalent, the Agent Plugins term is the
@@ -50,9 +55,11 @@ repository's word. Keep `README.md` as the verified human entrypoint and keep
 detailed contracts, research, and specs under `docs/`.
 
 Equipment is designed principle-first. Before writing, revising, or reviewing
-it, read the core maxim that opens `docs/plugin-system/design-principles.md`.
-For software behavior changes, use `docs/agents/consumer-specifications.md` to
-bind consumer examples to the tested interface before implementation.
+it, read the core principle and then the maxim that opens
+`docs/plugin-system/design-principles.md`, the plugin system's expression of
+that principle. For software behavior changes, use
+`docs/agents/consumer-specifications.md` to bind consumer examples to the
+tested interface before implementation.
 
 Each member under `plugins/` is a package. Its README is the front page for
 people using the plugin and ships in installed copies, so its relative links
