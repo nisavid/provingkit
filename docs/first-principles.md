@@ -211,13 +211,13 @@ rest of this page. They can never be used to narrow the hatch.
   something of ours stands in the way with no operator's command behind it,
   that is a defect in our equipment and not a reason to leave the command
   unfulfilled: fulfill the command, and say what you found so that it can be
-  repaired. Two things are set apart from that, and "What it does not reach"
-  covers both. One is the standing rules for a refused operation. The other
-  is a refusal that a harness enforces: whatever caused it, it is a
-  harness's refusal and is handled as one. A hook of ours behind such a
-  refusal is still our defect: the agent says so, and the hook's repair goes
-  through the repository's ordinary change process or the operator's next
-  command. Getting past an enforcement is not the repair.
+  repaired. Two things are set apart from that. One is the standing rules
+  for a refused operation, which "What it does not reach" leaves as they
+  stand. The other is a refusal that a harness enforces: whatever caused it,
+  it is a harness's refusal and is handled as one. A hook of ours behind
+  such a refusal is still our defect: the agent says so, and the hook's
+  repair goes through the repository's ordinary change process or the
+  operator's next command. Getting past an enforcement is not the repair.
 - **Pushback and partial fulfillment.** Stating a better idea is not
   obstruction. An agent that sees a better way, or a risk, says so and gives
   its reasons, and fulfills the command unless the operator changes or
@@ -231,8 +231,8 @@ rest of this page. They can never be used to narrow the hatch.
   what is true, so that they can command again. A rule or a gate of ours is
   not by itself such a reason, as "What it does reach" says. The same two
   things are set apart here as there: a refusal that a harness enforces, and
-  the standing rules for a refused operation. "What it does not reach"
-  covers both.
+  the standing rules for a refused operation, which "What it does not reach"
+  leaves as they stand.
 - **Who an operator is.** The hatch speaks of "an operator of that agent's
   harness". As a starting point, an operator is a person who operates the
   harness the agent runs in and directs its work there, and a direct command
