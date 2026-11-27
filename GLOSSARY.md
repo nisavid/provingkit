@@ -10,8 +10,7 @@ Provingkit is a coordinated Kit of agent plugins built around constraining vibes
 The statements the rest of Provingkit answers to, kept in `docs/first-principles.md`. That page holds the core principle and this project's account of where to begin with it; the account is a starting point, not a further principle.
 
 **Core principle**:
-The principle the maintainer declared on 2026-11-22, quoted at the head of the first principles. A statement that is core to one part of the project is that principle's expression for the part.
-_Avoid_: Core maxim, core rule (for any other statement)
+The principle the maintainer declared on 2026-11-22, quoted at the head of the first principles. The first principles also say how a statement that is called core to one part of the project relates to it.
 
 **Dynamically adaptive**:
 The property the core principle requires of software and systems. The first principles give a starting reading of it.
@@ -24,7 +23,7 @@ The fifth trait in the definition of *dynamically hyperadaptive*. Its conditions
 _Avoid_: Kill switch, override
 
 **Operator**:
-As a starting reading, a person who operates a harness and directs the agents in it. The first principles say more about who counts as an operator under the core principle.
+A term of the Invulnerable Operator Escape Hatch, which speaks of "an operator of that agent's harness". The first principles give a starting reading of who an operator is and of what counts as an operator's direct command.
 
 ### Packaging
 
