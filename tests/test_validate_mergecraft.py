@@ -983,6 +983,18 @@ class ValidateMergecraftTests(unittest.TestCase):
                 "native configured controls",
             ),
             (
+                "trigger null recorded session",
+                "native_and_trigger_runs",
+                trigger_id,
+                "native configured controls",
+            ),
+            (
+                "trigger empty recorded session",
+                "native_and_trigger_runs",
+                trigger_id,
+                "native configured controls",
+            ),
+            (
                 "multiple behavior models",
                 "behavior_runs",
                 behavior_id,
@@ -1010,6 +1022,10 @@ class ValidateMergecraftTests(unittest.TestCase):
                     argv[argv.index("--session-id") + 1] = "--"
                 elif case == "trigger empty session operand":
                     argv[argv.index("--session-id") + 1] = ""
+                elif case == "trigger null recorded session":
+                    run["session_id"] = None
+                elif case == "trigger empty recorded session":
+                    run["session_id"] = ""
                 else:
                     other_model = (
                         "claude-opus-5"

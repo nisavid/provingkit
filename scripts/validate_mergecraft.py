@@ -2260,6 +2260,10 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             and run["init"]["permissionMode"] == "dontAsk",
             controls_error,
         )
+        require(
+            isinstance(run.get("session_id"), str) and run["session_id"],
+            controls_error,
+        )
         if bind_invocation_and_usage:
             require(argv[session_position] == run["session_id"], controls_error)
             require(argv[model_position] == model, controls_error)
