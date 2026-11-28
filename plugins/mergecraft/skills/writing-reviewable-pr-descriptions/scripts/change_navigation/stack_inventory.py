@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from html import escape, unescape
 from typing import Optional
 
-from .categories import TAXONOMY_NOTE
+from .categories import DIFF_TAXONOMY_NOTE, STACK_TAXONOMY_NOTE
 from .metrics import Metric, category_metric_items, category_metric_map
 from .model import SHIELD_IMAGE_RE, alt_values
 from .types import validate_category_order
@@ -178,7 +178,13 @@ def _validate_expansion_grammar(block: list[str], errors: list[str]) -> None:
         )
         return
     remainder = content[item_count:]
-    if not remainder or remainder[0] != TAXONOMY_NOTE:
+    if remainder and remainder[0] == DIFF_TAXONOMY_NOTE:
+        errors.append(
+            "Stack expansion needs the exact canonical Stack taxonomy note, "
+            "not the Diff note, which omits the Stack FILES notation"
+        )
+        return
+    if not remainder or remainder[0] != STACK_TAXONOMY_NOTE:
         errors.append("Stack expansion needs the exact canonical taxonomy note")
         return
     context = remainder[1:]

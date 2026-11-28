@@ -6,7 +6,12 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from .categories import CATEGORY_BY_LABEL, CATEGORY_LABELS, TAXONOMY_NOTE
+from .categories import (
+    CATEGORY_BY_LABEL,
+    CATEGORY_LABELS,
+    DIFF_TAXONOMY_NOTE,
+    STACK_TAXONOMY_NOTE,
+)
 from .diff_metrics import (
     FileKey,
     Identity,
@@ -320,7 +325,13 @@ def _validate_expansion_grammar(block: list[str], errors: list[str]) -> None:
         errors.append("Diff expansion is incomplete")
         return
     content = significant[2:-1]
-    if not content or content[-1] != TAXONOMY_NOTE:
+    if content and content[-1] == STACK_TAXONOMY_NOTE:
+        errors.append(
+            "Diff expansion needs the exact canonical Diff taxonomy note, "
+            "not the Stack note, whose FILES notation the Diff block does not use"
+        )
+        return
+    if not content or content[-1] != DIFF_TAXONOMY_NOTE:
         errors.append("Diff expansion needs the exact canonical taxonomy note")
         return
     content = content[:-1]

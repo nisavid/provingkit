@@ -60,9 +60,18 @@ def category_title(label: str, additions: int, deletions: int) -> str:
     )
 
 
-TAXONOMY_NOTE = (
+# Each block's legend decodes only the notation that block draws. Stack FILES
+# badges show added, modified, and removed counts as +N ~M −K, so the Stack note
+# explains those marks. Diff FILES badges show a plain count, so the Diff note
+# says nothing about FILES.
+STACK_TAXONOMY_NOTE = (
     "<sup>IMPL means non-test source and configuration. TEST means automated "
     "verification. DOC means reviewer and user documentation. GEN means generated "
     "artifacts. OTHER means files outside those categories. FILES shows added, "
     "modified, and removed files as +, ~, and −.</sup>"
+)
+DIFF_TAXONOMY_NOTE = (
+    "<sup>IMPL means non-test source and configuration. TEST means automated "
+    "verification. DOC means reviewer and user documentation. GEN means generated "
+    "artifacts. OTHER means files outside those categories.</sup>"
 )

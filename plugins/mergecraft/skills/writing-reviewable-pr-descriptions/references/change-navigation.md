@@ -114,14 +114,15 @@ Render this only for a stacked PR, immediately before Diff:
   count. `MOVED` and `COPIED` counts exactly match the Diff file rows carrying
   those operation badges; the remaining unique Diff target paths equal the
   added-plus-modified-plus-removed subtotal.
-- Use the exact taxonomy line shown in the example. A short current contextual
-  note, such as a recently merged former base, may follow it using inline prose,
-  links, and code only.
+- Use the exact taxonomy line shown in the Stack example. Its last sentence
+  decodes the Stack `FILES` notation, so never use the Diff line here. A short
+  current contextual note, such as a recently merged former base, may follow it
+  using inline prose, links, and code only.
 - Do not put Stack or Diff label shields inside the expanded list.
 - Do not repeat this inventory in a separate `## Stack` section.
-- The expansion contains only its canonical inventory rows, the exact taxonomy
-  `<sup>` line, and at most one short inline contextual line after the taxonomy.
-  Do not use headings, tables, quotes, fences, HTML blocks, images, alternate
+- The expansion contains only its canonical inventory rows, the exact Stack
+  taxonomy `<sup>` line, and at most one short inline contextual line after the
+  taxonomy. Do not use headings, tables, quotes, fences, HTML blocks, images, alternate
   list markers, or text or extra badges appended to an inventory row.
 
 ## Diff Disclosure
@@ -140,7 +141,7 @@ identity or the unique merge base is unavailable:
 - <picture><img alt="TEST: 16 additions, 22 deletions" title="Tests: 16 additions, 22 deletions (automated verification)" src="https://img.shields.io/badge/TEST-%2B16%20%E2%88%9222-6F5F9A?style=flat" height="16"></picture> <picture><img alt="FILES: 1 test file" src="https://img.shields.io/badge/FILES-1-5F6B78?style=flat" height="16"></picture>
   - [`tests/widget.test.ts`](https://github.com/OWNER/REPO/pull/101/files#diff-e9a6bc8c53dbfc140a01d61d4ec98e6204dea1ca9f889db10c9fce8ea4786ba2) <picture><img alt="16 additions, 22 deletions" title="16 additions, 22 deletions" src="https://img.shields.io/badge/%2B16-%E2%88%9222-CF222E?style=flat&labelColor=1A7F37" height="16"></picture>
 
-<sup>IMPL means non-test source and configuration. TEST means automated verification. DOC means reviewer and user documentation. GEN means generated artifacts. OTHER means files outside those categories. FILES shows added, modified, and removed files as +, ~, and −.</sup>
+<sup>IMPL means non-test source and configuration. TEST means automated verification. DOC means reviewer and user documentation. GEN means generated artifacts. OTHER means files outside those categories.</sup>
 
 </details>
 ```
@@ -231,7 +232,10 @@ still apply.
   metric; the summary `FILES` count preserves its presence.
 - Use singular `file` and plural `files` correctly in group badges.
 - The expansion contains only canonical category rows and their indented file
-  rows. Reject alternate list markers, prose, or other residual content.
+  rows, then the exact taxonomy line shown in the Diff example. That line has no
+  `FILES` sentence, because Diff `FILES` badges are plain counts; never use the
+  Stack line here. Reject alternate list markers, prose, or other residual
+  content.
 - Authenticate the summary touched count, summary category totals, and expanded
   category file counts against the complete sealed Git and categorized
   inventories, including when only a bounded subset of file rows is rendered.
