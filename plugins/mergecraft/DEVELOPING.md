@@ -71,8 +71,12 @@ then run `python scripts/validate_mergecraft.py . --write-content-lock`.
 The lock command validates the current projections and evidence before writing
 only the ordinary Mergecraft content lock. During source development,
 `python scripts/validate_mergecraft.py . --source-stage --write-content-lock`
-also accepts verified release-pending evidence as described below. The two
-writing modes are mutually exclusive. Each uses the generated-artifact
+also accepts verified release-pending evidence as described below. After a
+source-stage lock write, check it with
+`python scripts/validate_mergecraft.py . --source-stage`. Run strict mode only
+after the evidence is refreshed, the pending record is removed, and the
+ordinary content lock is rewritten. The two writing modes are mutually
+exclusive. Each uses the generated-artifact
 recovery transaction for its own files.
 
 Run `python scripts/validate_mergecraft.py .` after both steps. A completed
@@ -275,7 +279,9 @@ This is available for the relations and Markdown authoring suites. Supply
 `current_source_sha256` for the complete current input inventory, `target_executor`
 for the validator's pin, and `retained_artifact_sha256` for both exact retained
 JSON files. Use `retained_inputs` for the original UTF-8 content of any retained
-input whose bytes are no longer at its original path. Input paths are
+input whose bytes are no longer at its original path. A changed suite
+`policy.json`, or the Markdown authoring suite's `evals/delivery.json`, cannot
+be retained this way and needs fresh evidence. Input paths are
 repository-relative for relations and skill-relative for Markdown authoring.
 Use an empty object when the original input bytes are still in place.
 
