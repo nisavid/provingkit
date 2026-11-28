@@ -4254,6 +4254,68 @@ class PublicationReceiptTests(ReviewablePrFixture):
         self.assertEqual(result.status, "drift")
         self.assertEqual(result.receipt.sequence, 2)
 
+    def _audit_matching_receipt(self, body: str):
+        """Audit a live body that exactly matches its latest canonical receipt."""
+        live = self.stored(body=body)
+        receipt = self.canonical_receipt(
+            operation="update-text", before=self.stored(), after=live
+        )
+        with mock.patch.object(AUDIT, "stored_pr", return_value=live) as read:
+            result = AUDIT.audit(
+                expected=self.expected,
+                receipt_directory=self.receipt_directory,
+            )
+        self.assertEqual(read.call_count, 1)
+        return result, receipt
+
+    @staticmethod
+    def _navigation_fixtures():
+        return importlib.import_module(
+            "tests.plugins.mergecraft.writing-reviewable-pr-descriptions."
+            "test_validate_change_navigation"
+        )
+
+    @staticmethod
+    def _note(body: str) -> str:
+        return next(line for line in body.splitlines() if line.startswith("<sup>"))
+
+    def test_audit_reports_drift_for_stack_note_under_diff_block(self) -> None:
+        fixtures = self._navigation_fixtures()
+        diff_note = self._note(fixtures.DIFF)
+        stack_note = self._note(fixtures.STACK)
+        legacy = fixtures.DIFF.replace(diff_note, stack_note)
+
+        result, receipt = self._audit_matching_receipt(legacy)
+
+        self.assertEqual(result.status, "drift")
+        self.assertEqual(result.receipt, receipt)
+        self.assertIn("Stack taxonomy note", result.reason or "")
+        self.assertIn("republish", result.reason or "")
+
+    def test_audit_verifies_diff_block_with_its_own_note(self) -> None:
+        fixtures = self._navigation_fixtures()
+
+        result, receipt = self._audit_matching_receipt(fixtures.DIFF)
+
+        self.assertEqual(result.status, "verified")
+        self.assertEqual(result.receipt, receipt)
+
+    def test_audit_verifies_stack_note_under_stack_block(self) -> None:
+        fixtures = self._navigation_fixtures()
+
+        result, receipt = self._audit_matching_receipt(fixtures.STACK + fixtures.DIFF)
+
+        self.assertEqual(result.status, "verified")
+        self.assertEqual(result.receipt, receipt)
+
+    def test_audit_verifies_matching_body_without_diff_block(self) -> None:
+        result, receipt = self._audit_matching_receipt(
+            "## Summary\n- No navigation disclosure.\n"
+        )
+
+        self.assertEqual(result.status, "verified")
+        self.assertEqual(result.receipt, receipt)
+
     def test_record_api_rejects_arbitrary_stored_state_and_canonical_noop(
         self,
     ) -> None:

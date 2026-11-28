@@ -52,7 +52,7 @@
     "skills/maintaining-issue-pr-relations/scripts/relation_state.py": "03ca7ca6b6d19a2d61b67f2c40b618db5834b5af3a80cafc42481f331a98afa0",
     "skills/publishing-reviewable-prs/SKILL.md": "5fcff737b21e8f2f1f0ddc5cab824fbc7bf76f168b794ea9002f52a77f962fc3",
     "skills/publishing-reviewable-prs/agents/openai.yaml": "1ec6820a15567666cedd724a6e05abd7b9d0b8bb210b159dc0cecb4a36594168",
-    "skills/publishing-reviewable-prs/scripts/audit_reviewable_pr.py": "98b383ba03bb2fb3bbb301ce21f970c09f6044b9bbd63afc8024965fbbf8ac67",
+    "skills/publishing-reviewable-prs/scripts/audit_reviewable_pr.py": "7a4280783c1f376a201d9d2d1d3022ea94d1cc09df6078d83f90e27ebd03a69d",
     "skills/publishing-reviewable-prs/scripts/create_reviewable_pr.py": "e0a096309f9775798257b9a17bc4e12ec25d3283f688ff84c48dafd94182bc4f",
     "skills/publishing-reviewable-prs/scripts/publication_receipts.py": "27f4a3f3579369d6ef883540097f53c64d6ef33e8b1169fdca8b83d2062037aa",
     "skills/publishing-reviewable-prs/scripts/publication_support.py": "b47f6171cc0644eec632e9b8c4a62d9515ff3b1530ee42f597291cbdcecd337b",
