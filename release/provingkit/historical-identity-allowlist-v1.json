@@ -149,7 +149,7 @@
     {
       "disposition": "historical-review-input-fixture",
       "path": "tests/plugins/mergecraft/writing-reviewable-pr-descriptions/test_review_input.py",
-      "sha256": "sha256:26417518f9d6f5f693d6b0c27bbdd05d4c40cb5e78c13354c6239a992d7dd131"
+      "sha256": "sha256:db6ba84fc835522f728d7eeadcb838d06798ab5c8c5cd8ef38dc206ddb7ee5fc"
     },
     {
       "disposition": "historical-source-lineage-fixture",

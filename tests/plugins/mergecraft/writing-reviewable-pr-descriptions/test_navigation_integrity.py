@@ -69,8 +69,7 @@ def split_category_diff() -> str:
             "<sup>IMPL means non-test source and configuration. TEST means automated "
             "verification. DOC means reviewer and user documentation. "
             "GEN means generated "
-            "artifacts. OTHER means files outside those categories. FILES shows added, "
-            "modified, and removed files as +, ~, and −.</sup>",
+            "artifacts. OTHER means files outside those categories.</sup>",
             "",
             "</details>",
             "",
@@ -352,6 +351,58 @@ class NavigationIntegrityTests(unittest.TestCase):
                     any(
                         "unsupported residual" in error
                         for error in MODULE.validate(broken + DIFF)
+                    )
+                )
+
+    def test_each_block_legend_decodes_only_its_own_files_notation(self) -> None:
+        stack_note = next(
+            line for line in STACK.splitlines() if line.startswith("<sup>")
+        )
+        diff_note = next(line for line in DIFF.splitlines() if line.startswith("<sup>"))
+        self.assertIn(
+            "FILES shows added, modified, and removed files as +, ~, and −.",
+            stack_note,
+        )
+        self.assertNotIn("FILES", diff_note)
+        self.assertEqual(diff_note.removesuffix("</sup>"), stack_note.split(" FILES")[0])
+        self.assertEqual(MODULE.validate(DIFF), [])
+        self.assertEqual(MODULE.validate(STACK + DIFF), [])
+
+    def test_rejects_stack_note_in_diff_only_description(self) -> None:
+        stack_note = next(
+            line for line in STACK.splitlines() if line.startswith("<sup>")
+        )
+        diff_note = next(line for line in DIFF.splitlines() if line.startswith("<sup>"))
+        errors = MODULE.validate(DIFF.replace(diff_note, stack_note))
+        self.assertTrue(
+            any("canonical Diff taxonomy note" in error for error in errors), errors
+        )
+
+    def test_rejects_swapped_notes_in_stacked_description(self) -> None:
+        stack_note = next(
+            line for line in STACK.splitlines() if line.startswith("<sup>")
+        )
+        diff_note = next(line for line in DIFF.splitlines() if line.startswith("<sup>"))
+        swapped_stack = STACK.replace(stack_note, diff_note)
+        swapped_diff = DIFF.replace(diff_note, stack_note)
+
+        errors = MODULE.validate(swapped_stack + swapped_diff)
+
+        self.assertTrue(
+            any("canonical Stack taxonomy note" in error for error in errors), errors
+        )
+        self.assertTrue(
+            any("canonical Diff taxonomy note" in error for error in errors), errors
+        )
+        for name, body, expected in (
+            ("Diff note under Stack", swapped_stack + DIFF, "Stack"),
+            ("Stack note under Diff", STACK + swapped_diff, "Diff"),
+        ):
+            with self.subTest(name):
+                self.assertTrue(
+                    any(
+                        f"canonical {expected} taxonomy note" in error
+                        for error in MODULE.validate(body)
                     )
                 )
 

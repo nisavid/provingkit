@@ -723,7 +723,7 @@ EXPECTED_ATLAS_PROSE_SHA256 = {
     "design": "23b642b37ced3407c84ad2b1ca6da430d95dd68a674f7daceede3a1b297af441",
     "writer": "7b951fdff8ac45197b856bd3d22f82673281f06523c6729bfef754d150f7a97e",
     "body": "8e159e2138abaedabcd51d958be595f1a63b4a71ee230cc8d0713fb5289310a1",
-    "navigation": "dc2ea82e016202cf02b47c2b6974a4c8186c536f128d1d83538ea35c5526fd6b",
+    "navigation": "977661fad9991367837ae9935b5705db5b7d397bc1cdf3fd5e1b27ea0b39339f",
 }
 MARKDOWN_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 PORTABILITY_MARKERS = (
@@ -4832,8 +4832,7 @@ def candidate_body(pr_number=7):
         "",
         "<sup>IMPL means non-test source and configuration. TEST means automated "
         "verification. DOC means reviewer and user documentation. GEN means generated "
-        "artifacts. OTHER means files outside those categories. FILES shows added, "
-        "modified, and removed files as +, ~, and −.</sup>",
+        "artifacts. OTHER means files outside those categories.</sup>",
         "",
         "</details>",
         "",

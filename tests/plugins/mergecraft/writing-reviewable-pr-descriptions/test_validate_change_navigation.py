@@ -101,8 +101,7 @@ def diff_body() -> str:
             "<sup>IMPL means non-test source and configuration. TEST means automated "
             "verification. DOC means reviewer and user documentation. "
             "GEN means generated "
-            "artifacts. OTHER means files outside those categories. FILES shows added, "
-            "modified, and removed files as +, ~, and −.</sup>",
+            "artifacts. OTHER means files outside those categories.</sup>",
             "",
             "</details>",
             "",

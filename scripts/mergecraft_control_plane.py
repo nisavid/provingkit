@@ -96,7 +96,7 @@ def render_writer_fixture(pr_number: int | str) -> str:
     )
     if str(writer_scripts) not in sys.path:
         sys.path.insert(0, str(writer_scripts))
-    from change_navigation.categories import TAXONOMY_NOTE, category_title
+    from change_navigation.categories import DIFF_TAXONOMY_NOTE, category_title
 
     anchor = hashlib.sha256(b"src/widget.ts").hexdigest()
 
@@ -143,7 +143,7 @@ def render_writer_fixture(pr_number: int | str) -> str:
             f"- {metric} {badge('FILES: 1 implementation file', 'FILES-1-5F6B78')}",
             f"  - [`src/widget.ts`](https://github.com/acme/app/pull/{pr_number}/files#diff-{anchor}) {atomic}",
             "",
-            TAXONOMY_NOTE,
+            DIFF_TAXONOMY_NOTE,
             "",
             "</details>",
             "",

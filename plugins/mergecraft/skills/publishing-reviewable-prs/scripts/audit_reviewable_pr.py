@@ -7,6 +7,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from publication_receipts import (
     AuditResult,
@@ -36,7 +37,13 @@ from change_navigation.review_input import (  # noqa: E402
     load_review_input,
 )
 from change_navigation.bot_body import BotBodyError, authored_body  # noqa: E402
+from change_navigation.categories import STACK_TAXONOMY_NOTE  # noqa: E402
+from change_navigation.parsing import (  # noqa: E402
+    extract_leading_details,
+    source_lines,
+)
 from change_navigation.sensitive_content import suspected_secret_error  # noqa: E402
+from change_navigation.types import classify_disclosures  # noqa: E402
 
 
 def _expected(args: argparse.Namespace) -> ExpectedIdentity:
@@ -57,10 +64,44 @@ def audit(
 ) -> AuditResult:
     """Return verified, drift, or unavailable without mutating local or forge state."""
 
-    return audit_publication(
+    live: dict[str, Any] = {}
+
+    def read_live() -> dict[str, Any]:
+        live.update(stored_pr(expected.repository, expected.pr_number))
+        return live
+
+    result = audit_publication(
         root=receipt_directory,
         expected=expected,
-        read_live=lambda: stored_pr(expected.repository, expected.pr_number),
+        read_live=read_live,
+    )
+    if result.status != "verified" or result.receipt is None:
+        return result
+    try:
+        authored = authored_body(
+            str(live["body"]),
+            expected_sha256=result.receipt.final_state.body_sha256,
+        )
+    except (BotBodyError, KeyError):
+        return result
+    if _diff_block_carries_stack_note(authored):
+        return AuditResult(
+            status="drift",
+            receipt=result.receipt,
+            reason=(
+                "live Diff disclosure carries the Stack taxonomy note, whose FILES "
+                "notation the Diff block does not use; republish the description "
+                "through the writer"
+            ),
+        )
+    return result
+
+
+def _diff_block_carries_stack_note(body: str) -> bool:
+    blocks = extract_leading_details(source_lines(body))
+    return any(
+        label == "DIFF" and STACK_TAXONOMY_NOTE in block
+        for label, block in zip(classify_disclosures(blocks), blocks)
     )
 
 

@@ -2138,6 +2138,26 @@ class ValidateMergecraftTests(unittest.TestCase):
 
         self.assert_rejected("change-navigation reference example")
 
+    def test_rejects_change_navigation_diff_example_with_stack_taxonomy(
+        self,
+    ) -> None:
+        path = self.plugin / (
+            "skills/writing-reviewable-pr-descriptions/references/change-navigation.md"
+        )
+        text = path.read_text(encoding="utf-8")
+        diff_ending = "OTHER means files outside those categories.</sup>"
+        self.assertEqual(text.count(diff_ending), 1)
+        path.write_text(
+            text.replace(
+                diff_ending,
+                "OTHER means files outside those categories. FILES shows added, "
+                "modified, and removed files as +, ~, and −.</sup>",
+            ),
+            encoding="utf-8",
+        )
+
+        self.assert_rejected("canonical Diff taxonomy note")
+
     def test_rejects_change_navigation_example_with_stack_diff_aggregate_drift(
         self,
     ) -> None:
@@ -3407,7 +3427,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         # Review each changed artifact against its owning sources before updating them.
         expected_digests = {
             "review-atlas-contract.json": (
-                "bcce413d4740580101adbdfcf9a70b22c6f20a0995107ce02871b4ddf0bec27d"
+                "8d0773f45dbde484b28ea65e41109ae4f7ebde0787385c8d940ab9dcd149356f"
             ),
             "review-atlas-contribution-ledger.json": (
                 "5804803a8abb18e26c2b7700670d036aadf6d44cab2b0457f7b8a69e1a9e0046"
