@@ -73,13 +73,15 @@ only the ordinary Mergecraft content lock. During source development,
 `python scripts/validate_mergecraft.py . --source-stage --write-content-lock`
 also accepts verified release-pending evidence as described below. After a
 source-stage lock write, check it with
-`python scripts/validate_mergecraft.py . --source-stage`. Run strict mode only
-after the evidence is refreshed, the pending record is removed, and the
-ordinary content lock is rewritten. The two writing modes are mutually
+`python scripts/validate_mergecraft.py . --source-stage`. Run strict mode
+(`python scripts/validate_mergecraft.py .`) only after the evidence is
+refreshed, the pending record is removed, and the ordinary content lock is
+rewritten. The two writing modes are mutually
 exclusive. Each uses the generated-artifact
 recovery transaction for its own files.
 
-Run `python scripts/validate_mergecraft.py .` after both steps. A completed
+Run `python scripts/validate_mergecraft.py .` after the projection step and the
+ordinary lock step. A completed
 projection refresh leaves the previous content lock stale until the lock step
 succeeds. Source-stage validation checks discovery, projection links, byte
 equality, and evidence bindings but skips the ordinary content lock. A

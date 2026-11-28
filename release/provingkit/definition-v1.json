@@ -67,7 +67,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/mergecraft.json",
-          "sha256": "sha256:109d53bc3e99ef36819cfae3b171108967d3ce5200640cf3a8042363fdcea4eb"
+          "sha256": "sha256:dfbc8ce59fbb8551bab7b99512f31bd362593fcc2aa6c809f1db7f0ec3866877"
         },
         "display_name": "Mergecraft",
         "distribution_kind": "agent-plugin",
