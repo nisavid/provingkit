@@ -15,7 +15,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "validate_source_skill_disposition.py"
-WORKFLOW = REPO_ROOT / ".github/workflows/source-skill-disposition.yml"
+WORKFLOW = REPO_ROOT / ".github/workflows/provingkit-source.yml"
 LINEAGE_ROOT = Path("release/source-skill-lineage")
 DISPOSITION_ROOT = Path("release/source-skill-disposition")
 SOURCE_MANIFEST = LINEAGE_ROOT / "source-manifest.json"

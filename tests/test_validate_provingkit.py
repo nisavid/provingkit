@@ -762,23 +762,17 @@ class ProvingkitRepositoryContractTests(unittest.TestCase):
             declared.add(requirement.split("==", 1)[0].lower())
         self.assertTrue({"idna", "jsonschema", "pyyaml"}.issubset(declared))
 
-        for path in (
-            SOURCE_WORKFLOW,
-            REPOSITORY / ".github/workflows/source-skill-disposition.yml",
-        ):
+        for path in (SOURCE_WORKFLOW,):
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
             required_jobs = (
-                (
-                    "provingkit-source",
-                    "rolecasting",
-                    "tricritical",
-                    "mergecraft",
-                    "proseweaving",
-                    "surreal-intercom",
-                    "derived-locks",
-                )
-                if path == SOURCE_WORKFLOW
-                else ("validate",)
+                "provingkit-source",
+                "rolecasting",
+                "tricritical",
+                "mergecraft",
+                "proseweaving",
+                "surreal-intercom",
+                "derived-locks",
+                "validate",
             )
             for job_name in required_jobs:
                 self.assertTrue(
