@@ -17,6 +17,40 @@ For Linear release records and release notes, use
 after release content or scope changes, and when correcting stale records.
 That release workflow preserves this contract's GitHub issue creation and Linear lifecycle routing.
 
+## Standing tracker rules
+
+These rules are in force. Each says what to do and what to read back. Linear status names, settings, and limits below are adapters to the current Linear workspace and its GitHub integration. Statements about integration behavior are dated observations, not guarantees; read the result rather than assuming it.
+
+1. **Upkeep is part of done.** When work changes an issue's state, owner, or hold, update its tracker records in the same handoff. A quiet issue with no named owner is a defect: name its owner, or record its hold under rule 3. Read both trackers back after the update.
+2. **Set Linear status from the issue's current facts.** The integration does not carry Linear's workflow status (observed 2026-11-25), and mirrored issues have stayed in Triage until someone set a status (observed 2026-11-29). Use this mapping:
+   - active work: In Progress;
+   - an open pull request under review: In Review;
+   - unstarted and eligible: Todo;
+   - held or blocked, and unstarted: Backlog;
+   - untriaged: Triage.
+
+   Read the status back beside the issue's GitHub state and labels. The mapping does not yet decide the status of mirrors of map containers or of held issues labelled `needs-triage`; see [open choices](#open-choices).
+3. **A hold is Backlog plus a hold note.** The workspace has no held status. Move a held issue to Backlog and record a note that gives the date, the owner, the reason, and what wakes it, for example `Held, DATE. Owner: X. Reason: ... Wakes on ...`. Read back the status and the note.
+4. **Leave Linear's assignment on start while the work is live.** Moving an unassigned issue to a started status has assigned it to the acting account, and the integration then assigned the GitHub issue too (observed 2026-11-26 and 2026-11-27; this follows a preference on the account that agents act through). While the issue is being worked, that assignment is a valid claim: leave it. Clear it only if the issue is not being worked. Read the assignee back on both trackers. This rule does not decide how an agent may claim an unassigned issue for itself; see [open choices](#open-choices).
+5. **A record made from a merged pull request is not a project member.** The integration setting that created a Linear issue for each merged pull request was switched off and read back on 2026-11-27. If such a record sits in a project, remove its project and milestone and leave the record itself. Read the project's membership back.
+6. **Pair by the exact-URL attachment; never mirror by hand.** A Linear issue's GitHub attachment whose URL is exactly the GitHub issue's URL establishes the pair, even when GitHub shows no linkback comment. Ambiguous evidence still holds dependent writes. Don't create a Linear issue for a GitHub issue that has none: record and report the gap, and leave its repair to the integration under rule 10.
+7. **Read GitHub after a Linear terminal change.** After moving a Linear issue to a terminal status, read the GitHub issue before any GitHub close. A Linear Canceled closed #1010 as not planned within the same second (observed 2026-11-26). Make a targeted GitHub close only if the issue is still open after synchronization.
+8. **Read issues back after a merge.** After a pull request merges, read each issue it was meant to close. After squash merges, issues named by a closing keyword have stayed open, #1137 among them (observed twice on 2026-11-26). If an issue's outcome is complete and it is still open, close it through the Linear lifecycle route and read both trackers back.
+9. **Write Linear document references in full.** In a Linear document, write an issue reference as a full link or as `repo #N`, never as a bare `#N`: on save, Linear linked bare references to issues in other repositories (observed 2026-11-27). Keep each document well under Linear's 250,000-character save limit (observed 2026-11-27, when a project index grew past it and was split). Read the saved document back and check that its links reach the intended issues.
+10. **Integration and workspace settings belong to the maintainer.** Don't change a Linear integration or workspace setting yourself. Bring the proposed change to the maintainer for a decision, and read the setting back after an approved change.
+11. **A ticket's body is its request.** A body carries its request, its acceptance, and its own constraints, and opens with the request. Status that several tickets share lives once, in the map's current notes or in one status comment, and each ticket links to it instead of copying it. When a comment supersedes a body, the body's first line says so and links the comment. Read back the ticket and the status it links. The maintainer chose this convention on 2026-11-29 ([#1037](https://github.com/nisavid/provingkit/issues/1037), option 1).
+
+## Open choices
+
+These are not decided. This contract states no rule for them, so don't treat current practice or another repository's tracker document as one. A pending decision holds only the work that needs it; where a write depends on one of these, follow a decision already recorded for that issue or ask the maintainer.
+
+- Project and milestone membership at intake, and who keeps a project index current.
+- How an agent claims an unassigned issue on the shared GitHub account (see **Allocation and claim** below).
+- The operative triage decision before ordinary execution ([#516](https://github.com/nisavid/provingkit/issues/516)).
+- Who keeps each recurring source current, such as dependency updates, security findings, and upstream updates.
+- The Linear status of mirrors of map containers and of held issues labelled `needs-triage` ([#837](https://github.com/nisavid/provingkit/issues/837)).
+- The adoption choices in [#714](https://github.com/nisavid/provingkit/issues/714) that the page for people ([#836](https://github.com/nisavid/provingkit/issues/836)) depends on.
+
 ## GitHub operations
 
 Use these operations for GitHub issue creation, reading, and targeted changes. Reconcile lifecycle changes with the corresponding Linear issue as described above.
