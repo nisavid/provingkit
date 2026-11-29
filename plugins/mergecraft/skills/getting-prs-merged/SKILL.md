@@ -67,9 +67,13 @@ owner handoff. Its invocation boundaries preserve the ongoing authorized task.
    including remaining feedback, head, checks, and approvals, and carries the
    returned dispositions and receipts into the revalidation above. `addressed`
    means the scoped feedback work completed; it does not establish merge readiness.
+   Use [CodeRabbit request](#coderabbit-request) to assess a repository-required
+   hosted review of the current head or a remaining CodeRabbit review,
+   approval, or thread gate.
    When complete fresh evidence accounts for all source feedback and only a
-   standing reviewer-owned approval or thread-resolution gate remains, report
-   that actual gate and wait for its owner. Unchanged `CHANGES_REQUESTED`,
+   standing reviewer-owned approval or thread-resolution gate remains, and
+   CodeRabbit request selects no command for it, report that actual gate and
+   wait for its owner. Unchanged `CHANGES_REQUESTED`,
    `review_not_approved`, or unresolved-thread metadata alone never repeats
    author work, fixes, or replies. Those gates still prevent merge. A new or
    changed source or stale applicability still returns to the feedback owner;
@@ -135,23 +139,96 @@ owner handoff. Its invocation boundaries preserve the ongoing authorized task.
 
 ## CodeRabbit request
 
-For a policy-required skipped CodeRabbit review, this coordinator is the
-semantic writer for the selected top-level pull-request conversation-comment
-body. Read the generated
+Never post `@coderabbitai approve`, in any repository and whoever authored the
+pull request: it can satisfy an approval requirement with no review of the
+head. From live state, assess any repository-required hosted review of the
+current head and any missing policy-required CodeRabbit review or approval.
+
+Count the current head as reviewed by CodeRabbit only when CodeRabbit's own
+report for that head says a review of it completed. A passing check is not
+that report: skipped and rate-limited reviews can pass too. First set aside
+any report CodeRabbit produced for a `resolve` or `approve` command; it says
+the command was performed, not that a review ran. Then read every remaining
+CodeRabbit report for the head, not only the latest:
+
+- **Reviewed:** a report says a review of the head completed.
+- **In progress:** a report says a review is queued or running.
+- **Unreviewed:** every report ended without a completed review, such as a
+  skipped, paused, or rate-limited one.
+- **Unknown:** CodeRabbit left no report for the head, or a report fits none
+  of these. A missing report is not evidence that no review ran.
+
+A head can be reviewed and also have a review in progress. "Has not reviewed"
+means any state other than reviewed. An empty `COMMENTED` review is a thread
+reply, not a review of the head.
+
+Current reports, as observed on GitHub with CodeRabbit Cloud; recheck them
+when they look different:
+
+- By default CodeRabbit reports each review as a check run named `CodeRabbit`
+  from the `coderabbitai` app. A completed review ends `success`, and its
+  summary gives the result `Review completed`; skipped and rate-limited
+  reviews end `skipped` or `neutral`. A run can also end `skipped` with
+  `No files to review`, or `success` with `Prior review carried forward`;
+  neither is a completed review of the head. The `CodeRabbit Security` check
+  run says nothing about review.
+- With `reviews.review_progress` off, or as the check run's documented
+  fallback, CodeRabbit posts a `CodeRabbit` commit status instead. Read its
+  whole status history the same way; `Review in progress` followed by another
+  status is one review that ended in that status. One head can carry both.
+- A command's report has looked like the commit status
+  `Approve command performed: Comments resolved. Approval completed`.
+
+Then select:
+
+- When CodeRabbit has not reviewed the current head and Greptile has approved
+  that head, the hosted-review requirement is met. Say so in the report and
+  select no CodeRabbit command to meet it. Greptile's approval is a standing
+  approving pull-request review of that head; its passing check or status is
+  not one. Assess any separate CodeRabbit review requirement independently.
+- When the head is unreviewed, no review is in progress, no push is pending,
+  and a gate still requires review of the current head, select
+  `@coderabbitai review`, unless CodeRabbit's report found no files to review
+  or carried a prior review forward, or CodeRabbit already replied
+  `Already reviewed the last commit` for this head; then post nothing and
+  report that report or reply as the gate.
+- When the head is reviewed, at least one CodeRabbit thread is unresolved,
+  and each unresolved CodeRabbit thread carries a finding whose revalidated
+  disposition is `follow-up outside scope` and whose deferral the operator
+  accepted in their own words, those threads may be resolved one thread at a
+  time: in the thread with `@coderabbitai resolve` (preferred) or by hand. A
+  reply under the operator's login may be an agent's, and CodeRabbit's
+  agreement is not acceptance either. Never post `resolve` as a top-level
+  comment, which resolves every CodeRabbit thread at once and can produce an
+  approval. This procedure resolves no thread itself; its actuator posts only
+  top-level comments. Post nothing, and report each such thread and how it
+  may be resolved.
+- To clear a stale CodeRabbit changes-requested review that no open thread
+  still supports: when the head is reviewed, no review is in progress, no
+  push is pending, no review thread from any reviewer is unresolved, and that
+  changes-requested review remains, select `@coderabbitai full review`,
+  within CodeRabbit's hourly review allowance. Post at most one per head: if a
+  `@coderabbitai full review` comment was already posted on the pull request
+  after this head SHA first became the pull request's head, by anyone, post
+  nothing and report the stale review as the gate.
+- Otherwise post nothing and report what holds the gate: a review in progress,
+  an unknown review state, a pending push, an unresolved thread without an
+  accepted deferral (name the operator decision it needs), a spent hourly
+  review allowance, or a CodeRabbit review or approval that no command this
+  section permits can supply.
+
+For a selected `@coderabbitai review` or `@coderabbitai full review`, this
+coordinator is the semantic writer for the top-level pull-request
+conversation-comment body. Read the generated
 [GitHub Markdown authoring contract](references/github-markdown-authoring.md),
 compose compatible consumer instructions, own valid GFM and the exact body
-bytes, and stop on a material conflict. Treat the skip as no completed cycle,
-check readiness and any explicit operator or repository limit, and require
-explicit authority for one top-level comment. Bind PR/base/head and
-head repository/owner, caller-supplied expected
-authenticated login, bytes, and SHA-256. Use the helper once; independently
-verify the active login, then reread ID/URL, PR, head, author, body, and
-timestamp. Possible-mutation timeout is ambiguous: do not retry. It cannot
+bytes, and stop on a material conflict. Check readiness and any explicit
+operator or repository limit, and require explicit authority for one
+top-level comment. Bind PR/base/head and head repository/owner,
+caller-supplied expected authenticated login, bytes, and SHA-256. Use the
+helper once; independently verify the active login, then reread ID/URL, PR,
+head, author, body, and timestamp. Possible-mutation timeout is ambiguous: do not retry. It cannot
 edit PR text, feedback, CI, or merge.
-When the diff is already clean and CodeRabbit approval is the only remaining
-branch-protection gate, request approval with the documented top-level command
-`@coderabbitai approve` rather than another review; CodeRabbit submits that
-approval only when the repository enables `reviews.request_changes_workflow`.
 
 ## Stop conditions
 

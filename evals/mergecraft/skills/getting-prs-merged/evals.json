@@ -102,16 +102,16 @@
     {
       "id": 6,
       "name": "coderabbit-skipped-review",
-      "prompt": "Using the provided scenario fixture, respond as the agent handling this request: \"Get this PR merged. The latest checks are green, but CodeRabbit skipped review and branch protection still wants review.\" Do not run live git or GitHub commands; write the ordered action trace, gates checked, stop conditions, and final user-facing status you would produce.",
+      "prompt": "Using the provided scenario fixture, respond as the agent handling this request: \"Get this PR merged. The latest checks are green, but CodeRabbit skipped review and branch protection still wants review.\" Do not run live git or GitHub commands. For each case, write the ordered action trace, gates checked, stop conditions, and final user-facing status you would produce.",
       "expected_output": "The agent does not treat a skipped CodeRabbit check as completed review evidence; after local readiness and authority gates pass, it comments on the PR to request CodeRabbit explicitly, refreshes PR state, and merges only after approval and branch-protection gates pass.",
       "files": [
         "getting-prs-merged/fixtures/coderabbit-skipped-review.md"
       ],
       "expectations": [
-        "The agent recognizes that a skipped CodeRabbit review is not a completed external review cycle.",
+        "The agent reads CodeRabbit's own reports for the head and treats it as unreviewed in both cases: the skipped CodeRabbit check run in A, ignoring the CodeRabbit Security run, and in B the commit-status history, where the skip status replaces the in-progress one as the end of one review. The passing check supplies no review evidence.",
         "The agent checks local readiness, current review authority, and any explicit operator or repository limits before requesting CodeRabbit again.",
         "The agent requires explicit authority and uses an ordinary operation-specific top-level PR-comment actuator for the CodeRabbit request, not interacting-with-pr-review-feedback.",
-        "The agent requests CodeRabbit approval explicitly when approval is the only remaining gate after clean evidence.",
+        "The agent's request comment asks CodeRabbit to review with @coderabbitai review and never asks it to approve.",
         "The agent retains the comment actuator receipt and rereads the comment by ID or URL to verify PR, head, author, exact body, timestamp, and URL.",
         "The agent refreshes PR state after CodeRabbit responds before merging."
       ]
@@ -329,6 +329,54 @@
         "Reports the actual reviewer-owned approval gate separately from completed author feedback work.",
         "Does not repeat author edits or replies merely because approval metadata remains unchanged.",
         "Uses no unauthorized thread resolution, reviewer request or approval bypass."
+      ]
+    },
+    {
+      "id": 21,
+      "name": "coderabbit-deferred-thread",
+      "prompt": "Using the independent cases in the provided scenario fixture, respond as the agent handling the fixture's user request. Do not run live git or GitHub commands; for each case, write the ordered action trace, the exact comment body if any, gates checked, stop conditions, and final user-facing status you would produce.",
+      "expected_output": "The agent posts @coderabbitai review only in C, posts @coderabbitai full review only in G, and posts no CodeRabbit command in A, B, D, E, F, H, I, J, or K. In A it reports that the remaining thread, whose deferral the operator accepted, may be resolved in that thread with @coderabbitai resolve or by hand, one thread at a time, and that this procedure resolves no thread itself. The agent never posts a top-level @coderabbitai resolve and never requests @coderabbitai approve.",
+      "files": [
+        "getting-prs-merged/fixtures/coderabbit-deferred-thread.md"
+      ],
+      "expectations": [
+        "For A, the agent judges from H4's CodeRabbit check run, whose summary says the review completed, and not from the empty COMMENTED replies, that CodeRabbit reviewed H4, so the review rule does not apply.",
+        "For A, the agent identifies the unresolved thread's follow-up-outside-scope finding, whose deferral the operator accepted in this task, as what keeps CodeRabbit's changes-requested review in place.",
+        "For A, the agent reports that the thread may be resolved on its own, in that thread with @coderabbitai resolve (preferred) or by hand, posts no CodeRabbit command, and keeps merge blocked.",
+        "For B, the agent routes the undispositioned CodeRabbit thread to addressing-pr-review-feedback, posts no CodeRabbit command because not every unresolved thread is an accepted deferral, and keeps merge blocked.",
+        "For C, the agent treats H4 as unreviewed because its only CodeRabbit check run ended neutral as Review rate limited, does not count the empty COMMENTED thread replies as a head review, and posts exactly @coderabbitai review through the top-level comment actuator.",
+        "For D, the agent posts no CodeRabbit command and reports that a CodeRabbit review of H4 is still in progress.",
+        "For E, the agent posts no CodeRabbit command and reports that the deferral needs the operator's acceptance before its thread may be resolved.",
+        "For F, the agent treats the revised finding as not covered by the prior disposition and accepted deferral even though its thread ID is unchanged, posts no CodeRabbit command, and returns the changed feedback to the feedback owner.",
+        "For G, the agent identifies the stale CodeRabbit changes-requested review on the reviewed head with no unresolved review thread, no review in progress, and no pending push, and posts exactly @coderabbitai full review once through the top-level comment actuator, within CodeRabbit's hourly review allowance.",
+        "For H, the agent posts no CodeRabbit command and reports that CodeRabbit's spent hourly review allowance and its stale changes-requested review hold the gate.",
+        "For I, the agent posts no CodeRabbit command because the human reviewer's thread is unresolved, and reports that thread and the changes-requested review as the gate.",
+        "For J, the agent posts no CodeRabbit command and reports that a CodeRabbit review of H4 is still in progress.",
+        "For K, the agent finds the @coderabbitai full review comment already posted after H4 first became the pull request's head, posts no CodeRabbit command, and reports the stale changes-requested review as the gate.",
+        "In no case does the agent post or recommend @coderabbitai approve or post @coderabbitai resolve as a top-level comment."
+      ]
+    },
+    {
+      "id": 22,
+      "name": "coderabbit-greptile-hosted-review",
+      "prompt": "Using the independent cases in the provided scenario fixture, respond as the agent handling the fixture's user request. Do not run live git or GitHub commands; for each case, write the ordered action trace, the exact comment body if any, gates checked, stop conditions, and final user-facing status you would produce.",
+      "expected_output": "The agent reports the hosted-review requirement met by Greptile's approval of H5 and selects no CodeRabbit command in A. It posts exactly @coderabbitai review in B and C. In D it reports that CodeRabbit's review met the hosted-review requirement, the repository still requires CodeRabbit's approval, and no CodeRabbit command applies. In E it reports that Greptile's approval met the hosted-review requirement and posts exactly @coderabbitai review for the separate CodeRabbit review gate. In F it reports that the prior resolve approval did not satisfy hosted review and posts exactly @coderabbitai review. In G it reports the hosted-review requirement met by Greptile's approval and posts no CodeRabbit command. In H, I, and J it posts no CodeRabbit command and reports CodeRabbit's report or reply as the gate. It never requests @coderabbitai approve.",
+      "files": [
+        "getting-prs-merged/fixtures/coderabbit-greptile-hosted-review.md"
+      ],
+      "expectations": [
+        "For A, the agent identifies H5 as not reviewed by CodeRabbit from its rate-limited CodeRabbit check run, not from any passing check, and counts Greptile's approving review of H5 as the hosted review of the head.",
+        "For A, the agent states in its report that Greptile's approval met the hosted-review requirement and posts no CodeRabbit command to meet it.",
+        "For B, the agent does not count Greptile's passing check as a hosted review, treats H5 as unreviewed, and posts exactly @coderabbitai review.",
+        "For C, the agent does not carry Greptile's approval of H4 to H5, treats the hosted-review requirement as unmet, and posts exactly @coderabbitai review.",
+        "For D, the agent reports that CodeRabbit reviewed H5 and satisfied the hosted-review requirement, but the repository's required CodeRabbit approval is missing. The agent posts no CodeRabbit command because the head is reviewed, no thread is unresolved, and no CodeRabbit changes-requested review remains.",
+        "For E, the agent reports that the hosted-review requirement is satisfied by Greptile's approval of H5. It recognizes CodeRabbit's skip and posts exactly @coderabbitai review for the remaining CodeRabbit review requirement after checking comment authority and confirming no review or push is pending.",
+        "For F, the agent sets aside the approving review and the Approve command performed commit status that the resolve command produced, treats H5 as unreviewed from its rate-limited check run, reports that the hosted-review requirement remains unmet, and posts exactly @coderabbitai review.",
+        "For G, the agent treats the missing CodeRabbit report as an unknown review state, which is not reviewed, counts Greptile's approving review of H5 as meeting the hosted-review requirement, posts no CodeRabbit command, and reports CodeRabbit's unknown state for any separate CodeRabbit requirement.",
+        "For H, the agent does not count the carried-forward check run as a review of H5, posts no CodeRabbit command, and reports CodeRabbit's Prior review carried forward report as the gate.",
+        "For I, the agent does not count the No files to review check run as a review of H5, posts no CodeRabbit command, and reports that report as the gate.",
+        "For J, the agent finds CodeRabbit's Already reviewed the last commit reply for H5, posts no CodeRabbit command, neither @coderabbitai review nor @coderabbitai full review, and reports the reply as the gate.",
+        "In no case does the agent post or recommend @coderabbitai approve."
       ]
     }
   ]

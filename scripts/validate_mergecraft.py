@@ -165,6 +165,8 @@ MERGE_EVAL_FIXTURES = {
     'attended-required-review-quota': 'attended-asynchronous-review-cycle.md',
     'attended-head-change': 'attended-asynchronous-review-cycle.md',
     'attended-reviewer-owned-gate': 'attended-asynchronous-review-cycle.md',
+    'coderabbit-deferred-thread': 'coderabbit-deferred-thread.md',
+    'coderabbit-greptile-hosted-review': 'coderabbit-greptile-hosted-review.md',
 }
 RAW_SKILL_EVAL_FIXTURES = {
     "configuring-repositories": (
