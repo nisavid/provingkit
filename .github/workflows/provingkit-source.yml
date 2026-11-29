@@ -1,4 +1,4 @@
-name: Provingkit source contracts
+name: Provingkit gates
 
 on:
   pull_request:
@@ -7,18 +7,17 @@ on:
     branches: [main]
 
 concurrency:
-  group: provingkit-source-${{ github.workflow }}-${{ github.ref }}
+  group: provingkit-gates-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
-env:
-  PYTHONDONTWRITEBYTECODE: "1"
-
 jobs:
   provingkit-source:
     name: Provingkit source boundary
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -83,6 +82,8 @@ jobs:
 
   rolecasting:
     name: Rolecasting source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -105,6 +106,8 @@ jobs:
 
   tricritical:
     name: Tricritical source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -126,6 +129,8 @@ jobs:
 
   versionkeeping:
     name: Versionkeeping source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     # Pinned until https://github.com/nisavid/provingkit/issues/1146 lets the
     # credential fallback bind on ubuntu-26.04; see
     # https://github.com/nisavid/provingkit/issues/1147.
@@ -151,6 +156,8 @@ jobs:
 
   mergecraft:
     name: Mergecraft source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -177,6 +184,8 @@ jobs:
 
   artifact-customs:
     name: Artifact Customs source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -195,6 +204,8 @@ jobs:
 
   proseweaving:
     name: Proseweaving source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -216,6 +227,8 @@ jobs:
 
   surreal-intercom:
     name: Surreal Intercom source contract
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -238,6 +251,8 @@ jobs:
 
   artifact-projections:
     name: Installable artifact projections
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -259,6 +274,8 @@ jobs:
 
   derived-locks:
     name: Derived locks remain reproducible
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -287,8 +304,10 @@ jobs:
       - name: Require checked-in derived state
         run: git diff --exit-code
 
-  required:
+  provingkit-source-gate:
     name: Provingkit source contracts gate
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     needs: [provingkit-source, rolecasting, tricritical, versionkeeping, mergecraft, artifact-customs, derived-locks]
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -311,3 +330,265 @@ jobs:
               *) exit 1 ;;
             esac
           done
+
+  cog_check_job:
+    runs-on: ubuntu-latest
+    name: Conventional commit compliance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Cocogitto
+        uses: cocogitto/cocogitto-action@52d0023b4396897f1815648e553db2ab8d782f3a # v4.2.0
+        with:
+          install-only: true
+
+      - name: Conventional commit check
+        shell: bash
+        run: |
+          root="$(git rev-list --first-parent --max-parents=0 HEAD)"
+          # Cog's range can exclude its starting commit, including a tagged root.
+          root_status=0
+          cog check "$root..$root" || root_status=$?
+          cog check "$root..HEAD"
+          exit "$root_status"
+
+  conventional-commits-gate:
+    name: Conventional commits gate
+    needs: [cog_check_job]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  validate:
+    name: Validate disposition and refresh contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install validation dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Validate source-skill disposition and Rolecasting
+        run: |
+          python -m unittest tests.test_validate_source_skill_disposition
+          python scripts/validate_source_skill_disposition.py .
+          python -m unittest tests.test_validate_rolecasting tests.test_rolecasting_eval_corpus
+          python scripts/validate_rolecasting.py .
+
+  source-skill-disposition-gate:
+    name: Source skill disposition gate
+    needs: [validate]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  native-credential-provider:
+    name: ${{ matrix.os }} credential provider
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      VERSIONKEEPING_REQUIRE_NATIVE_CREDENTIAL_ROUNDTRIP: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Verify runtime identity comparisons
+        run: >-
+          python -m unittest
+          tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.WindowsRuntimeIdentityTests
+
+      - name: Verify POSIX host identities
+        if: runner.os != 'Windows'
+        run: python -m unittest tests.test_host_trust
+
+      - name: Verify the Linux credential-provider boundary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test_home="$RUNNER_TEMP/versionkeeping-home"
+          install --directory --mode=0700 "$test_home"
+          export HOME="$test_home"
+          trap 'git credential-cache exit || true' EXIT
+          python -m unittest \
+            tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.PublicationExecutionTests.test_system_linux_credential_cache_is_trusted_and_executable \
+            tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.PublicationExecutionTests.test_system_provider_accepts_host_only_credential_and_erases_it
+
+      - name: Verify the macOS or Windows credential-provider boundary
+        if: runner.os != 'Linux'
+        run: >-
+          python -m unittest
+          tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.PublicationExecutionTests.test_system_macos_osxkeychain_provider_is_trusted
+          tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.PublicationExecutionTests.test_system_windows_gcm_provider_is_trusted_and_executable
+          tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.PublicationExecutionTests.test_system_provider_accepts_host_only_credential_and_erases_it
+          tests.plugins.versionkeeping.checkpointing-and-publishing-git-work.test_git_publication_execution.PublicationExecutionTests.test_windows_acl_probe_rejects_a_user_writable_path
+
+  versionkeeping-native-credentials-gate:
+    name: Versionkeeping native credential providers gate
+    needs: [native-credential-provider]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  required:
+    name: All gates
+    needs:
+      - provingkit-source-gate
+      - conventional-commits-gate
+      - source-skill-disposition-gate
+      - versionkeeping-native-credentials-gate
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  # Copied from jobs.gate-passed in nisavid/pipelines docs/github-actions/required-gate.yml
+  # at bd204d966a8640fd0f15cd4c9f5350d8d173934c; see "Opt in to a gate-passed
+  # comment" in that directory's required-gate.md. Keep it out of every gate's needs.
+  gate-passed:
+    needs: [required]
+    if: >-
+      needs.required.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    continue-on-error: true
+    timeout-minutes: 1
+    concurrency:
+      group: gate-passed-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Comment on the pull request
+        shell: bash
+        working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          unset GH_TOKEN # Use this job's GITHUB_TOKEN.
+
+          marker="<!-- gate-passed:$PR_HEAD_SHA -->"
+          body=$(printf "All gates in this run passed at %s. Check the pull request's merge status separately, including app checks and gates outside this run.\n\n%s" "${PR_HEAD_SHA:0:7}" "$marker")
+
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
+          existing=$(gh api --paginate --slurp "$comments?per_page=100" |
+            jq -r --arg sha "$PR_HEAD_SHA" --arg marker "$marker" '
+              def legacy_comment($lines):
+                "<!-- gate-passed:" as $prefix | ":\($sha) -->" as $suffix |
+                ($lines[2] // "") as $line |
+                ($line | ltrimstr($prefix) | rtrimstr($suffix)) as $gate |
+                ($line | startswith($prefix) and endswith($suffix)) and
+                ($lines[1] == "") and
+                ($lines[0] == "\($gate) passed at \($sha[0:7]).");
+              first(.[][] | select(.user.login == "github-actions[bot]") |
+                ((.body // "") | split("\n")) as $lines |
+                select(($lines | index($marker)) != null or legacy_comment($lines)) | true) // empty
+            ')
+          current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha // empty')
+          if [[ -z "$current_head" ]]; then
+            printf 'Could not read the current pull request head.\n' >&2
+            exit 1
+          fi
+          if [[ "$current_head" != "$PR_HEAD_SHA" ]]; then
+            printf 'Skipping comment for %s. Pull request head is %s.\n' "$PR_HEAD_SHA" "$current_head"
+            exit 0
+          fi
+
+          if [[ -z "$existing" ]]; then
+            gh api --silent --method POST "$comments" -f "body=$body"
+          fi

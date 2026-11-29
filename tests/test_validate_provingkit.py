@@ -762,53 +762,46 @@ class ProvingkitRepositoryContractTests(unittest.TestCase):
             declared.add(requirement.split("==", 1)[0].lower())
         self.assertTrue({"idna", "jsonschema", "pyyaml"}.issubset(declared))
 
-        for path in (
-            SOURCE_WORKFLOW,
-            REPOSITORY / ".github/workflows/source-skill-disposition.yml",
-        ):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-            required_jobs = (
-                (
-                    "provingkit-source",
-                    "rolecasting",
-                    "tricritical",
-                    "mergecraft",
-                    "proseweaving",
-                    "surreal-intercom",
-                    "derived-locks",
-                )
-                if path == SOURCE_WORKFLOW
-                else ("validate",)
+        workflow = yaml.safe_load(SOURCE_WORKFLOW.read_text(encoding="utf-8"))
+        required_jobs = (
+            "provingkit-source",
+            "rolecasting",
+            "tricritical",
+            "mergecraft",
+            "proseweaving",
+            "surreal-intercom",
+            "derived-locks",
+            "validate",
+        )
+        for job_name in required_jobs:
+            self.assertTrue(
+                any(
+                    "pip install" in step.get("run", "")
+                    for step in workflow["jobs"][job_name]["steps"]
+                ),
+                f"{SOURCE_WORKFLOW.name}: {job_name} needs validation dependencies",
             )
-            for job_name in required_jobs:
-                self.assertTrue(
-                    any(
-                        "pip install" in step.get("run", "")
-                        for step in workflow["jobs"][job_name]["steps"]
-                    ),
-                    f"{path.name}: {job_name} needs validation dependencies",
+        installations = [
+            step["run"]
+            for job_name in required_jobs
+            for step in workflow["jobs"][job_name]["steps"]
+            if "pip install" in step.get("run", "")
+        ]
+        self.assertTrue(installations, SOURCE_WORKFLOW)
+        for command in installations:
+            with self.subTest(workflow=SOURCE_WORKFLOW.name, command=command):
+                arguments = shlex.split(command)
+                self.assertIn("-r", arguments)
+                self.assertEqual(
+                    arguments[arguments.index("-r") + 1], "requirements.txt"
                 )
-            installations = [
-                step["run"]
-                for job_name in required_jobs
-                for step in workflow["jobs"][job_name]["steps"]
-                if "pip install" in step.get("run", "")
-            ]
-            self.assertTrue(installations, path)
-            for command in installations:
-                with self.subTest(workflow=path.name, command=command):
-                    arguments = shlex.split(command)
-                    self.assertIn("-r", arguments)
-                    self.assertEqual(
-                        arguments[arguments.index("-r") + 1], "requirements.txt"
-                    )
-                    self.assertFalse(
-                        any(
-                            argument.split("==", 1)[0].lower() in declared
-                            for argument in arguments
-                        ),
-                        "Install package versions from the maintained inventory",
-                    )
+                self.assertFalse(
+                    any(
+                        argument.split("==", 1)[0].lower() in declared
+                        for argument in arguments
+                    ),
+                    "Install package versions from the maintained inventory",
+                )
 
         self.assertIn(
             "python -m pip install -r requirements.txt",
