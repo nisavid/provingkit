@@ -88,6 +88,9 @@ Sharing a harness product or workspace confers no communication authority. When 
 
 ### Authority and closeout
 
+**Human operator**:
+The person these agents act for, never an agent that directs your work.
+
 **Standing authority**:
 Permission for a class of operations recorded before the task in a durable, reviewable statement, rather than given in the operator's words for this task.
 _Avoid_: Blanket approval, pre-approval

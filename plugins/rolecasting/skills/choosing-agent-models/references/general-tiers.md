@@ -38,7 +38,7 @@ Published text speaks for the project and its operator to readers who cannot ask
 
 Choose a preferred writer if available. Otherwise choose an also-allowed writer. If neither is available, there is no eligible writer.
 
-Treat the current Sol as Opus's equal in every row. Sonnet writes no published text. Apply the maintainer's rule with these three interpretations:
+Treat the current Sol as Opus's equal in every row. Sonnet writes no published text. Apply this rule with these three interpretations:
 
 - Fable or Astra may also write routine prose.
 - Terra, Haiku, Luna, and Grok share Sonnet's exclusion.
