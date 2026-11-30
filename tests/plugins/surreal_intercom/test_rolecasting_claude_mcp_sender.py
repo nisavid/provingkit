@@ -2345,6 +2345,10 @@ class ClaudeNameSendTests(unittest.TestCase):
                      "Peer sessions (1):\n\n" + alpha):
             with self.subTest(page=page):
                 self.assert_listing_refuses(page, reason="listing_incomplete")
+        # The heading is checked before blank lines, so a blank first line is no heading.
+        page = "\n" + serve_listing(alpha)
+        with self.subTest(page=page):
+            self.assert_listing_refuses(page, reason="unrecognized_listing")
 
     def test_an_unreadable_serve_layout_label_that_could_carry_the_name_refuses(self):
         for title, selection in (("alpha [draft]", None),
@@ -2415,6 +2419,8 @@ class ClaudeNameSendTests(unittest.TestCase):
             (listing_object(text, rows=[{**structured_rows(text)[0], "ref": "bb34cd"}]),
              "listing_incomplete"),
             (listing_object(text, rows=[{**structured_rows(text)[0], "name": "beta"}]),
+             "listing_incomplete"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "type": "bg"}]),
              "listing_incomplete"),
         ):
             with self.subTest(page=page, reason=reason):

@@ -143,15 +143,36 @@ section count has the same nine-digit bound.
 
 An altered, missing, or repeated part, extra line, blank line, caller line,
 footer, unsupported row, other section, note, empty-list form, title block, or
-pagination footer refuses the entire listing before any `SendMessage` call. A
-blank line, a peer total that differs from the row count, a repeated row, a
-note, a missing sessions section, or text rows that differ from the structured
-rows records `listing_incomplete`. A first line that is not a peer heading with
-a positive count, or a row, label, or section outside the profile, records
-`unrecognized_listing`. A `ListAgents` call that fails or runs out of
-time, errs, or returns another result shape, including text that is not the
-JSON object above, records `listing_failed`, `listing_error`, or
-`unsupported_listing_result`, respectively.
+pagination footer refuses the entire listing before any `SendMessage` call.
+A `ListAgents` call that fails or runs out of time records `listing_failed`.
+A result outside the supported tool-result shape above, or with other than
+exactly one text item, records `unsupported_listing_result`, and a supported
+result flagged as an error records `listing_error`. The sender then checks the
+result in this order. The first check that fails records its reason, so each
+refused listing has exactly one reason:
+
+1. The text item must decode, with no repeated member or non-finite number,
+   to an object with exactly the members and member types above: a string
+   `listing`, `sections` and `notes` lists, each section's string `kind`,
+   integer `total`, and `rows` list, and each row's four string fields.
+   Anything else records `unsupported_listing_result`.
+2. Any entry in `notes` records `listing_incomplete`.
+3. A second section, or a section whose `kind` is not `sessions`, records
+   `unrecognized_listing`.
+4. A missing section, or a section `total` that differs from its row count,
+   records `listing_incomplete`.
+5. A first text line that is not a peer heading with a positive count records
+   `unrecognized_listing`.
+6. Any blank line, including one left by a trailing newline, records
+   `listing_incomplete`.
+7. Row by row, in order, a line that repeats an earlier row records
+   `listing_incomplete`. A line outside the row form, a label outside the
+   profile, or an unreadable label that could carry the requested name records
+   `unrecognized_listing`.
+8. A heading total that differs from the row count records
+   `listing_incomplete`.
+9. Text rows that differ from the structured rows in order, name, reference,
+   type, or status record `listing_incomplete`.
 
 The `claude mcp serve` child has no session of its own, so its layout names
 no caller: the sender has no caller name or reference to compare and refuses
