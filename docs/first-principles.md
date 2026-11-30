@@ -158,17 +158,15 @@ rest of this page. They can never be used to narrow the hatch.
   change to the hatch. Whether a copy governs is relative to an agent. A
   working copy that an agent runs in and loads its instructions from governs
   that agent, so a draft of a changed hatch belongs where no agent loads it.
-  Whether preparing a changed hatch for delivery is itself behavior that
-  results in a change, directly or indirectly, is not settled here: "How a
-  result counts" still governs, and this point does not answer it. Until it
-  is settled, it is unclear whether the hatch excludes a command to prepare
-  one, and "Why no command moves it" says what an agent does then. For this
-  repository's own steps, until a channel exists that verifies the
-  maintainer's sign-off on such a step, the step is the maintainer's own act:
-  no agent takes it, on anyone's command. How a changed hatch may reach
-  agents through equipment installed in a harness is not specified on this
-  page. This reading narrows nothing. It says where the first item bites, it
-  makes no change to the hatch permissible, and the limit that
+  Preparing a changed hatch where no agent loads it is not the change. An
+  agent commanded to prepare one does so there, stops before the step that
+  would deliver it, and says that it has stopped. For this repository's own
+  steps, until a channel exists that verifies the maintainer's sign-off on
+  such a step, the step is the maintainer's own act: no agent takes it, on
+  anyone's command. How a changed hatch may reach agents through equipment
+  installed in a harness is not specified on this page. This reading narrows
+  nothing. It says where the first item bites, it makes no change to the
+  hatch permissible, and the limit that
   [Taking up the principle](#taking-up-the-principle) sets on every revision
   stands.
 - **Why no command moves it.** The third item excludes a command whose
