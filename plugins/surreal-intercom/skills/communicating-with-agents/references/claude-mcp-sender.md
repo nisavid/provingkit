@@ -92,8 +92,40 @@ evidence before use.
 ## Find the named recipient
 
 A name request makes one `ListAgents` call before it can call `SendMessage`.
-The entire response must match the observed Claude Desktop layout, including
-the two blank lines. The names and references below are synthetic.
+The result's single text item must be a JSON object with exactly `listing`,
+`sections`, and `notes`, as the sender's own `claude mcp serve` child returns
+it. `notes` must be empty. `sections` must hold exactly one object with exactly
+`kind: "sessions"`, an integer `total` equal to its row count, and `rows`, each
+with exactly the string fields `name`, `ref`, `type`, and `status`. The JSON may
+not repeat a member or carry a non-finite number. The `listing` text is the
+peer heading followed by its rows, one per line, with no caller line, blank
+line, or footer. Its rows must equal the structured rows in order: the same
+name, reference, `interactive` type, and status. The names and references below
+are synthetic.
+
+```json
+{
+  "listing": "Peer sessions (2):\n  Fixture Team · Receiver [aa12bc]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago\n  Second Peer [bb34cd]  ·  interactive  ·  waiting  ·  Claude Desktop session  ·  started 3m ago",
+  "sections": [{"kind": "sessions", "total": 2, "rows": [
+    {"name": "Fixture Team · Receiver", "ref": "aa12bc", "type": "interactive", "status": "idle"},
+    {"name": "Second Peer", "ref": "bb34cd", "type": "interactive", "status": "waiting"}
+  ]}],
+  "notes": []
+}
+```
+
+The `listing` text reads:
+
+```text
+Peer sessions (2):
+  Fixture Team · Receiver [aa12bc]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago
+  Second Peer [bb34cd]  ·  interactive  ·  waiting  ·  Claude Desktop session  ·  started 3m ago
+```
+
+The sender also accepts, inside the same object, the in-session layout that
+an agent's own `ListAgents` call shows: a caller line, a blank line, the peer
+heading and rows, a blank line, and the Remote Control footer. No
+`claude mcp serve` result in this form has been observed.
 
 ```text
 This session is Fixture Origin [ab12ef] — the name other sessions use to message it (it is not listed below; a message to it would be a message to yourself).
@@ -107,7 +139,7 @@ Peer sessions (2):
 
 The peer heading must declare the exact positive row count. Each row uses two
 leading spaces, a name and a required six-digit lowercase hexadecimal
-reference, `interactive`, `idle` or `busy`, `Claude Desktop session`, and
+reference, `interactive`, `idle`, `busy`, or `waiting`, `Claude Desktop session`, and
 `started <age> ago`. The field separator is a middle dot with two spaces on
 each side. A middle dot with single spaces can be part of a name. The caller
 and row names must fit the name bounds and contain no field separators or
@@ -119,16 +151,27 @@ emits an integer with an `s`, `m`, `h`, or `d` suffix. The profile keeps
 `0s` and positive integers of up to nine digits without zero padding. The
 section count has the same nine-digit bound.
 
-An altered, missing, or repeated part, extra line, unsupported row, other
-section, note, empty-list form, title block, or pagination footer refuses the
-entire listing before any `SendMessage` call. A layout or count failure records
-`listing_incomplete`, and a heading, row, or label outside the profile records
-`unrecognized_listing`. A row reusing the caller's reference also records
-`listing_incomplete`. The caller's own name and a selection of the caller's
-reference record `self_destination`. A `ListAgents`
-call that fails or runs out of time, errs, or returns another result shape
-records `listing_failed`, `listing_error`, or `unsupported_listing_result`,
-respectively.
+An altered, missing, or repeated part, extra line, blank line in the
+`claude mcp serve` layout, unsupported row, other section, note, empty-list
+form, title block, or pagination footer refuses the entire listing before any
+`SendMessage` call. A layout or count failure, a note, a missing sessions
+section, or text rows that differ from the structured rows records
+`listing_incomplete`, and a heading, row, label, or section outside the profile
+records `unrecognized_listing`. A `ListAgents` call that fails or runs out of
+time, errs, or returns another result shape, including text that is not the
+JSON object above, records `listing_failed`, `listing_error`, or
+`unsupported_listing_result`, respectively.
+
+Only the in-session layout names a caller. There, a row reusing the caller's
+reference records `listing_incomplete`, and the caller's own name or a selection
+of the caller's reference records `self_destination`. The `claude mcp serve`
+child has no session of its own, so its layout names no caller: the sender has
+no caller name or reference to compare and refuses nothing there as
+`self_destination`. The reserved name `main` still refuses before any claim. If
+the invoking agent's own session is listed, its row is an ordinary peer row in
+that layout, and a request for its name addresses it; the caller must not
+request its own name. A name or selection that matches no row, or matches more
+than one, refuses as described below.
 
 In a row with the complete observed form and a valid reference, a title
 containing a square bracket or starting with `(` is unreadable. The sender
@@ -136,8 +179,9 @@ skips it only when its first field, including the bracketed reference,
 neither equals the requested name nor starts with the requested name
 followed by a space and `[`. Otherwise it refuses the whole send as
 `unrecognized_listing`. A shortened row or one missing its six-digit
-reference is outside the form. Embedded control text and the caller's
-reference cause refusal even on rows whose titles are unreadable.
+reference is outside the form. Embedded control text and, in the in-session
+layout, the caller's reference cause refusal even on rows whose titles are
+unreadable.
 Skipped rows count toward the peer total. Once listing begins,
 `unreadable_rows` records how many rows were skipped, in the sender result
 and in the possible-submission or `not_delivered` record. A refusal retains

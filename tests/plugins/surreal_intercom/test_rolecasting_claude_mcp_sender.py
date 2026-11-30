@@ -1111,6 +1111,47 @@ def desktop_listing(*rows, caller=CALLER):
     return "\n".join((caller, "", f"Peer sessions ({len(rows)}):", *rows, "", FOOTER))
 
 
+def serve_listing(*rows):
+    """The `claude mcp serve` layout: the peer heading and rows, nothing else."""
+    return "\n".join((f"Peer sessions ({len(rows)}):", *rows))
+
+
+class RawText(str):
+    """A ListAgents tool text served as given, without the JSON listing object."""
+
+
+def structured_rows(listing):
+    """One structured row per two-space line, split as the text shows it."""
+    rows = []
+    for line in listing.split("\n"):
+        if not line.startswith("  "):
+            continue
+        fields = line[2:].split(DOT)
+        label = re.fullmatch(r"(.*) \[([0-9a-f]{6})\]", fields[0])
+        rows.append({
+            "name": label[1] if label else fields[0], "ref": label[2] if label else "",
+            "type": fields[1] if len(fields) > 1 else "",
+            "status": fields[2] if len(fields) > 2 else "",
+        })
+    return rows
+
+
+def listing_object(listing, *, rows=None, total=None, kind="sessions", notes=()):
+    rows = structured_rows(listing) if rows is None else rows
+    return {"listing": listing, "sections": [{
+        "kind": kind, "total": len(rows) if total is None else total, "rows": rows,
+    }], "notes": list(notes)}
+
+
+def listing_text(page):
+    """The ListAgents text item: the observed JSON object unless the page is raw."""
+    if isinstance(page, RawText):
+        return str(page)
+    if isinstance(page, dict):
+        return json.dumps(page, ensure_ascii=False)
+    return json.dumps(listing_object(page), ensure_ascii=False)
+
+
 LISTING = desktop_listing(
     desktop_row("claude-receiver", "3fa9c1", age="5m"),
     desktop_row("twin", "aa11bb", status="busy", age="1m"),
@@ -1146,7 +1187,7 @@ class ClaudeNameSendTests(unittest.TestCase):
             send_tool = retained_destination_catalog()["tools"][0]
             if not constrained_destination:
                 del send_tool["inputSchema"]["properties"]["to"]["allOf"]
-            config = {"pages": list(pages), "mode": mode,
+            config = {"pages": [listing_text(page) for page in pages], "mode": mode,
                       "catalog": {"tools": [send_tool, LISTAGENTS_TOOL]}}
             (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
@@ -1882,11 +1923,17 @@ class ClaudeNameSendTests(unittest.TestCase):
             desktop_row("alpha", "aa12bc"), desktop_row("x" * 301, "bb34cd"),
         ), reason="unrecognized_listing")
 
-    def test_the_documented_desktop_listing_parses_and_addresses_each_example_row(self):
+    def test_the_documented_listings_parse_and_address_each_example_row(self):
         reference = (SCRIPTS.parent / "references" / "claude-mcp-sender.md").read_text(
             encoding="utf-8")
         section = reference.split("## Find the named recipient", 1)[1]
-        listing = section.split("```text\n", 1)[1].split("\n```", 1)[0]
+        result_text = section.split("```json\n", 1)[1].split("\n```", 1)[0]
+        serve_text, in_session = (
+            block.split("\n```", 1)[0] for block in section.split("```text\n")[1:3])
+        documented = json.loads(result_text)
+        # The documented text block is the documented object's listing.
+        self.assertEqual(documented["listing"], serve_text)
+        self.assertEqual(documented["sections"][0]["rows"], structured_rows(serve_text))
         expected = [
             {"name": name, "ref": ref, "section": "Peer sessions", "kind": "interactive",
              "local": True}
@@ -1895,17 +1942,24 @@ class ClaudeNameSendTests(unittest.TestCase):
         with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
             import claude_mcp_sender as sender
 
-        self.assertEqual(list(sender.parse_listing(listing, expected[0]["name"], None)), expected)
-        for row in expected:
-            with self.subTest(name=row["name"]), self.name_consumer(
-                    name=row["name"], pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
-                self.assertEqual(send()["reason"], "unverified_tool_result")
-                self.assertEqual(calls()[-1]["arguments"]["to"], row["name"])
-                record = bookkeeping("show", "send-1")
-                self.assertEqual(record["state"], "unknown")
-                bound = json.loads(record["attempts"][0]["observations"][1]["detail"])
-                self.assertEqual(bound["row"], row)
-                self.assertEqual(bound["to"], row["name"])
+        self.assertEqual(sender.decode_listing_result(result_text),
+                         (serve_text, documented["sections"][0]["rows"]))
+        for listing in (serve_text, in_session):
+            self.assertEqual(list(sender.parse_listing(listing, expected[0]["name"], None)),
+                             expected)
+            for row in expected:
+                with self.subTest(name=row["name"], listing=listing), self.name_consumer(
+                        name=row["name"], pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
+                    self.assertEqual(send()["reason"], "unverified_tool_result")
+                    self.assertEqual(calls()[-1]["arguments"]["to"], row["name"])
+                    record = bookkeeping("show", "send-1")
+                    self.assertEqual(record["state"], "unknown")
+                    bound = json.loads(record["attempts"][0]["observations"][1]["detail"])
+                    self.assertEqual(bound["row"], row)
+                    self.assertEqual(bound["to"], row["name"])
+        with self.name_consumer(name=expected[0]["name"], pages=(RawText(result_text),)) as (
+                _, _, send, _, calls, _):
+            self.assertEqual(send()["reason"], "unverified_tool_result")
 
     def test_the_listing_parser_accepts_the_duration_formatter_units(self):
         with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
@@ -1950,7 +2004,7 @@ class ClaudeNameSendTests(unittest.TestCase):
                 if self.request["method"] == "tools/list":
                     return {"tools": [retained_destination_catalog()["tools"][0], LISTAGENTS_TOOL]}
                 if self.calls[-1] == "ListAgents":
-                    return {"content": [{"type": "text", "text": self.listing}]}
+                    return {"content": [{"type": "text", "text": listing_text(self.listing)}]}
                 return {"content": [{"type": "text", "text": "Synthetic tool reply."}]}
 
             def close(self):
@@ -2149,3 +2203,228 @@ class ClaudeNameSendTests(unittest.TestCase):
                     self.assertEqual(send()["reason"], "claim_not_acquired")
                     self.assertEqual(bookkeeping("show", "send-1"), retained)
                     self.assertEqual([call["name"] for call in calls()], ["ListAgents", "SendMessage"])
+
+    # The `claude mcp serve` layout: a heading and rows, with no caller line,
+    # blank line, or footer, inside the JSON listing object.
+    SERVE_ROWS = (
+        desktop_row("Example Peer A", "a1b2c3", age="5h"),
+        desktop_row("Example Peer B", "d4e5f6", status="waiting", age="2h"),
+        desktop_row("Example Peer C", "0a1b2c", status="busy", age="7m"),
+    )
+
+    def test_the_serve_layout_sends_once_to_the_matching_peer(self):
+        for name, ref in (("Example Peer A", "a1b2c3"), ("Example Peer B", "d4e5f6")):
+            with self.subTest(name=name), self.name_consumer(
+                    name=name, pages=(serve_listing(*self.SERVE_ROWS),)) as (
+                    _, _, send, bookkeeping, calls, trace):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["peer_input"], "possible_submission")
+                self.assertEqual(result["unreadable_rows"], 0)
+                made = calls()
+                self.assertEqual([call["name"] for call in made], ["ListAgents", "SendMessage"])
+                self.assertEqual(made[1]["arguments"]["to"], name)
+                records = [json.loads(line) for line in trace.read_text().splitlines()]
+                self.assertEqual(len([r for r in records if "sendmessage_frame_bytes" in r]), 1)
+                retained = bookkeeping("show", "send-1")
+                self.assertEqual(retained["state"], "unknown")
+                bound = json.loads(retained["attempts"][0]["observations"][1]["detail"])
+                self.assertEqual(bound["to"], name)
+                self.assertEqual(bound["row"], {"name": name, "ref": ref,
+                                                "section": "Peer sessions",
+                                                "kind": "interactive", "local": True})
+
+    def test_the_serve_layout_names_no_caller_to_refuse_as_self(self):
+        # With no caller line there is no caller name or reference to compare.
+        rows = (desktop_row("Fixture Origin", "ab12ef"), desktop_row("alpha", "aa12bc"))
+        with self.name_consumer(name="Fixture Origin", pages=(serve_listing(*rows),)) as (
+                _, _, send, _, calls, _):
+            self.assertEqual(send()["reason"], "unverified_tool_result")
+            self.assertEqual(calls()[-1]["arguments"]["to"], "Fixture Origin")
+        with self.name_consumer(name="alpha", selection={"ref": "ab12ef"},
+                                pages=(serve_listing(*rows),)) as (_, _, send, bookkeeping, calls, _):
+            result = send()
+            self.assert_refused_without_send(result, "selection_not_in_listing", calls, bookkeeping)
+            self.assertEqual(result["candidates"], [
+                {"name": "alpha", "ref": "aa12bc", "kind": "interactive", "local": True}])
+
+    def test_a_serve_layout_name_or_ref_matching_nothing_refuses(self):
+        listing = serve_listing(*self.SERVE_ROWS)
+        with self.name_consumer(name="Example Peer Z", pages=(listing,)) as (
+                _, _, send, bookkeeping, calls, _):
+            self.assert_refused_without_send(send(), "no_matching_local_row", calls, bookkeeping)
+        with self.name_consumer(name="Example Peer A", selection={"ref": "ffffff"},
+                                pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
+            self.assert_refused_without_send(
+                send(), "selection_not_in_listing", calls, bookkeeping)
+
+    def test_a_serve_layout_name_matching_two_peers_needs_a_selection(self):
+        listing = serve_listing(desktop_row("twin", "aa11bb", status="waiting"),
+                                desktop_row("twin", "cc22dd"), desktop_row("alpha", "aa12bc"))
+        with self.name_consumer(name="twin", pages=(listing, listing)) as (
+                _, request, send, bookkeeping, calls, _):
+            first = send()
+            self.assert_refused_without_send(first, "ambiguous_name", calls, bookkeeping)
+            self.assertEqual(first["needs"], "selection")
+            self.assertCountEqual(first["candidates"], self.TWINS)
+            request.update({
+                "attempt_id": "send-1/attempt/2", "selection": {"ref": "aa11bb"},
+                "after_attempt": "send-1/attempt/1",
+                "decision_ref": "synthetic://decision/select-aa11bb",
+            })
+            self.assertEqual(send()["reason"], "unverified_tool_result")
+            self.assertEqual([call["name"] for call in calls()],
+                             ["ListAgents", "ListAgents", "SendMessage"])
+            self.assertEqual(calls()[-1]["arguments"]["to"], "twin [aa11bb]")
+
+    def test_a_serve_layout_row_reusing_a_peers_reference_cannot_be_selected(self):
+        listing = serve_listing(desktop_row("alpha", "aa12bc"),
+                                desktop_row("alpha", "aa12bc", status="busy"))
+        with self.name_consumer(name="alpha", selection={"ref": "aa12bc"},
+                                pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
+            result = send()
+            self.assert_refused_without_send(result, "ambiguous_selection", calls, bookkeeping)
+            self.assertNotIn("needs", result)
+        with self.name_consumer(name="alpha", pages=(listing,)) as (
+                _, _, send, bookkeeping, calls, _):
+            result = send()
+            self.assert_refused_without_send(result, "ambiguous_name", calls, bookkeeping)
+            self.assertNotIn("needs", result)
+
+    def test_a_serve_layout_count_that_differs_from_its_rows_refuses(self):
+        rows = self.SERVE_ROWS
+        text = serve_listing(*rows)
+        for page in (
+            text.replace("Peer sessions (3):", "Peer sessions (4):"),
+            text.replace("Peer sessions (3):", "Peer sessions (2):"),
+            listing_object(text, total=4),
+            listing_object(text, rows=structured_rows(text)[:2], total=2),
+        ):
+            with self.subTest(page=page):
+                self.assert_listing_refuses(page, reason="listing_incomplete")
+
+    def test_serve_layout_empty_list_forms_refuse(self):
+        heading = "Peer sessions (0):"
+        for page, reason in (
+            (heading, "listing_incomplete"),
+            (heading + "\n" + desktop_row("alpha", "aa12bc"), "listing_incomplete"),
+            ("", "listing_incomplete"),
+            ("No reachable agents.", "listing_incomplete"),
+            ({"listing": heading, "sections": [], "notes": []}, "listing_incomplete"),
+            ({"listing": serve_listing(desktop_row("alpha", "aa12bc")), "sections": [],
+              "notes": []}, "listing_incomplete"),
+            (listing_object(heading, rows=[]), "listing_incomplete"),
+        ):
+            with self.subTest(page=page):
+                self.assert_listing_refuses(page, reason=reason)
+
+    def test_a_repeated_serve_layout_row_refuses(self):
+        other = desktop_row("other", "bb34cd")
+        self.assert_listing_refuses(serve_listing(desktop_row("alpha", "aa12bc"), other, other),
+                                    reason="listing_incomplete")
+
+    def test_an_unrecognized_serve_layout_row_or_heading_refuses(self):
+        alpha = desktop_row("alpha", "aa12bc")
+        for page in (
+            serve_listing(alpha, desktop_row("other", "bb34cd", status="shell")),
+            serve_listing(alpha, desktop_row("other", "bb34cd", status="idle (waiting)")),
+            serve_listing(alpha, "  " + DOT.join(("other [bb34cd]", "interactive", "idle"))),
+            serve_listing(alpha, desktop_row("other No reachable agents", "bb34cd")),
+            serve_listing(alpha) + "\nChats (1):",
+            serve_listing(alpha) + "\n" + FOOTER,
+        ):
+            with self.subTest(page=page):
+                self.assert_listing_refuses(page, reason="unrecognized_listing")
+        # A first line that is no peer heading leaves neither layout complete.
+        for page in (serve_listing(alpha).replace("Peer sessions", "Peer Sessions"),
+                     "Chats (1):\n" + alpha):
+            with self.subTest(page=page):
+                self.assert_listing_refuses(page, reason="listing_incomplete")
+
+    def test_an_extra_trailing_serve_layout_line_refuses(self):
+        alpha = desktop_row("alpha", "aa12bc")
+        for extra in ("… and 2 more sessions not shown", "Foreign line.",
+                      '(… 2 more not shown — call again with cursor="1234abcd" for the next page)'):
+            with self.subTest(extra=extra):
+                self.assert_listing_refuses(serve_listing(alpha) + "\n" + extra,
+                                            reason="unrecognized_listing")
+
+    def test_a_blank_serve_layout_line_refuses(self):
+        alpha = desktop_row("alpha", "aa12bc")
+        for page in (serve_listing(alpha) + "\n", serve_listing(alpha) + "\n\n",
+                     serve_listing(alpha) + "\n\n" + FOOTER,
+                     "Peer sessions (1):\n\n" + alpha):
+            with self.subTest(page=page):
+                self.assert_listing_refuses(page, reason="listing_incomplete")
+
+    def test_an_unreadable_serve_layout_label_that_could_carry_the_name_refuses(self):
+        for title, selection in (("alpha [draft]", None),
+                                 ("alpha [aa12bc]", {"ref": "aa12bc"})):
+            with self.subTest(title=title, selection=selection):
+                self.assert_listing_refuses(serve_listing(
+                    desktop_row("other [draft]", "cc56de"),
+                    desktop_row("alpha", "aa12bc"),
+                    desktop_row(title, "bb34cd"),
+                ), selection=selection, reason="unrecognized_listing", unreadable_rows=1)
+        listing = serve_listing(desktop_row("alpha", "aa12bc"), desktop_row("(draft) other", "bb34cd"))
+        with self.name_consumer(name="alpha", pages=(listing,)) as (_, _, send, _, calls, _):
+            result = send()
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual(result["unreadable_rows"], 1)
+            self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+
+    def test_a_caller_line_inside_the_listing_object_keeps_its_caller_checks(self):
+        alpha = desktop_row("alpha", "aa12bc")
+        with self.name_consumer(name="alpha", pages=(desktop_listing(alpha),)) as (
+                _, _, send, _, calls, _):
+            self.assertEqual(send()["reason"], "unverified_tool_result")
+            self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+        self.assert_listing_refuses(desktop_listing(desktop_row("Fixture Origin", "aa12bc")),
+                                    name="Fixture Origin", reason="self_destination")
+        self.assert_listing_refuses(desktop_listing(alpha), selection={"ref": "ab12ef"},
+                                    reason="self_destination")
+        self.assert_listing_refuses(desktop_listing(alpha, desktop_row("other", "ab12ef")),
+                                    reason="listing_incomplete")
+        # A caller line without the blank lines and footer is neither layout.
+        self.assert_listing_refuses("\n".join((CALLER, serve_listing(alpha))),
+                                    reason="listing_incomplete")
+
+    def test_a_listing_without_the_observed_json_object_refuses(self):
+        text = serve_listing(desktop_row("alpha", "aa12bc"))
+        good = listing_object(text)
+        duplicate = json.dumps(good)[:-1] + ', "notes": []}'
+        for page, reason in (
+            (RawText(text), "unsupported_listing_result"),
+            (RawText(desktop_listing(desktop_row("alpha", "aa12bc"))), "unsupported_listing_result"),
+            (RawText(json.dumps(text)), "unsupported_listing_result"),
+            (RawText(json.dumps([good])), "unsupported_listing_result"),
+            (RawText(duplicate), "unsupported_listing_result"),
+            (RawText(json.dumps(good) + "\n" + json.dumps(good)), "unsupported_listing_result"),
+            (RawText(json.dumps(good).replace('"total": 1', '"total": NaN')),
+             "unsupported_listing_result"),
+            ({"listing": text}, "unsupported_listing_result"),
+            ({**good, "cursor": "1234abcd"}, "unsupported_listing_result"),
+            ({**good, "listing": [text]}, "unsupported_listing_result"),
+            ({**good, "notes": None}, "unsupported_listing_result"),
+            (listing_object(text, total="1"), "unsupported_listing_result"),
+            (listing_object(text, total=True), "unsupported_listing_result"),
+            (listing_object(text, total=1.0), "unsupported_listing_result"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "local": True}]),
+             "unsupported_listing_result"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "ref": None}]),
+             "unsupported_listing_result"),
+            ({**good, "sections": [{**good["sections"][0], "cursor": "x"}]},
+             "unsupported_listing_result"),
+            (listing_object(text, notes=["… and 2 more sessions not shown"]), "listing_incomplete"),
+            (listing_object(text, notes=[{}]), "listing_incomplete"),
+            (listing_object(text, kind="chats"), "unrecognized_listing"),
+            ({**good, "sections": good["sections"] * 2}, "unrecognized_listing"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "status": "busy"}]),
+             "listing_incomplete"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "ref": "bb34cd"}]),
+             "listing_incomplete"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "name": "beta"}]),
+             "listing_incomplete"),
+        ):
+            with self.subTest(page=page, reason=reason):
+                self.assert_listing_refuses(page, reason=reason)
