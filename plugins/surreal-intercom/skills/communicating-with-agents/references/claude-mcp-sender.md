@@ -163,7 +163,7 @@ refused listing has exactly one reason:
    records `listing_incomplete`.
 5. A first text line that is not a peer heading with a positive count records
    `unrecognized_listing`.
-6. Any blank line, including one left by a trailing newline, records
+6. Any empty line, including one left by a trailing newline, records
    `listing_incomplete`.
 7. Row by row, in order, a line that repeats an earlier row records
    `listing_incomplete`. A line outside the row form, a label outside the

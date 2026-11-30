@@ -2349,6 +2349,12 @@ class ClaudeNameSendTests(unittest.TestCase):
         page = "\n" + serve_listing(alpha)
         with self.subTest(page=page):
             self.assert_listing_refuses(page, reason="unrecognized_listing")
+        # Only an empty line is blank; a whitespace-only line is outside the row form.
+        bravo = desktop_row("bravo", "bb34cd")
+        for page in ("Peer sessions (1):\n" + alpha + "\n  ",
+                     "\n".join(("Peer sessions (2):", alpha, "   ", bravo))):
+            with self.subTest(page=page):
+                self.assert_listing_refuses(page, reason="unrecognized_listing")
 
     def test_an_unreadable_serve_layout_label_that_could_carry_the_name_refuses(self):
         for title, selection in (("alpha [draft]", None),
