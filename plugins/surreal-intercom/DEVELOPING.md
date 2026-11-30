@@ -108,15 +108,16 @@ By-name Claude sends use a disposable stdio child that serves a catalog with
 `SendMessage` and `ListAgents` and a synthetic listing object in the observed
 `claude mcp serve` layout the
 [Claude MCP sender](skills/communicating-with-agents/references/claude-mcp-sender.md)
-documents, and in its in-session layout. Build fixtures from that structure with
-invented names and references only. Cover exactly one `ListAgents` call and one
-`SendMessage` call, with the send reply retained as `unknown`. Check that every
-invalid listing refuses before `SendMessage`, including unsupported rows beside
-a valid destination, embedded control text, pagination, caller identity
-conflicts, blank or extra lines, a peer total that differs from its row count,
+documents. Build fixtures from that structure with invented names and
+references only. Cover exactly one `ListAgents` call and one `SendMessage`
+call, with the send reply retained as `unknown`. Check that every invalid
+listing refuses before `SendMessage`, including unsupported rows and statuses
+beside a valid destination, embedded control text, pagination, a caller line or
+footer, blank or extra lines, a peer total that differs from its row count,
 text rows that differ from the structured rows, notes, other sections, and text
 outside the JSON listing object. Show that the `claude mcp serve` layout names
-no caller to refuse as `self_destination`. Exercise no matching row, ambiguous name,
+no caller to refuse as `self_destination` and that a `waiting` or `shell` row is
+an ordinary peer. Exercise no matching row, ambiguous name,
 ambiguous selection, and a selected reference absent from the listing.
 Check that a matching singleton selection sends the bare name and that
 selection qualifies an address when several rows carry the name. Cover the

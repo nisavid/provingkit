@@ -122,28 +122,18 @@ Peer sessions (2):
   Second Peer [bb34cd]  ·  interactive  ·  waiting  ·  Claude Desktop session  ·  started 3m ago
 ```
 
-The sender also accepts, inside the same object, the in-session layout that
-an agent's own `ListAgents` call shows: a caller line, a blank line, the peer
-heading and rows, a blank line, and the Remote Control footer. No
-`claude mcp serve` result in this form has been observed.
-
-```text
-This session is Fixture Origin [ab12ef] — the name other sessions use to message it (it is not listed below; a message to it would be a message to yourself).
-
-Peer sessions (2):
-  Fixture Team · Receiver [aa12bc]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago
-  Second Peer [bb34cd]  ·  interactive  ·  busy  ·  Claude Desktop session  ·  started 3h ago
-
-[Cloud sessions and other computers are not listed because Remote Control is off in this session. The user can turn it on with the Remote Control switch in the app; then list again.]
-```
-
-The peer heading must declare the exact positive row count. Each row uses two
-leading spaces, a name and a required six-digit lowercase hexadecimal
-reference, `interactive`, `idle`, `busy`, or `waiting`, `Claude Desktop session`, and
-`started <age> ago`. The field separator is a middle dot with two spaces on
-each side. A middle dot with single spaces can be part of a name. The caller
-and row names must fit the name bounds and contain no field separators or
-listing control text, including headings, footer text, and notices about
+The first line must be the peer heading, and it must declare the exact
+positive row count. Each row uses two leading spaces, a name and a required
+six-digit lowercase hexadecimal reference, `interactive`, a status,
+`Claude Desktop session`, and `started <age> ago`. The status is `idle`,
+`busy`, `waiting`, or `shell`: the session-registry status domain that
+Claude Code 2.1.330 through 2.1.332 define and that `ListAgents` prints. The
+interactive presence writer reports `shell` for an idle session with an
+unfinished background shell task; the SDK writer reports only `busy`,
+`waiting`, or `idle`. The field separator is a middle dot with two spaces on
+each side. A middle dot with single spaces can be part of a name. Row names
+must fit the name bounds and contain no field separators or listing control
+text, including headings, caller lines, footer text, and notices about
 missing, hidden, or unreadable sessions.
 
 The Claude Code 2.1.331 duration formatter in `mostSignificantOnly` mode
@@ -151,27 +141,25 @@ emits an integer with an `s`, `m`, `h`, or `d` suffix. The profile keeps
 `0s` and positive integers of up to nine digits without zero padding. The
 section count has the same nine-digit bound.
 
-An altered, missing, or repeated part, extra line, blank line in the
-`claude mcp serve` layout, unsupported row, other section, note, empty-list
-form, title block, or pagination footer refuses the entire listing before any
-`SendMessage` call. A layout or count failure, a note, a missing sessions
-section, or text rows that differ from the structured rows records
-`listing_incomplete`, and a heading, row, label, or section outside the profile
-records `unrecognized_listing`. A `ListAgents` call that fails or runs out of
+An altered, missing, or repeated part, extra line, blank line, caller line,
+footer, unsupported row, other section, note, empty-list form, title block, or
+pagination footer refuses the entire listing before any `SendMessage` call. A
+blank line, a peer total that differs from the row count, a repeated row, a
+note, a missing sessions section, or text rows that differ from the structured
+rows records `listing_incomplete`. A first line that is not a peer heading with
+a positive count, or a row, label, or section outside the profile, records
+`unrecognized_listing`. A `ListAgents` call that fails or runs out of
 time, errs, or returns another result shape, including text that is not the
 JSON object above, records `listing_failed`, `listing_error`, or
 `unsupported_listing_result`, respectively.
 
-Only the in-session layout names a caller. There, a row reusing the caller's
-reference records `listing_incomplete`, and the caller's own name or a selection
-of the caller's reference records `self_destination`. The `claude mcp serve`
-child has no session of its own, so its layout names no caller: the sender has
-no caller name or reference to compare and refuses nothing there as
-`self_destination`. The reserved name `main` still refuses before any claim. If
-the invoking agent's own session is listed, its row is an ordinary peer row in
-that layout, and a request for its name addresses it; the caller must not
-request its own name. A name or selection that matches no row, or matches more
-than one, refuses as described below.
+The `claude mcp serve` child has no session of its own, so its layout names
+no caller: the sender has no caller name or reference to compare and refuses
+nothing from the listing as `self_destination`. The reserved name `main` still
+refuses before any claim. If the invoking agent's own session is listed, its
+row is an ordinary peer row, and a request for its name addresses it; the
+caller must not request its own name. A name or selection that matches no
+row, or matches more than one, refuses as described below.
 
 In a row with the complete observed form and a valid reference, a title
 containing a square bracket or starting with `(` is unreadable. The sender
@@ -179,9 +167,8 @@ skips it only when its first field, including the bracketed reference,
 neither equals the requested name nor starts with the requested name
 followed by a space and `[`. Otherwise it refuses the whole send as
 `unrecognized_listing`. A shortened row or one missing its six-digit
-reference is outside the form. Embedded control text and, in the in-session
-layout, the caller's reference cause refusal even on rows whose titles are
-unreadable.
+reference is outside the form. Embedded control text causes refusal even on
+rows whose titles are unreadable.
 Skipped rows count toward the peer total. Once listing begins,
 `unreadable_rows` records how many rows were skipped, in the sender result
 and in the possible-submission or `not_delivered` record. A refusal retains
