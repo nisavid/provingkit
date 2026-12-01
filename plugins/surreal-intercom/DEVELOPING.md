@@ -67,8 +67,10 @@ actual boundary.
 
 When preparing the [technical readiness handoff](https://github.com/nisavid/provingkit/issues/854),
 follow the [ordinary-use review procedure](../../docs/agents/consumer-specifications.md#complete-the-delivery).
-Record the procedure revision, the reviewer's first observation, and what they
-received before and after it in the readiness evidence for the independent adopter.
+In the private #997 qualification handoff, record the candidate revision the
+reviewer actually observed, the procedure revision, the first observation, and
+what the reviewer received before and after it. Use that handoff for the
+independent adoption decision with Proto-Factory.
 
 The [Codex route nomination procedure](skills/communicating-with-agents/references/codex-route-nomination.md)
 owns bounded direct-primary listener classification and private nomination
