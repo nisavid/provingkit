@@ -66,13 +66,9 @@ remain separate source work. Advertise it only after implementation and checks a
 actual boundary.
 
 When preparing the [technical readiness handoff](https://github.com/nisavid/provingkit/issues/854),
-apply the [consumer delivery check](../../docs/agents/consumer-specifications.md#complete-the-delivery)
-with an independent reviewer. Start with the ordinary consumer task, the normal
-success and use conditions, and the whole candidate. Record what the reviewer
-received and observed before sharing any focused diagnostic question or requested
-judgment, diagnostics, repair notes, overlays, author checks, or test verdicts.
-Record what you disclose afterward and compare the producer's evidence with the
-first observation before accepting readiness.
+follow the [ordinary-use review procedure](../../docs/agents/consumer-specifications.md#complete-the-delivery).
+Record the procedure revision, the reviewer's first observation, and what they
+received before and after it in the readiness evidence for the independent adopter.
 
 The [Codex route nomination procedure](skills/communicating-with-agents/references/codex-route-nomination.md)
 owns bounded direct-primary listener classification and private nomination
