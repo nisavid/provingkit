@@ -65,6 +65,15 @@ shutdown, or live recovery. The general matching-reply observer and finite Claud
 remain separate source work. Advertise it only after implementation and checks at its
 actual boundary.
 
+When preparing the [technical readiness handoff](https://github.com/nisavid/provingkit/issues/854),
+apply the [consumer delivery check](../../docs/agents/consumer-specifications.md#complete-the-delivery)
+with an independent reviewer. Start with the ordinary consumer task, the normal
+success and use conditions, and the whole candidate. Record what the reviewer
+received and observed before sharing any focused diagnostic question or requested
+judgment, diagnostics, repair notes, overlays, author checks, or test verdicts.
+Record what you disclose afterward and compare the producer's evidence with the
+first observation before accepting readiness.
+
 The [Codex route nomination procedure](skills/communicating-with-agents/references/codex-route-nomination.md)
 owns bounded direct-primary listener classification and private nomination
 publication. Its public CLI fixture must keep unrelated held listeners in the
