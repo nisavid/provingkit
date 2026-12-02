@@ -67,18 +67,23 @@ actual boundary.
 
 When preparing the [technical readiness handoff](https://github.com/nisavid/provingkit/issues/854),
 follow the [ordinary-use review procedure](../../docs/agents/consumer-specifications.md#complete-the-delivery).
-Get the existing private #997 qualification handoff and its authorized
-Proto-Factory recipient from Provingkit Dispatch. Check the handoff against
-its recorded digest and verify the private destination and recipient against
-the approved binding. Preserve the original handoff. On that private surface,
-add or link the complete first-look record as a successor for Proto-Factory's
-independent adoption decision.
+Get the existing private #997 qualification handoff and its retained return
+instructions from Provingkit Dispatch. Use those instructions for the expected
+handoff digest and approved private destination and Proto-Factory recipient.
+Verify the handoff and return details against that record. If any required
+evidence is missing or a check fails, hold the successor and report the gap to
+Dispatch through the existing route. Preserve the original handoff. On the
+verified private surface, add the complete first-look record as a successor for
+Proto-Factory's independent adoption decision. A link must give the approved
+recipient access to the record under the same privacy boundary.
 
 Keep the procedure revision the reviewer loaded and record what was disclosed
 after the first-look record was captured. Apply the qualification handoff's
-return requirements to the actual observation. When the review exercises an
-artifact or installed resource, bind its digest to the native caller in the
-record.
+return requirements to the actual observation. State which relevant active
+behavior was left unobserved and why. In the first-look record, bind any
+exercised artifact or installed resource by digest to the observed candidate
+revision and actual native caller. Record any mismatch between the candidate
+revision and exercised build as a limit on the observation.
 
 The [Codex route nomination procedure](skills/communicating-with-agents/references/codex-route-nomination.md)
 owns bounded direct-primary listener classification and private nomination
