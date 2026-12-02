@@ -68,12 +68,17 @@ actual boundary.
 When preparing the [technical readiness handoff](https://github.com/nisavid/provingkit/issues/854),
 follow the [ordinary-use review procedure](../../docs/agents/consumer-specifications.md#complete-the-delivery).
 Get the existing private #997 qualification handoff and its authorized
-Proto-Factory recipient from Provingkit Dispatch. Include or link the complete
-first-look record on that verified private surface. Preserve the observed
-candidate and procedure revisions, what the reviewer received before and after
-recording the observation, what they did and observed, any help they needed,
-observation limits, and any active behavior recorded as unobserved. Proto-Factory
-uses the handoff for its independent adoption decision.
+Proto-Factory recipient from Provingkit Dispatch. Check the handoff against
+its recorded digest and verify the private destination and recipient against
+the approved binding. Preserve the original handoff. On that private surface,
+add or link the complete first-look record as a successor for Proto-Factory's
+independent adoption decision.
+
+Keep the procedure revision the reviewer loaded and record what was disclosed
+after the first-look record was captured. Apply the qualification handoff's
+return requirements to the actual observation. When the review exercises an
+artifact or installed resource, bind its digest to the native caller in the
+record.
 
 The [Codex route nomination procedure](skills/communicating-with-agents/references/codex-route-nomination.md)
 owns bounded direct-primary listener classification and private nomination
