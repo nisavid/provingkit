@@ -74,16 +74,21 @@ Verify the handoff and return details against that record. If any required
 evidence is missing or a check fails, hold the successor and report the gap to
 Dispatch through the existing route. Preserve the original handoff. On the
 verified private surface, add the complete first-look record as a successor for
-Proto-Factory's independent adoption decision. A link must give the approved
-recipient access to the record under the same privacy boundary.
+Proto-Factory's independent adoption decision. Link to the record only if
+the approved recipient's access and the handoff's privacy boundary are
+established. Otherwise include the record directly if permitted. If neither
+form is available, hold the successor and report the gap to Dispatch.
 
 Keep the procedure revision the reviewer loaded and record what was disclosed
 after the first-look record was captured. Apply the qualification handoff's
 return requirements to the actual observation. State which relevant active
-behavior was left unobserved and why. In the first-look record, bind any
-exercised artifact or installed resource by digest to the observed candidate
-revision and actual native caller. Record any mismatch between the candidate
-revision and exercised build as a limit on the observation.
+behavior was left unobserved and why. Record the exercised resource digest and
+actual native caller. Match the exercised bytes to the observed candidate
+revision using the frozen source or its retained release or installation
+evidence. For an installed resource, use the supported load readback to match
+the loaded bytes to that evidence. If the match is missing or fails, record
+the limit and attribute the active result only to the resource and caller
+actually exercised.
 
 The [Codex route nomination procedure](skills/communicating-with-agents/references/codex-route-nomination.md)
 owns bounded direct-primary listener classification and private nomination
