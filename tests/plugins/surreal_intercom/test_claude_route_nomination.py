@@ -1069,16 +1069,18 @@ import sys
 from pathlib import Path
 
 assert sys.argv[1:] == ["mcp", "serve"], sys.argv
-LISTING = (
-    "This session is Fixture Origin [ab12ef] — the name other sessions use to message it "
-    "(it is not listed below; a message to it would be a message to yourself).\\n\\n"
-    "Peer sessions (1):\\n"
-    "  claude-receiver [3fa9c1]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  "
-    "started 8h ago\\n\\n"
-    "[Cloud sessions and other computers are not listed because Remote Control is off "
-    "in this session. The user can turn it on with the Remote Control switch in the app; "
-    "then list again.]"
-)
+# The observed `claude mcp serve` result: a JSON object whose listing has no caller line.
+LISTING = json.dumps({
+    "listing": (
+        "Peer sessions (1):\\n"
+        "  claude-receiver [3fa9c1]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  "
+        "started 8h ago"
+    ),
+    "sections": [{"kind": "sessions", "total": 1, "rows": [
+        {"name": "claude-receiver", "ref": "3fa9c1", "type": "interactive", "status": "idle"},
+    ]}],
+    "notes": [],
+})
 CURSOR = {"type": "string"}
 CATALOG = {"tools": [
     {"name": "SendMessage", "inputSchema": {
