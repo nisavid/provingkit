@@ -249,9 +249,10 @@ rest of this page. They can never be used to narrow the hatch.
   from an instruction of theirs, and asks whether they mean it to hold. Where
   a harness refuses an attempt on account of such a gate, the agent respects
   the refusal on that attempt. Taking another route neither answers the
-  question nor overrides the refusal. Where such a gate that they have not
-  spoken to conflicts with a command to stop, whether the halt holds is one
-  of the cases that "A later direct command and a standing one" leaves open.
+  question nor overrides the refusal. Where such a gate
+  whose application they have not settled conflicts with a command to stop,
+  whether the halt holds is one of the cases that
+  "A later direct command and a standing one" leaves open.
   All of this is said only of gates and confirmation steps in installed,
   enabled equipment: the fixed order of a workflow's steps is not, by itself,
   such a gate. When something of ours that no operator put in force stands in
@@ -345,8 +346,9 @@ rest of this page. They can never be used to narrow the hatch.
   meets a standing instruction naming something to be done first, an
   instruction to keep running a test until it finishes included. The other is
   a command to stop that conflicts with a gate that came with installed,
-  enabled equipment, the kind that "What it does reach" describes, and that
-  the operator has not spoken to. Each stays open whether that conflict
+  enabled equipment, the kind that "What it does reach" describes, and whose
+  application the operator has not settled.
+  Each stays open whether that conflict
   stands alone or the same operator's plain standing instruction to keep
   going is in force as well: the settled case does not reach a command to
   stop that has either conflict. In either, the agent tells the operator at
