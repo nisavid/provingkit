@@ -76,6 +76,11 @@ lock.
 
 ## Git and validation
 
+Before freezing formal inputs for an independent review of consumer behavior or
+agent guidance, the review leader uses
+[Complete the delivery](docs/agents/consumer-specifications.md#complete-the-delivery)
+to decide whether the candidate needs an independent first look.
+
 Keep history machine-checkable: use Conventional Commits for commits and PR
 titles (Cocogitto adapter: `commit-msg`/`pre-push`, installed by
 `cog install-hook --all`).
