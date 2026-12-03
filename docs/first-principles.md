@@ -244,12 +244,12 @@ rest of this page. They can never be used to narrow the hatch.
   advises or a hook enforces it. It may or may not be what they meant, and
   that is theirs to say, gate by gate; what they say about it, with or before
   a command or when asked, is their command. So where such a gate stands in
-  the way of their command and they have not spoken to it, the agent tells
-  them at once which gate it is and that it came with the equipment and not
-  from an instruction of theirs, and asks whether they mean it to hold. Where
-  a harness refuses an attempt on account of such a gate, the agent respects
-  the refusal on that attempt. Taking another route neither answers the
-  question nor overrides the refusal. Where such a gate
+  the way of their command and they have not settled whether it applies, the
+  agent tells them at once which gate it is and that it came with the
+  equipment and not from an instruction of theirs, and asks whether they mean
+  it to hold. Where a harness refuses an attempt on account of such a gate,
+  the agent respects the refusal on that attempt. Taking another route
+  neither answers the question nor overrides the refusal. Where such a gate
   whose application they have not settled conflicts with a command to stop,
   whether the halt holds is one of the cases that
   "A later direct command and a standing one" leaves open.
@@ -289,9 +289,7 @@ rest of this page. They can never be used to narrow the hatch.
   lacks the means, or a guard that the hatch does not reach stopped it. It
   tells the operator what is true, so that they can command again. A rule or
   a gate of ours that no operator put in force, and that serves no operator's
-  instruction or intent, is not by itself such a reason. "What it does reach"
-  says how an agent meets one that an operator did put in force, or that
-  serves an operator's instruction or intent.
+  instruction or intent, is not by itself such a reason.
 - **Who an operator is.** The hatch speaks of "an operator of that agent's
   harness". As a starting point, an operator of an agent's harness is whoever
   operates that harness and directs the agent's work there. That can be a
