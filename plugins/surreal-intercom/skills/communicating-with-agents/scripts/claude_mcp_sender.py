@@ -102,7 +102,6 @@ def validate(request):
             raise InspectionError("self_destination")
         if (
             not supported_listing_label(name) or unreadable_listing_label(name)
-            or SURROGATE_PATTERN.search(name)
             # A name is never sent as a route: the sender does not look for one itself.
             or name.startswith(ROUTE_PREFIX)
         ):
@@ -351,6 +350,7 @@ def supported_listing_label(name):
         and LISTING_TITLE.fullmatch(name) is not None
         and name == name.strip()
         and not name.startswith("<")
+        and SURROGATE_PATTERN.search(name) is None
         and utf16_units(name) <= 300
         and LISTING_FIELD_SEPARATOR not in name
         and LISTING_CONTROL_TEXT.search(name) is None
@@ -586,14 +586,14 @@ class StdioMcpChild:
         if not self.read_ready(remaining):
             raise InspectionError("deadline")
 
-    def reply(self, identity):
+    def reply(self, identity, *, strict=False):
         while True:
             if b"\n" in self.buffer:
                 line, _, rest = self.buffer.partition(b"\n")
                 self.buffer = bytearray(rest)
                 try:
-                    value = json.loads(line)
-                except (ValueError, UnicodeError) as error:
+                    value = strict_json(line) if strict else json.loads(line)
+                except (ValueError, UnicodeError, RecursionError) as error:
                     raise InspectionError("invalid_jsonrpc") from error
                 if (
                     not isinstance(value, dict) or value.get("jsonrpc") != "2.0"
@@ -696,7 +696,7 @@ def read_listing(child, identity, name):
         "params": {"name": "ListAgents", "arguments": {}},
     })
     try:
-        result = child.reply(identity)
+        result = child.reply(identity, strict=True)
     except OSError as error:
         raise InspectionError("reply_read_failed") from error
     if not supported_tool_result(result) or len(result["content"]) != 1:

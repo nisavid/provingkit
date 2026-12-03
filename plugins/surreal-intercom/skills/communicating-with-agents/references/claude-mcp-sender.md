@@ -85,8 +85,8 @@ members and non-finite numbers in these error replies. Notification
 interleaving and other protocol variants are outside this parser's scope. Tool
 results support only text content items with exactly `type` and `text`, an
 optional Boolean `isError`, and optional object `_meta`. Other content shapes
-are unsupported. General result parsing still allows duplicate members and
-non-finite values. Broader support requires a reviewed source change and new
+are unsupported. The outer `ListAgents` reply rejects duplicate members and
+non-finite numbers before any send. Other ordinary results still allow them. Broader support requires a reviewed source change and new
 evidence before use.
 
 ## Find the named recipient
@@ -134,7 +134,8 @@ unfinished background shell task; the SDK writer reports only `busy`,
 each side. A middle dot with single spaces can be part of a name. Row names
 must fit the name bounds and contain no field separators or listing control
 text, including headings, caller lines, footer text, and notices about
-missing, hidden, or unreadable sessions.
+missing, hidden, or unreadable sessions. Unpaired surrogates in any peer name
+refuse the whole listing.
 
 The Claude Code 2.1.331 duration formatter in `mostSignificantOnly` mode
 emits an integer with an `s`, `m`, `h`, or `d` suffix. The profile keeps
@@ -144,7 +145,8 @@ section count has the same nine-digit bound.
 An altered, missing, or repeated part, extra line, blank line, caller line,
 footer, unsupported row, other section, note, empty-list form, title block, or
 pagination footer refuses the entire listing before any `SendMessage` call.
-A `ListAgents` call that fails or runs out of time records `listing_failed`.
+A `ListAgents` call that fails, runs out of time, or returns an outer reply
+with duplicate members or non-finite numbers records `listing_failed`.
 A result outside the supported tool-result shape above, or with other than
 exactly one text item, records `unsupported_listing_result`, and a supported
 result flagged as an error records `listing_error`. The sender then checks the

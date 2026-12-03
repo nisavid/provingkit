@@ -1066,7 +1066,11 @@ NAME_CHILD = textwrap.dedent("""\
         elif method == "tools/list":
             response = config["catalog"]
         elif request["params"]["name"] == "ListAgents":
-            response = {"content": [{"type": "text", "text": pages.pop(0)}]}
+            page = pages.pop(0)
+            if "outer" in page:
+                print(page["outer"], flush=True)
+                continue
+            response = {"content": [{"type": "text", "text": page["text"]}]}
         else:
             record({"sendmessage_frame_bytes": len(line.encode("utf-8"))})
             response = {"content": [{"type": "text", "text":
@@ -1119,6 +1123,10 @@ def serve_listing(*rows):
 
 class RawText(str):
     """A ListAgents tool text served as given, without the JSON listing object."""
+
+
+class RawOuterReply(str):
+    """A ListAgents JSON-RPC reply served without re-encoding."""
 
 
 def structured_rows(listing):
@@ -1188,8 +1196,14 @@ class ClaudeNameSendTests(unittest.TestCase):
             send_tool = retained_destination_catalog()["tools"][0]
             if not constrained_destination:
                 del send_tool["inputSchema"]["properties"]["to"]["allOf"]
-            config = {"pages": [listing_text(page) for page in pages], "mode": mode,
-                      "catalog": {"tools": [send_tool, LISTAGENTS_TOOL]}}
+            config = {
+                "pages": [
+                    {"outer": str(page)} if isinstance(page, RawOuterReply)
+                    else {"text": listing_text(page)}
+                    for page in pages
+                ],
+                "mode": mode, "catalog": {"tools": [send_tool, LISTAGENTS_TOOL]},
+            }
             (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
             def bookkeeping(*arguments):
@@ -1896,6 +1910,13 @@ class ClaudeNameSendTests(unittest.TestCase):
         self.assert_listing_refuses(serve_listing(unreadable, target, target),
                                     reason="listing_incomplete", unreadable_rows=1)
 
+    def test_unpaired_surrogate_in_any_peer_refuses_listing(self):
+        for suffix in ("\ud800", "\udc00"):
+            with self.subTest(suffix=ascii(suffix)):
+                self.assert_listing_refuses(serve_listing(
+                    desktop_row("alpha", "aa12bc"), desktop_row("other" + suffix, "bb34cd"),
+                ), reason="unrecognized_listing")
+
     def test_an_unrelated_301_character_peer_title_refuses_the_listing(self):
         self.assert_listing_refuses(serve_listing(
             desktop_row("alpha", "aa12bc"), desktop_row("x" * 301, "bb34cd"),
@@ -1971,7 +1992,7 @@ class ClaudeNameSendTests(unittest.TestCase):
                 if request["method"] == "tools/call":
                     self.calls.append(request["params"]["name"])
 
-            def reply(self, identity):
+            def reply(self, identity, *, strict=False):
                 if self.request["id"] != identity:
                     raise AssertionError("The sender read a reply for a different request.")
                 if self.request["method"] == "initialize":
@@ -2142,10 +2163,10 @@ class ClaudeNameSendTests(unittest.TestCase):
                 request_path = trace.parent / "request.json"
                 request_path.write_text(json.dumps(request), encoding="utf-8")
 
-                def read_reply(child, identity):
+                def read_reply(child, identity, *, strict=False):
                     if identity == failed_id:
                         raise OSError("Synthetic read failure with private details")
-                    return reply(child, identity)
+                    return reply(child, identity, strict=strict)
 
                 output = io.StringIO()
                 with redirect_stdout(output), patch.object(sender.StdioMcpChild, "reply", read_reply), \
@@ -2384,6 +2405,15 @@ class ClaudeNameSendTests(unittest.TestCase):
             with self.subTest(page=page, name=name, selection=selection):
                 self.assert_listing_refuses(page, name=name, selection=selection,
                                             reason="unrecognized_listing")
+
+    def test_outer_listing_reply_refuses_duplicate_json_before_send(self):
+        result = {"content": [{"type": "text", "text": json.dumps(listing_object(serve_listing(desktop_row("alpha", "aa12bc"))))}]}
+        ordinary = json.dumps({"jsonrpc": "2.0", "id": 3, "result": result})
+        for raw in (ordinary.replace('"id": 3, ', '"id": 4, "id": 3, ', 1),
+                    ordinary.replace('"result": ', '"result": {}, "result": ', 1),
+                    ordinary.replace('"result": {', '"result": {"_meta": {"score": NaN}, ', 1)):
+            with self.subTest(raw=raw):
+                self.assert_listing_refuses(RawOuterReply(raw), reason="listing_failed")
 
     def test_a_listing_without_the_observed_json_object_refuses(self):
         text = serve_listing(desktop_row("alpha", "aa12bc"))
