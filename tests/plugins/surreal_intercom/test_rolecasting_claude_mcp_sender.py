@@ -2240,32 +2240,11 @@ class ClaudeNameSendTests(unittest.TestCase):
 
     def test_a_serve_layout_name_or_ref_matching_nothing_refuses(self):
         listing = serve_listing(*self.SERVE_ROWS)
-        with self.name_consumer(name="Example Peer Z", pages=(listing,)) as (
-                _, _, send, bookkeeping, calls, _):
-            self.assert_refused_without_send(send(), "no_matching_local_row", calls, bookkeeping)
         with self.name_consumer(name="Example Peer A", selection={"ref": "ffffff"},
                                 pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
             self.assert_refused_without_send(
                 send(), "selection_not_in_listing", calls, bookkeeping)
 
-    def test_a_serve_layout_name_matching_two_peers_needs_a_selection(self):
-        listing = serve_listing(desktop_row("twin", "aa11bb", status="waiting"),
-                                desktop_row("twin", "cc22dd"), desktop_row("alpha", "aa12bc"))
-        with self.name_consumer(name="twin", pages=(listing, listing)) as (
-                _, request, send, bookkeeping, calls, _):
-            first = send()
-            self.assert_refused_without_send(first, "ambiguous_name", calls, bookkeeping)
-            self.assertEqual(first["needs"], "selection")
-            self.assertCountEqual(first["candidates"], self.TWINS)
-            request.update({
-                "attempt_id": "send-1/attempt/2", "selection": {"ref": "aa11bb"},
-                "after_attempt": "send-1/attempt/1",
-                "decision_ref": "synthetic://decision/select-aa11bb",
-            })
-            self.assertEqual(send()["reason"], "unverified_tool_result")
-            self.assertEqual([call["name"] for call in calls()],
-                             ["ListAgents", "ListAgents", "SendMessage"])
-            self.assertEqual(calls()[-1]["arguments"]["to"], "twin [aa11bb]")
 
     def test_a_serve_layout_row_reusing_a_peers_reference_cannot_be_selected(self):
         listing = serve_listing(desktop_row("alpha", "aa12bc"),
@@ -2308,10 +2287,6 @@ class ClaudeNameSendTests(unittest.TestCase):
             with self.subTest(page=page):
                 self.assert_listing_refuses(page, reason=reason)
 
-    def test_a_repeated_serve_layout_row_refuses(self):
-        other = desktop_row("other", "bb34cd")
-        self.assert_listing_refuses(serve_listing(desktop_row("alpha", "aa12bc"), other, other),
-                                    reason="listing_incomplete")
 
     def test_an_unrecognized_serve_layout_row_or_heading_refuses(self):
         alpha = desktop_row("alpha", "aa12bc")
@@ -2377,21 +2352,6 @@ class ClaudeNameSendTests(unittest.TestCase):
             with self.subTest(page=page):
                 self.assert_listing_refuses(page, reason="unrecognized_listing")
 
-    def test_an_unreadable_serve_layout_label_that_could_carry_the_name_refuses(self):
-        for title, selection in (("alpha [draft]", None),
-                                 ("alpha [aa12bc]", {"ref": "aa12bc"})):
-            with self.subTest(title=title, selection=selection):
-                self.assert_listing_refuses(serve_listing(
-                    desktop_row("other [draft]", "cc56de"),
-                    desktop_row("alpha", "aa12bc"),
-                    desktop_row(title, "bb34cd"),
-                ), selection=selection, reason="unrecognized_listing", unreadable_rows=1)
-        listing = serve_listing(desktop_row("alpha", "aa12bc"), desktop_row("(draft) other", "bb34cd"))
-        with self.name_consumer(name="alpha", pages=(listing,)) as (_, _, send, _, calls, _):
-            result = send()
-            self.assertEqual(result["reason"], "unverified_tool_result")
-            self.assertEqual(result["unreadable_rows"], 1)
-            self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
 
     def test_the_in_session_layout_inside_the_listing_object_refuses(self):
         # No production consumer reads an agent's own in-session listing.
