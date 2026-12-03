@@ -1510,6 +1510,7 @@ class ClaudeNameSendTests(unittest.TestCase):
                 detail = self.assert_refused_without_send(
                     result, "ambiguous_selection", calls, bookkeeping)
                 self.assertIn("2 rows", detail)
+                self.assertNotIn("needs", result)
                 self.assertCountEqual(result["candidates"], [
                     {"name": "twin", "ref": "cc22dd", "kind": "interactive", "local": True},
                     {"name": "twin", "ref": "cc22dd", "kind": "interactive", "local": True},
@@ -1893,6 +1894,11 @@ class ClaudeNameSendTests(unittest.TestCase):
         for listing, reason in (
             ("", "unrecognized_listing"), ("No reachable agents.", "unrecognized_listing"),
             (serve_listing(), "unrecognized_listing"),
+            ("Peer sessions (0):\n" + desktop_row("alpha", "aa12bc"), "unrecognized_listing"),
+            ({"listing": "Peer sessions (0):", "sections": [], "notes": []}, "listing_incomplete"),
+            ({"listing": serve_listing(desktop_row("alpha", "aa12bc")), "sections": [],
+              "notes": []}, "listing_incomplete"),
+            (listing_object("Peer sessions (0):", rows=[]), "unrecognized_listing"),
             (serve_listing(desktop_row("alpha", "aa12bc")).replace("sessions (1)", "sessions (2)"),
              "listing_incomplete"),
         ):
@@ -2238,27 +2244,8 @@ class ClaudeNameSendTests(unittest.TestCase):
             self.assertEqual(result["candidates"], [
                 {"name": "alpha", "ref": "aa12bc", "kind": "interactive", "local": True}])
 
-    def test_a_serve_layout_name_or_ref_matching_nothing_refuses(self):
-        listing = serve_listing(*self.SERVE_ROWS)
-        with self.name_consumer(name="Example Peer A", selection={"ref": "ffffff"},
-                                pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
-            self.assert_refused_without_send(
-                send(), "selection_not_in_listing", calls, bookkeeping)
 
 
-    def test_a_serve_layout_row_reusing_a_peers_reference_cannot_be_selected(self):
-        listing = serve_listing(desktop_row("alpha", "aa12bc"),
-                                desktop_row("alpha", "aa12bc", status="busy"))
-        with self.name_consumer(name="alpha", selection={"ref": "aa12bc"},
-                                pages=(listing,)) as (_, _, send, bookkeeping, calls, _):
-            result = send()
-            self.assert_refused_without_send(result, "ambiguous_selection", calls, bookkeeping)
-            self.assertNotIn("needs", result)
-        with self.name_consumer(name="alpha", pages=(listing,)) as (
-                _, _, send, bookkeeping, calls, _):
-            result = send()
-            self.assert_refused_without_send(result, "ambiguous_name", calls, bookkeeping)
-            self.assertNotIn("needs", result)
 
     def test_a_serve_layout_count_that_differs_from_its_rows_refuses(self):
         rows = self.SERVE_ROWS
@@ -2272,20 +2259,6 @@ class ClaudeNameSendTests(unittest.TestCase):
             with self.subTest(page=page):
                 self.assert_listing_refuses(page, reason="listing_incomplete")
 
-    def test_serve_layout_empty_list_forms_refuse(self):
-        heading = "Peer sessions (0):"
-        for page, reason in (
-            (heading, "unrecognized_listing"),
-            (heading + "\n" + desktop_row("alpha", "aa12bc"), "unrecognized_listing"),
-            ("", "unrecognized_listing"),
-            ("No reachable agents.", "unrecognized_listing"),
-            ({"listing": heading, "sections": [], "notes": []}, "listing_incomplete"),
-            ({"listing": serve_listing(desktop_row("alpha", "aa12bc")), "sections": [],
-              "notes": []}, "listing_incomplete"),
-            (listing_object(heading, rows=[]), "unrecognized_listing"),
-        ):
-            with self.subTest(page=page):
-                self.assert_listing_refuses(page, reason=reason)
 
 
     def test_an_unrecognized_serve_layout_row_or_heading_refuses(self):
