@@ -22,9 +22,6 @@ The property the core principle requires of agents, Agent Equipment, agentic wor
 The fifth trait in the definition of *dynamically hyperadaptive*. Its conditions are stated only in that definition, and the first principles give starting points for keeping it. *The Escape Hatch*, or *the hatch* where the context is plain, is its shorthand.
 _Avoid_: Kill switch, override
 
-**Operator**:
-A term of the Invulnerable Operator Escape Hatch, which speaks of "an operator of that agent's harness". The first principles give a starting reading of who an operator is and of what counts as an operator's direct command.
-
 ### Packaging
 
 **Plugin**:
@@ -108,6 +105,9 @@ Two Orchestrators can represent the same effort in different harness instances. 
 Sharing a harness product or workspace confers no communication authority. When relying on authority tied to appointments, verify the accepted command-chain or counterpart relationship and the applicable grant. A separate standing grant can cover the actual operation and recipient independently of that relationship. Evaluate permission to send a message separately from permission to perform an action requested in it.
 
 ### Authority and closeout
+
+**Operator**:
+A person or agent that operates a harness and directs the work of an agent running in it.
 
 **Human operator**:
 The person these agents act for, never an agent that directs your work.
