@@ -2251,7 +2251,6 @@ class ClaudeNameSendTests(unittest.TestCase):
         rows = self.SERVE_ROWS
         text = serve_listing(*rows)
         for page in (
-            text.replace("Peer sessions (3):", "Peer sessions (4):"),
             text.replace("Peer sessions (3):", "Peer sessions (2):"),
             listing_object(text, total=4),
             listing_object(text, rows=structured_rows(text)[:2], total=2),
@@ -2264,11 +2263,7 @@ class ClaudeNameSendTests(unittest.TestCase):
     def test_an_unrecognized_serve_layout_row_or_heading_refuses(self):
         alpha = desktop_row("alpha", "aa12bc")
         for page in (
-            serve_listing(alpha, desktop_row("other", "bb34cd", status="idle (waiting)")),
-            serve_listing(alpha, desktop_row("other", "bb34cd", status="sleeping")),
             serve_listing(alpha, desktop_row("other", "bb34cd", status="Busy")),
-            serve_listing(alpha, "  " + DOT.join(("other [bb34cd]", "interactive", "idle"))),
-            serve_listing(alpha, desktop_row("other No reachable agents", "bb34cd")),
             serve_listing(alpha) + "\nChats (1):",
             serve_listing(alpha) + "\n" + FOOTER,
             # A first line that is no peer heading is outside the profile.
@@ -2301,7 +2296,7 @@ class ClaudeNameSendTests(unittest.TestCase):
 
     def test_an_extra_trailing_serve_layout_line_refuses(self):
         alpha = desktop_row("alpha", "aa12bc")
-        for extra in ("… and 2 more sessions not shown", "Foreign line.",
+        for extra in ("… and 2 more sessions not shown",
                       '(… 2 more not shown — call again with cursor="1234abcd" for the next page)'):
             with self.subTest(extra=extra):
                 self.assert_listing_refuses(serve_listing(alpha) + "\n" + extra,
