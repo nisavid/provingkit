@@ -264,8 +264,15 @@ rest of this page. They can never be used to narrow the hatch.
   defect. However the check came into force, including when it came with
   equipment that an operator installed and enabled, it stays in force when it
   stops a delivery: the agent says which check it is, which wording changed,
-  and why delivery stopped, and, where the operator has not yet spoken to an
-  override, asks whether they intend one. Asking supplies no override. Where
+  and why delivery stopped, and, where the operator has not settled whether
+  they intend an override for this delivery, asks whether they do. An
+  acknowledgment or a deferral by itself leaves that unsettled, and an
+  explicit decision of theirs settles it if that decision's scope covers this
+  delivery, and not otherwise. While a question about an override for this
+  delivery is still pending with them, that question stands and the agent
+  does not ask again. Where an instruction of theirs, still in force, says
+  when to return to the question of an override, the agent keeps to that
+  instruction and does not ask sooner. Asking supplies no override. Where
   the check is itself a gate that came with installed, enabled equipment,
   everything this point says of such a gate holds for it as well, what it
   says of a harness's refusal of an attempt included. A block by itself
