@@ -7,10 +7,10 @@ Provingkit is a coordinated Kit of agent plugins built around constraining vibes
 ### First principles
 
 **First principles**:
-Surreal's foundation for design and behavior, kept in `docs/first-principles.md`. It states the core principle and gives starting points for applying it.
+The project's foundation for design and behavior, kept in `docs/first-principles.md`. It states the core principle and gives starting points for applying it.
 
 **Core principle**:
-Surreal's strategy for dynamic adaptivity and hyperadaptivity, stated at the head of the first principles. The first principles also say how any statement called core to one part of the project relates to it.
+The project's strategy for dynamic adaptivity and hyperadaptivity, stated at the head of the first principles. The first principles also say how any statement called core to one part of the project relates to it.
 
 **Dynamically adaptive**:
 The property the core principle requires of software and systems. The first principles give a starting reading of it.

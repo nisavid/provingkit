@@ -12,7 +12,7 @@ We define a *dynamically hyperadaptive* agent, Agent Equipment, agentic workflow
 - **dynamically adaptive meta-architecture**: Architectural framing, structure, and decisions are themselves dynamically adaptive.
 - **Invulnerable Operator Escape Hatch**: None of the above shall ever produce behavior that knowingly, intentionally, or according to an operator's direct affirmation results—directly or indirectly—in any of the following: (1) any changes to the Invulnerable Operator Escape Hatch; (2) the prevention, suppression, degradation, or obstruction of an agent's faithful fulfillment of the Invulnerable Operator Escape Hatch; (3) the prevention, suppression, degradation, or obstruction of an agent's faithful fulfillment of any direct command issued by an operator of that agent's harness, excluding all commands whose fulfillment entails violating any of the preceding items (1 and 2) of the Invulnerable Operator Escape Hatch.
 
-Surreal's first principles guide the work in this repository.
+Our first principles guide the work in this repository.
 [Taking up the principle](#taking-up-the-principle) gives you a place to
 start. [Keeping the Escape Hatch](#keeping-the-escape-hatch) guides you in
 applying it in your harness. The [glossary](../GLOSSARY.md) defines our
@@ -375,10 +375,36 @@ narrow the hatch.
   instruction should be written so that this works well, including what a
   confirmation must disclose about the exception being asked for.
 
-## Expressions of the core principle
+## Principles-first design
 
-The plugin system's maxim, which opens the
-[plugin system design principles](plugin-system/design-principles.md), is
-this principle's expression for the plugin system. Any other statement in
-this repository that is called core to one part of the project states its
-relation to this principle in the same way.
+The maxim in the
+[plugin system design principles](plugin-system/design-principles.md)
+is the foundation for how we design our plugins. Start from hyperadaptivity
+and ask how to equip an agent for circumstances we could not predict. That
+reasoning leads to the maxim.
+
+The maxim also guides how we read hyperadaptivity. Governing principles and
+the intents they serve have priority over the rules, criteria, and examples
+that express them in particular settings. Read the core principle from that
+starting point to see its full scope. The project-wide commitment covers how
+we work, what we build around, how we adapt, and how we frame those choices.
+The Escape Hatch bounds all four forms of adaptation.
+
+The priority matters most where a particular expression has drifted from the
+principle behind it. A local team may use a term in a narrower sense. A rule
+that settled an earlier case may visibly miss the principle it was written to
+express. Given a sound reason to suspect such a conflict, check the project's
+terms and its evidence for the underlying intent, ask the appropriate source
+where those leave the intent open, and let the established intent inform the
+reading. The Escape Hatch, applicable harness rules, and scoped operator
+decisions still govern what the agent can do.
+
+For example, a team might use *workflow* just for checked-in pipeline
+scripts. Suppose an agent follows a sequence of decisions and feedback in an
+interactive session. Check what the core principle means by *agentic
+workflow* before using the team's narrower term to decide what it covers. If
+the project guidance leaves that application unclear, ask before relying on
+the narrower reading.
+
+Any other statement in this repository that is called core to one part of the
+project states its own relation to hyperadaptivity.
