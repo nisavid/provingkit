@@ -341,9 +341,36 @@ jobs:
           persist-credentials: false
 
       - name: Install Cocogitto
-        uses: cocogitto/cocogitto-action@52d0023b4396897f1815648e553db2ab8d782f3a # v4.2.0
-        with:
-          install-only: true
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          readonly url="https://github.com/cocogitto/cocogitto/releases/download/7.0.0/cocogitto-7.0.0-x86_64-unknown-linux-musl.tar.gz"
+          readonly expected_sha256="e03938ff2c4c86d71c00c0f3284dbbe95c5ca76fe34a51f33e945c23010d59bb"
+          [[ -n "$expected_sha256" ]] || {
+            echo "Cocogitto SHA-256 digest is required" >&2
+            exit 1
+          }
+
+          work_dir="$(mktemp -d "${RUNNER_TEMP}/cocogitto-download.XXXXXX")"
+          trap 'rm -rf -- "$work_dir"' EXIT
+          cd "$work_dir"
+
+          readonly archive="cocogitto-7.0.0-x86_64-unknown-linux-musl.tar.gz"
+          curl --fail --location --silent --show-error \
+            --output "$archive" \
+            "$url"
+
+          printf '%s  %s\n' "$expected_sha256" "$archive" > cocogitto.sha256
+          sha256sum --check --strict cocogitto.sha256
+
+          mkdir extracted
+          tar --extract --gzip --file "$archive" --directory extracted \
+            --strip-components=1 x86_64-unknown-linux-musl/cog
+
+          bin_dir="$(mktemp -d "${RUNNER_TEMP}/cocogitto-bin.XXXXXX")"
+          install --mode=0755 extracted/cog "$bin_dir/cog"
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
 
       - name: Conventional commit check
         shell: bash
