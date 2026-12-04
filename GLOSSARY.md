@@ -7,16 +7,16 @@ Provingkit is a coordinated Kit of agent plugins built around constraining vibes
 ### First principles
 
 **First principles**:
-The statements the rest of Provingkit answers to, kept in `docs/first-principles.md`. That page holds the core principle and this project's account of where to begin with it; the account is a starting point, not a further principle.
+Surreal's foundation for design and behavior, kept in `docs/first-principles.md`. It states the core principle and gives starting points for applying it.
 
 **Core principle**:
-The principle the maintainer declared on 2026-11-22, quoted at the head of the first principles. The first principles also say how a statement that is called core to one part of the project relates to it.
+Surreal's strategy for dynamic adaptivity and hyperadaptivity, stated at the head of the first principles. The first principles also say how any statement called core to one part of the project relates to it.
 
 **Dynamically adaptive**:
 The property the core principle requires of software and systems. The first principles give a starting reading of it.
 
 **Dynamically hyperadaptive**:
-The property the core principle requires of agents, Agent Equipment, agentic workflows, and agentic systems. The maintainer's definition, quoted in the first principles, names its five traits and governs.
+The property the core principle requires of agents, Agent Equipment, agentic workflows, and agentic systems. The first principles define its five traits.
 
 **Invulnerable Operator Escape Hatch**:
 The fifth trait in the definition of *dynamically hyperadaptive*. Its conditions are stated only in that definition, and the first principles give starting points for keeping it. *The Escape Hatch*, or *the hatch* where the context is plain, is its shorthand.

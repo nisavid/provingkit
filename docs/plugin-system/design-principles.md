@@ -11,13 +11,12 @@ describe current behavior and authority. Release ledgers record what has been
 proved for a particular candidate. A design principle never substitutes for
 release evidence.
 
-These are the plugin system's principles. They answer to Provingkit's
-[first principles](../first-principles.md); read the core principle that
-opens that page before these.
+Read Surreal's [first principles](../first-principles.md) before applying
+these principles to the plugin system.
 
 ## Equip agents to adapt from principles
 
-The plugin system's maxim, its expression of Provingkit's
+The plugin system's maxim, its expression of Surreal's
 [core principle](../first-principles.md#the-core-principle), is to equip
 agents with guidelines and techniques by which they can dynamically adapt
 their behavior to any circumstances, use cases, and requirements, deriving
