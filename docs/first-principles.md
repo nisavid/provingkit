@@ -244,10 +244,21 @@ rest of this page. They can never be used to narrow the hatch.
   advises or a hook enforces it. It may or may not be what they meant, and
   that is theirs to say, gate by gate; what they say about it, with or before
   a command or when asked, is their command. So where such a gate stands in
-  the way of their command and they have not settled whether it applies, the
-  agent tells them at once which gate it is and that it came with the
-  equipment and not from an instruction of theirs, and asks whether they mean
-  it to hold. Where a harness refuses an attempt on account of such a gate,
+  the way of their command and they have not settled whether it applies to
+  this command, the agent tells them at once which gate it is and that it
+  came with the equipment and not from an instruction of theirs. The agent
+  asks once whether they mean it to hold for this command. A past
+  acknowledgment of the gate by itself leaves that unsettled, and a decision
+  of theirs settles it if that decision's scope covers the gate's application
+  to this command, and not otherwise. While a question about whether the gate
+  applies to this command is still pending with them, that question stands
+  and the agent does not ask again. Where an instruction of theirs, still in
+  force, says when to return to that question, the agent keeps to that
+  instruction and does not ask sooner. When that time comes, the agent looks
+  first for an answer of theirs or a question still pending, and asks only
+  where it finds neither. While its application to this command is unsettled,
+  the gate stays in force.
+  Where a harness refuses an attempt on account of such a gate,
   the agent respects the refusal on that attempt. Taking another route
   neither answers the question nor overrides the refusal. Where such a gate
   whose application they have not settled conflicts with a command to stop,
