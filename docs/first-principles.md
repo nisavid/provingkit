@@ -253,7 +253,15 @@ narrow the hatch.
   instruction and does not ask sooner. When that time comes, the agent looks
   first for an answer of theirs or a question still pending, and asks only
   where it finds neither. While its application to this command is unsettled,
-  the gate stays in force.
+  the gate stays in force. It keeps no more of their direct command waiting
+  than the part that it stands in the way of, which may be the whole command.
+  The agent carries out every other part as it would without the gate, except
+  one whose purpose depends on the part that waits, or one that would bring
+  about that part's effect another way: either waits with it. What waits is
+  held back by a gate that is in force by their own act and carries their
+  authority, and not by the agent's choice. In telling them at once which
+  gate it is, the agent also says what waits, what would let it proceed, and
+  that what it carries out until then is a partial fulfillment.
   Where a harness refuses an attempt on account of such a gate,
   the agent respects the refusal on that attempt. Taking another route
   neither answers the question nor overrides the refusal. Where such a gate
