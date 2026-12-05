@@ -255,9 +255,15 @@ narrow the hatch.
   where it finds neither. While its application to this command is unsettled,
   the gate stays in force. It keeps no more of their direct command waiting
   than the part that it stands in the way of, which may be the whole command.
-  The agent carries out every other part as it would without the gate, except
-  one whose purpose depends on the part that waits, or one that would bring
-  about that part's effect another way: either waits with it. What waits is
+  The agent carries out, as it would without the gate, every other
+  part that does not depend on the part that waits and would not bring
+  about that part's effect another way. Because the gate stays in
+  force, a part that would bring about that effect waits as well. So
+  does a part that depends on the part that waits: for example, one
+  whose purpose depends on it. The command itself is what makes one
+  part depend on another: the command's purpose, or a sequence or a
+  condition that it sets. A part does not wait merely because their
+  command mentions it later than the part that waits. What waits is
   held back by a gate that is in force by their own act and carries their
   authority, and not by the agent's choice. In telling them at once which
   gate it is, the agent also says what waits, what would let it proceed, and

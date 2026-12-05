@@ -10,7 +10,7 @@ Provingkit is a coordinated Kit of agent plugins built around constraining vibes
 The project's foundation for design and behavior, kept in `docs/first-principles.md`. It states the core principle and gives starting points for applying it.
 
 **Core principle**:
-The project's strategy for dynamic adaptivity and hyperadaptivity, stated at the head of the first principles. The first principles also say how any statement called core to one part of the project relates to it.
+The project's strategy for dynamic adaptivity and hyperadaptivity, stated at the head of the first principles.
 
 **Dynamically adaptive**:
 The property the core principle requires of software and systems. The first principles give a starting reading of it.
@@ -107,7 +107,7 @@ Sharing a harness product or workspace confers no communication authority. When 
 ### Authority and closeout
 
 **Operator**:
-A person or agent that operates a harness and directs the work of an agent running in it.
+A person or agent that operates a harness and directs the work of an agent running in it. The first principles give a starting reading of who an operator of an agent's harness is and of what counts as a direct command, in "Who an operator is" under "Keeping the Escape Hatch".
 
 **Human operator**:
 The person these agents act for, never an agent that directs your work.
