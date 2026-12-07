@@ -308,7 +308,7 @@ jobs:
     name: Provingkit source contracts gate
     env:
       PYTHONDONTWRITEBYTECODE: "1"
-    needs: [provingkit-source, rolecasting, tricritical, versionkeeping, mergecraft, artifact-customs, derived-locks]
+    needs: [provingkit-source, rolecasting, tricritical, versionkeeping, mergecraft, artifact-customs, proseweaving, surreal-intercom, artifact-projections, derived-locks]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
