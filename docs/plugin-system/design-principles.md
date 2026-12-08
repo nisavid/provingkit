@@ -11,14 +11,19 @@ describe current behavior and authority. Release ledgers record what has been
 proved for a particular candidate. A design principle never substitutes for
 release evidence.
 
+These are the plugin system's principles. They answer to Provingkit's
+[first principles](../first-principles.md); read the core principle that
+opens that page before these.
+
 ## Equip agents to adapt from principles
 
-Provingkit's core architectural maxim is to equip agents with guidelines and
-techniques by which they can dynamically adapt their behavior to any
-circumstances, use cases, and requirements, deriving situational policies from
-a foundation of consistent principles toward a destination of satisfied
-intents. This combination of grounding and agility keeps agents coherent and
-predictable while enabling autonomy and flexibility.
+The plugin system's maxim, its expression of Provingkit's
+[core principle](../first-principles.md#the-core-principle), is to equip
+agents with guidelines and techniques by which they can dynamically adapt
+their behavior to any circumstances, use cases, and requirements, deriving
+situational policies from a foundation of consistent principles toward a
+destination of satisfied intents. This combination of grounding and agility
+keeps agents coherent and predictable while enabling autonomy and flexibility.
 
 Equipment therefore codifies clear principles and boundaries within which
 agents use their judgment case by case, rather than declaring specific
