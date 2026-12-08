@@ -251,7 +251,7 @@ def source_snapshot(source: Path, commit: str):
             operation="capture artifact source", runtime_policy="host-compatible",
         )
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
-            tar.extractall(temporary)
+            tar.extractall(temporary, filter="data")
         yield Path(temporary)
 
 
