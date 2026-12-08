@@ -826,3 +826,56 @@ class ReleaseArtifactOutputSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReleaseArtifactSourceSnapshotTests(unittest.TestCase):
+    """The source snapshot never writes outside its temporary directory."""
+
+    @staticmethod
+    def archive(members):
+        import io
+        import tarfile
+
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as tar:
+            for name, kind, target in members:
+                info = tarfile.TarInfo(name)
+                if kind == "symlink":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = target
+                    tar.addfile(info)
+                elif kind == "dir":
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    tar.addfile(info)
+                else:
+                    data = b"escaped\n"
+                    info.size = len(data)
+                    info.mode = 0o644
+                    tar.addfile(info, io.BytesIO(data))
+        return buffer.getvalue()
+
+    def test_refuses_members_that_leave_the_snapshot(self):
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as parent:
+            outside = Path(parent) / "outside"
+            outside.mkdir()
+            cases = {
+                "parent traversal": [("../escaped", "file", None)],
+                "symlink then file": [
+                    ("link", "symlink", str(outside)),
+                    ("link/escaped", "file", None),
+                ],
+            }
+            for label, members in cases.items():
+                with self.subTest(label):
+                    crafted = self.archive(members)
+                    with mock.patch.object(builder, "run_candidate_git", return_value=crafted), \
+                            mock.patch.object(builder.tempfile, "tempdir", parent):
+                        with self.assertRaises(tarfile.FilterError):
+                            with builder.source_snapshot(Path(parent), "0" * 40):
+                                self.fail("a crafted archive was extracted")
+                    self.assertFalse((outside / "escaped").exists())
+                    self.assertFalse((Path(parent) / "escaped").exists())
+                    self.assertEqual(sorted(p.name for p in Path(parent).iterdir()), ["outside"])
