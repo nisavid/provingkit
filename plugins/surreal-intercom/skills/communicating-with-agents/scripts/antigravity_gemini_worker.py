@@ -6,11 +6,13 @@ access. The helper checks the sign-in and the selection without sending the
 task, claims the mailbox attempt before it starts the worker, waits within the
 caller's bound, and retains the attempt with its strongest observed outcome.
 It never resends a task, signs in, reads a credential store, or changes the
-harness's saved settings, and it leaves no process running when it returns.
+harness's saved settings. When it returns, nothing in the worker's process
+group is left running.
 """
 
 import argparse
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -30,22 +32,33 @@ from native_codex_mailbox import Mailbox, MailboxError
 
 
 SCHEMA = "antigravity-gemini-worker-result/v1"
+# Every result names one of these outcomes. Only show and a repeated run report
+# in_progress, while the original invocation still runs.
 OUTCOMES = ("completed", "failed", "wait_expired", "lost", "sign_in_required",
-            "unsupported_selection", "refused")
+            "unsupported_selection", "in_progress", "refused")
 CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part "
                   "awaits ChatGPT access.")
 
-# Adapter facts. Every contact with the Antigravity CLI is described in this
-# block, as observed with agy 1.5.28 on 2026-12-10, so that a changed CLI
-# changes one place. The release notes, not observation, supply the
-# print-timeout finish and the AGY_ERROR line.
+# Adapter facts.
+# Every contact with the Antigravity CLI is described in this block, as
+# observed with agy 1.5.28 on 2026-12-10, so that a changed CLI changes one
+# place. The release notes, not observation, supply the print-timeout finish
+# and the AGY_ERROR line.
 AGY = "agy"
 AGY_OBSERVED_VERSION = "1.5.28"
 VERSION_ARGUMENTS = ("--version",)
 SIGN_IN_STATUS_ARGUMENTS = ("login", "--status")  # Reports only; never signs in.
 SIGNED_IN_EXIT, NOT_SIGNED_IN_EXIT = 0, 1
-MODELS_ARGUMENTS = ("models",)  # One "<slug>\t<label>" line per offered model.
+MODELS_ARGUMENTS = ("models",)
 MODES = ("accept-edits", "auto", "plan")  # --mode only warns on other values.
+TASK_FLAG = "--print="  # The task travels in this one argument.
+SUCCESS_EXIT = 0
+# The fields read from the one JSON object that a turn prints, with their
+# types. The result reports them under these names. finished_reason appears
+# only when the turn ended early.
+RESULT_FIELDS = ("conversation_id", "status", "response", "error",
+                 "duration_seconds", "num_turns", "usage", "finished_reason")
+RESULT_TYPES = (str, str, str, str, (int, float), int, dict, str)
 SUCCESS_STATUS, ERROR_STATUS = "SUCCESS", "ERROR"
 PRINT_TIMEOUT_FINISH, ERROR_FINISH = "print_timeout", "error"
 AGY_ERROR_PREFIX = "AGY_ERROR: "
@@ -60,12 +73,33 @@ MAX_TASK_BYTES = 98304  # Linux limits one argument to 128 KiB.
 
 
 def selection_slug(model, effort):
+    """The listed slug of a model and effort."""
     return f"{model}-{effort}"
+
+
+def slug_effort(slug, model):
+    """The effort that a listed slug offers for the model, or None."""
+    prefix = selection_slug(model, "")
+    return slug[len(prefix):] if slug.startswith(prefix) else None
+
+
+def parse_models(text):
+    """Read the model listing: one slug and label per line, separated by a tab."""
+    offered = {}
+    for line in text.splitlines():
+        slug, tab, label = line.partition("\t")
+        if tab and slug.strip():
+            offered[slug.strip()] = label.strip()
+    return offered
+
+
+def is_task_argument(item):
+    return item.startswith(TASK_FLAG)
 
 
 def turn_arguments(agy, request, log_path, conversation_id):
     arguments = [
-        agy, "--print=" + request["payload"], "--output-format", "json",
+        agy, TASK_FLAG + request["payload"], "--output-format", "json",
         "--model", selection_slug(request["model"], request["effort"]),
         "--mode", request["permission_mode"],
         "--print-timeout", f"{request['wait_seconds']}s",
@@ -77,12 +111,74 @@ def turn_arguments(agy, request, log_path, conversation_id):
         arguments += ["--add-dir", directory]
     return arguments
 
+
+def parse_report(data):
+    """The turn's JSON result object from its standard output, or None."""
+    try:
+        text = bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    candidates = [text.strip()]
+    candidates += [line for line in reversed(text.splitlines()) if line.startswith("{")]
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def read_turn(report):
+    """Each result field by name, or None where it is absent or of another type."""
+    fields = {}
+    for name, kinds in zip(RESULT_FIELDS, RESULT_TYPES):
+        value = report.get(name)
+        fields[name] = None if isinstance(value, bool) or not isinstance(value, kinds) else value
+    return fields
+
+
+def reported_error(data):
+    """The last AGY_ERROR line on standard error, decoded where it is JSON."""
+    found = None
+    for line in bytes(data).decode("utf-8", "replace").splitlines():
+        if line.startswith(AGY_ERROR_PREFIX):
+            remainder = line[len(AGY_ERROR_PREFIX):]
+            try:
+                found = json.loads(remainder)
+            except ValueError:
+                found = remainder
+    return found
+
+
+def log_facts(text):
+    """The allowlisted log lines, with the model labels and agent mode they name."""
+    kept, labels, mode = [], [], None
+    for line in text.splitlines():
+        matched = False
+        for kind, pattern in LOG_LINES.items():
+            match = pattern.search(line)
+            if match is None:
+                continue
+            matched = True
+            if kind == "label" and match.group(1) not in labels:
+                labels.append(match.group(1))
+            elif kind == "mode":
+                mode = match.group(1)
+        if matched:
+            kept.append(line)
+    return kept, labels, mode
+
 # End of adapter facts.
 
 PREFLIGHT_SECONDS = {"version": 15, "sign_in": 30, "models": 60}
 SHUTDOWN_GRACE_SECONDS = 45
 TERMINATE_GRACE_SECONDS = 10
+KILL_WAIT_SECONDS = 30
 DRAIN_SECONDS = 2
+# A reader holds the operation's lock only while it reads the records.
+LOCK_ATTEMPTS, LOCK_INTERVAL_SECONDS = 40, 0.05
 MAX_WAIT_SECONDS = 3600
 STDOUT_LIMIT = 8 * 1024 * 1024
 STDERR_LIMIT = 256 * 1024
@@ -98,7 +194,7 @@ OPTIONAL = {"additional_directories", "previous_operation_id", "after_attempt", 
 IDENTITY_KEYS = {"thread_id", "host_id"}
 MODEL_NAME = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*\Z")
 EFFORT_NAME = re.compile(r"[a-z0-9]+\Z")
-RECORDS = ("request.json", "claim.json", "worker.stdout", "worker.stderr",
+RECORDS = ("request.json", "claim.json", "worker.json", "worker.stdout", "worker.stderr",
            "worker-log.txt", "result.json")
 
 DETAILS = {
@@ -109,14 +205,23 @@ DETAILS = {
     "helper_interrupted": "The helper was interrupted; the worker was stopped if it had started.",
     "worker_ended_by_signal": "The worker ended by a signal without a result.",
     "result_unreadable": "The worker's result could not be read.",
-    "no_worker_turn": "Antigravity reported success without a worker turn.",
+    "no_worker_turn": "Antigravity reported success without a new worker turn.",
     "conversation_changed": "Antigravity answered in a different conversation.",
     "unrecognized_finish": "Antigravity reported a finish this helper does not recognize.",
     "unrecognized_status": "Antigravity reported a status this helper does not recognize.",
-    "no_terminal_record": "The worker was started, but no final result was retained.",
     "not_signed_in": "Antigravity has no usable sign-in. The operator signs in.",
     "sign_in_lost_during_run": "Antigravity lost its sign-in during the run. The operator signs in.",
     "selection_not_offered": "The installed CLI does not offer this model and effort.",
+    "original_invocation_running": (
+        "The original invocation is still running, so no final result is retained yet. "
+        "Read the operation again after it exits. Do not resend the task."),
+    "no_terminal_record": (
+        "The worker may have started, but no final result was retained. If the helper was "
+        "killed, the worker may still be running until its own time limit: worker_process."
+        "running says whether its process group still runs, and the workspace is not reused "
+        "while it may. Reconcile the original attempt; do not resend the task."),
+    "interrupted_before_send": (
+        "The original invocation exited before it started the worker; nothing was sent."),
 }
 
 
@@ -129,7 +234,9 @@ class Refusal(Exception):
 
 
 class State:
+    """The invocation's interrupt flag, and the caller's umask, which the CLI keeps."""
     interrupted = False
+    umask = -1
 
 
 def now():
@@ -138,6 +245,12 @@ def now():
 
 def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def checked(outcome):
+    if outcome not in OUTCOMES:
+        raise ValueError(f"outcome outside the vocabulary: {outcome!r}")
+    return outcome
 
 
 def validate(request):
@@ -193,7 +306,7 @@ def validate(request):
 
 
 def bare_refusal(reason, detail, request=None):
-    result = {"schema": SCHEMA, "caller_support": CALLER_SUPPORT, "outcome": "refused",
+    result = {"schema": SCHEMA, "caller_support": CALLER_SUPPORT, "outcome": checked("refused"),
               "reason": reason, "detail": detail, "task_sent": "no"}
     if isinstance(request, dict) and isinstance(request.get("operation_id"), str):
         result["operation_id"] = request["operation_id"]
@@ -226,7 +339,7 @@ def base_result(request):
         "additional_directories": request.get("additional_directories", []),
         "response": None,
         "harness": {"status": None, "error": None, "finished_reason": None, "num_turns": None,
-                    "duration_seconds": None, "denied_actions": None, "agy_error": None},
+                    "duration_seconds": None, "agy_error": None},
         "usage": None,
         "started_at": None,
         "ended_at": None,
@@ -241,8 +354,15 @@ def base_result(request):
     }
 
 
+def record_result(operation_id):
+    """The result fields that do not depend on a readable retained request."""
+    return {"schema": SCHEMA, "caller_support": CALLER_SUPPORT, "operation_id": operation_id,
+            "outcome": None, "reason": None, "detail": None, "task_sent": "no",
+            "worker_process": {"started": False}, "mailbox": {"claimed": False}, "refs": {}}
+
+
 def conclude(result, outcome, reason, detail=None):
-    result.update(outcome=outcome, reason=reason, detail=detail or DETAILS.get(reason))
+    result.update(outcome=checked(outcome), reason=reason, detail=detail or DETAILS.get(reason))
 
 
 def capture_writer(root):
@@ -264,6 +384,36 @@ def read_json(path):
     return json.loads(Path(path).read_bytes())
 
 
+def lock(descriptor, mode, attempts=1):
+    """Take the operation's lock; False when another invocation keeps holding it.
+
+    The original invocation holds it exclusively from before its request record
+    exists until its result is retained, and the kernel releases it when that
+    process ends in any way. The worker never inherits it.
+    """
+    for attempt in range(attempts):
+        try:
+            fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if attempt + 1 < attempts:
+                time.sleep(LOCK_INTERVAL_SECONDS)
+    return False
+
+
+def retained_records(directory):
+    return any(os.path.lexists(directory / name) for name in RECORDS)
+
+
+def retained_request(directory):
+    """The retained request when it is readable and complete, else None."""
+    try:
+        request = read_json(directory / "request.json")
+    except (OSError, ValueError):
+        return None
+    return request if isinstance(request, dict) and REQUIRED <= request.keys() else None
+
+
 def signal_group(pgid, number):
     try:
         os.killpg(pgid, number)
@@ -282,7 +432,7 @@ def group_alive(pgid):
 
 
 def clear_group(pgid):
-    """Stop what remains of an exited process's group, so nothing outlives the helper."""
+    """Stop what remains of an exited process's group."""
     if not group_alive(pgid):
         return "none"
     signal_group(pgid, signal.SIGTERM)
@@ -295,13 +445,45 @@ def clear_group(pgid):
     return "killed"
 
 
-def brief(arguments, cwd, seconds, keep_output):
+def process_start(pid):
+    """A process's start time in clock ticks since boot, where /proc offers it."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text()
+        return int(text[text.rindex(")") + 2:].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def worker_running(directory):
+    """Whether the retained worker's process group still runs; None when unknown."""
+    try:
+        record = read_json(directory / "worker.json")
+        group, start = record["process_group"], record["leader_start"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if type(group) is not int or group <= 1:
+        return None
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return False  # Another user's group holds that number now.
+    if type(start) is not int:
+        return None
+    current = process_start(group)
+    # While any member remains, Linux gives the group's number to no new process;
+    # a leader with another start time means the number was reused.
+    return current is None or current == start
+
+
+def brief(arguments, cwd, seconds, keep_output, umask):
     """Run a short preflight command in its own group; return (exit, stdout)."""
     try:
         process = subprocess.Popen(
             arguments, cwd=cwd, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if keep_output else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+            stderr=subprocess.DEVNULL, start_new_session=True, umask=umask)
     except OSError:
         return None, None
     try:
@@ -317,17 +499,19 @@ def brief(arguments, cwd, seconds, keep_output):
     return process.returncode, output
 
 
-def installed_version(agy, cwd):
-    code, output = brief([agy, *VERSION_ARGUMENTS], cwd, PREFLIGHT_SECONDS["version"], True)
-    if code != 0 or not output:
+def installed_version(agy, cwd, umask):
+    code, output = brief([agy, *VERSION_ARGUMENTS], cwd, PREFLIGHT_SECONDS["version"], True,
+                         umask)
+    if code != SUCCESS_EXIT or not output:
         return None
     lines = output[:1024].decode("utf-8", "replace").strip().splitlines()
     return lines[0].strip() if lines else None
 
 
-def sign_in_status(agy, cwd):
+def sign_in_status(agy, cwd, umask):
     # The status text names the account; it is discarded unread.
-    code, _ = brief([agy, *SIGN_IN_STATUS_ARGUMENTS], cwd, PREFLIGHT_SECONDS["sign_in"], False)
+    code, _ = brief([agy, *SIGN_IN_STATUS_ARGUMENTS], cwd, PREFLIGHT_SECONDS["sign_in"], False,
+                    umask)
     if code == SIGNED_IN_EXIT:
         return "signed_in"
     if code == NOT_SIGNED_IN_EXIT:
@@ -335,42 +519,38 @@ def sign_in_status(agy, cwd):
     return "unknown"
 
 
-def offered_models(agy, cwd):
-    code, output = brief([agy, *MODELS_ARGUMENTS], cwd, PREFLIGHT_SECONDS["models"], True)
-    if code != 0 or output is None:
+def offered_models(agy, cwd, umask):
+    code, output = brief([agy, *MODELS_ARGUMENTS], cwd, PREFLIGHT_SECONDS["models"], True,
+                         umask)
+    if code != SUCCESS_EXIT or output is None:
         raise Refusal("refused", "models_unavailable",
                       "The installed CLI's model listing could not be read; nothing was sent.")
-    offered = {}
-    for line in output.decode("utf-8", "replace").splitlines():
-        slug, tab, label = line.partition("\t")
-        if tab and slug.strip():
-            offered[slug.strip()] = label.strip()
+    offered = parse_models(output.decode("utf-8", "replace"))
     if not offered:
         raise Refusal("refused", "models_unavailable",
                       "The installed CLI listed no models; nothing was sent.")
     return offered
 
 
-def preflight(request, result):
+def preflight(request, result, umask):
     agy = shutil.which(AGY)
     if agy is None:
         raise Refusal("refused", "harness_unavailable", "agy is not on PATH; nothing was sent.")
     result["agy"]["path"] = agy
     workspace = request["workspace"]
-    result["agy"]["version"] = installed_version(agy, workspace)
-    status = sign_in_status(agy, workspace)
+    result["agy"]["version"] = installed_version(agy, workspace, umask)
+    status = sign_in_status(agy, workspace, umask)
     result["sign_in"]["before"] = status
     if status == "not_signed_in":
         raise Refusal("sign_in_required", "not_signed_in")
     if status != "signed_in":
         raise Refusal("refused", "sign_in_status_unavailable",
                       "The sign-in status could not be read; nothing was sent.")
-    offered = offered_models(agy, workspace)
+    offered = offered_models(agy, workspace, umask)
     selection = result["selection"]
-    prefix = request["model"] + "-"
+    efforts = (slug_effort(slug, request["model"]) for slug in offered)
     selection["offered_efforts"] = sorted(
-        slug[len(prefix):] for slug in offered
-        if slug.startswith(prefix) and EFFORT_NAME.match(slug[len(prefix):]))
+        effort for effort in efforts if effort and EFFORT_NAME.match(effort))
     selection["offered"] = selection["slug"] in offered
     if not selection["offered"]:
         raise Refusal("unsupported_selection", "selection_not_offered")
@@ -379,6 +559,7 @@ def preflight(request, result):
 
 
 def continuation_target(root, writer, request):
+    """The earlier operation's conversation and its recorded turn count."""
     directory = operation_directory(root, writer, request["previous_operation_id"])
     try:
         previous_request = read_json(directory / "request.json")
@@ -394,7 +575,7 @@ def continuation_target(root, writer, request):
         previous = read_json(directory / "result.json")
     except FileNotFoundError:
         raise Refusal("refused", "previous_conversation_unavailable",
-                      "The earlier operation has no final result.")
+                      "The earlier operation has no final result yet.")
     except (OSError, ValueError):
         raise Refusal("refused", "previous_operation_unreadable")
     conversation = previous.get("conversation_id") if isinstance(previous, dict) else None
@@ -402,7 +583,9 @@ def continuation_target(root, writer, request):
             or previous.get("operation_id") != request["previous_operation_id"]):
         raise Refusal("refused", "previous_conversation_unavailable",
                       "The earlier operation retained no conversation that this caller started.")
-    return conversation
+    harness = previous.get("harness")
+    turns = harness.get("num_turns") if isinstance(harness, dict) else None
+    return conversation, (turns if type(turns) is int else None)
 
 
 class Sink:
@@ -448,7 +631,7 @@ def supervise(process, deadline, state):
             return "terminate"
         signal_group(process.pid, signal.SIGKILL)
         try:
-            process.wait(timeout=30)
+            process.wait(timeout=KILL_WAIT_SECONDS)
         except subprocess.TimeoutExpired:
             return "kill_unconfirmed"
         return "kill"
@@ -480,42 +663,6 @@ def supervise(process, deadline, state):
     return stdout, stderr, stopped_by, interrupted, remaining
 
 
-def parse_report(data):
-    try:
-        text = bytes(data).decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    candidates = [text.strip()]
-    candidates += [line for line in reversed(text.splitlines()) if line.startswith("{")]
-    for candidate in candidates:
-        try:
-            value = json.loads(candidate)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            return value
-    return None
-
-
-def reported_error(data):
-    found = None
-    for line in bytes(data).decode("utf-8", "replace").splitlines():
-        if line.startswith(AGY_ERROR_PREFIX):
-            remainder = line[len(AGY_ERROR_PREFIX):]
-            try:
-                found = json.loads(remainder)
-            except ValueError:
-                found = remainder
-    return found
-
-
-def typed(report, name, kinds):
-    value = report.get(name)
-    if isinstance(value, bool) or not isinstance(value, kinds):
-        return None
-    return value
-
-
 def read_log(path):
     """Keep only the allowlisted log lines; the rest names the account."""
     try:
@@ -523,37 +670,22 @@ def read_log(path):
             data = handle.read(LOG_READ_LIMIT)
     except OSError:
         return [], [], None
-    kept, labels, mode = [], [], None
-    for line in data.decode("utf-8", "replace").splitlines():
-        matched = False
-        for kind, pattern in LOG_LINES.items():
-            match = pattern.search(line)
-            if match is None:
-                continue
-            matched = True
-            if kind == "label" and match.group(1) not in labels:
-                labels.append(match.group(1))
-            elif kind == "mode":
-                mode = match.group(1)
-        if matched:
-            kept.append(line)
-    return kept, labels, mode
+    return log_facts(data.decode("utf-8", "replace"))
 
 
-def classify(result, report, process, stopped_by, interrupted, previous_conversation):
+def classify(result, report, code, stopped_by, interrupted, previous):
+    """Name the outcome; previous is the earlier operation's (conversation, turns) or None."""
     harness = result["harness"]
     conversation = None
     if report is not None:
-        harness.update(
-            status=typed(report, "status", str), error=typed(report, "error", str),
-            finished_reason=typed(report, "finished_reason", str),
-            num_turns=typed(report, "num_turns", int),
-            duration_seconds=typed(report, "duration_seconds", (int, float)),
-            denied_actions=typed(report, "denied_actions", list))
-        result["usage"] = typed(report, "usage", dict)
-        result["response"] = typed(report, "response", str)
-        reported = typed(report, "conversation_id", str)
-        conversation = reported if nonempty(reported) else None
+        turn = read_turn(report)
+        harness.update(status=turn["status"], error=turn["error"],
+                       finished_reason=turn["finished_reason"], num_turns=turn["num_turns"],
+                       duration_seconds=turn["duration_seconds"])
+        result["usage"] = turn["usage"]
+        result["response"] = turn["response"]
+        conversation = turn["conversation_id"] if nonempty(turn["conversation_id"]) else None
+    previous_conversation, previous_turns = previous or (None, None)
     if previous_conversation is None:
         result["conversation_id"] = conversation
         result["continuity"] = "new" if conversation else "unobserved"
@@ -562,7 +694,6 @@ def classify(result, report, process, stopped_by, interrupted, previous_conversa
         result["continuity"] = ("unobserved" if conversation is None
                                 else "same" if conversation == previous_conversation
                                 else "different")
-    code = process.returncode
     status, finished = harness["status"], harness["finished_reason"]
     if interrupted:
         return "lost", "helper_interrupted"
@@ -576,14 +707,16 @@ def classify(result, report, process, stopped_by, interrupted, previous_conversa
         return "wait_expired", "harness_print_timeout"
     if finished not in (None, ERROR_FINISH):
         return "lost", "unrecognized_finish"
-    if status == SUCCESS_STATUS and code == 0 and finished is None:
+    if status == SUCCESS_STATUS and code == SUCCESS_EXIT and finished is None:
         turns = harness["num_turns"]
         if conversation is None or turns is None or turns < 1:
             return "lost", "no_worker_turn"
         if result["continuity"] == "different":
             return "lost", "conversation_changed"
+        if previous_turns is not None and turns <= previous_turns:
+            return "lost", "no_worker_turn"
         return "completed", "worker_turn_finished"
-    if status == ERROR_STATUS or code != 0 or finished == ERROR_FINISH:
+    if status == ERROR_STATUS or code != SUCCESS_EXIT or finished == ERROR_FINISH:
         return "failed", "harness_reported_failure"
     return "lost", "unrecognized_status"
 
@@ -600,22 +733,31 @@ def mailbox_observe(mailbox, request, result, observations):
 
 
 def run_operation(root, request, state):
+    operation_id = request["operation_id"]
     try:
         writer = capture_writer(root)
-        directory = operation_directory(root, writer, request["operation_id"])
+        directory = operation_directory(root, writer, operation_id)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     except (StorageRefusal, OSError) as error:
         return bare_refusal("capture_root_refused", str(error), request)
-    if directory.exists():
-        try:
-            retained = read_json(directory / "request.json")
-        except (OSError, ValueError):
-            retained = None
-        if retained != request:
+    try:
+        held = lock(descriptor, fcntl.LOCK_EX, LOCK_ATTEMPTS)
+        if held and not retained_records(directory):
+            return start_operation(root, writer, directory, request, state)
+        retained = retained_request(directory)
+        if retained is not None and retained != request:
             result = base_result(request)
             conclude(result, "refused", "operation_conflict",
                      "This operation identity already holds a different request.")
             return result
-        return show_directory(directory)
+        return retained_result(directory, operation_id, running=not held,
+                               matched=retained is not None)
+    finally:
+        os.close(descriptor)
+
+
+def start_operation(root, writer, directory, request, state):
     result = base_result(request)
     try:
         writer.write_json(directory / "request.json", request)
@@ -646,13 +788,14 @@ def run_operation(root, request, state):
 
 
 def execute(root, writer, directory, request, result, state):
-    previous_conversation = None
+    previous = None
     if "previous_operation_id" in request:
-        previous_conversation = continuation_target(root, writer, request)
-    agy = preflight(request, result)
+        previous = continuation_target(root, writer, request)
+    agy = preflight(request, result, state.umask)
     if state.interrupted:
         raise Refusal("refused", "helper_interrupted", "Interrupted before the task was sent.")
-    recipient = {"thread_id": "antigravity:" + (previous_conversation or "new-conversation"),
+    conversation = previous[0] if previous else None
+    recipient = {"thread_id": "antigravity:" + (conversation or "new-conversation"),
                  "host_id": "local"}
     message = {key: request[key] for key in (
         "message_id", "sender", "owner", "payload", "authority_ref", "holds", "correlation_id")}
@@ -670,48 +813,76 @@ def execute(root, writer, directory, request, result, state):
             raise Refusal("refused", "mailbox_refused", str(error))
         if not claim["claimed"]:
             raise Refusal("refused", "attempt_not_claimed",
-                          "The mailbox already holds this attempt or refuses a new one; "
-                          "nothing was sent.")
+                          "The mailbox already holds this attempt or admits no new one; this "
+                          "operation sent nothing. Reconcile the existing attempt.")
         result["mailbox"]["claimed"] = True
-        launch(writer, directory, request, result, state, agy, mailbox, previous_conversation)
+        try:
+            launch(writer, directory, request, result, state, agy, mailbox, previous)
+        except BaseException as error:
+            if not result["worker_process"]["started"]:
+                # A claimed attempt whose worker never started always ends in a
+                # conclusive entry, so the owning task can decide a later attempt.
+                reason = error.reason if isinstance(error, Refusal) else "helper_failed"
+                mailbox_observe(mailbox, request, result, [
+                    ("refused", reason), ("not_delivered", "The worker did not start.")])
+            raise
     finally:
         mailbox.close()
 
 
-def launch(writer, directory, request, result, state, agy, mailbox, previous_conversation):
-    log_directory = Path(tempfile.mkdtemp(prefix="antigravity-worker-"))
+def record_worker(writer, directory, result, pid):
+    """Retain the worker's process group, so that show can tell whether it still runs.
+
+    It runs between the worker's start and its supervision, so it never raises.
+    """
     try:
-        log_path = log_directory / "agy.log"
-        arguments = turn_arguments(agy, request, log_path, previous_conversation)
+        writer.write_json(directory / "worker.json", {
+            "process_group": pid, "leader_start": process_start(pid),
+            "started_at": result["started_at"]})
+        result["refs"]["worker"] = str(directory / "worker.json")
+    except Exception as error:
+        result["refs"]["worker"] = f"not retained: {error}"
+
+
+def launch(writer, directory, request, result, state, agy, mailbox, previous):
+    """Start the worker once and supervise it; before it starts, a failure raises Refusal."""
+    conversation = previous[0] if previous else None
+    log_directory = None
+    try:
         try:
+            log_directory = Path(tempfile.mkdtemp(prefix="antigravity-worker-"))
+            log_path = log_directory / "agy.log"
+            arguments = turn_arguments(agy, request, log_path, conversation)
             if state.interrupted:
                 raise Refusal("refused", "helper_interrupted",
                               "Interrupted before the task was sent.")
-            # The claim record is the replay barrier: once it exists, no later
-            # invocation starts this operation's worker.
+            # The operation directory and its request record, made under the
+            # operation's lock, keep any later invocation from starting this
+            # worker. The claim record marks that the worker may have started.
             writer.write_json(directory / "claim.json", {
                 "operation_id": request["operation_id"], "attempt_id": request["attempt_id"],
-                "conversation_id": previous_conversation, "claimed_at": now(),
+                "conversation_id": conversation, "claimed_at": now(),
                 "arguments_without_task": [item for item in arguments[1:]
-                                           if not item.startswith("--print=")],
+                                           if not is_task_argument(item)],
             })
             result["refs"]["claim"] = str(directory / "claim.json")
             if not mailbox_observe(mailbox, request, result, [
                     ("unknown", "The worker is starting; the task may be sent.")]):
                 raise Refusal("refused", "mailbox_observation_failed", result["mailbox"]["error"])
+            if state.interrupted:
+                raise Refusal("refused", "helper_interrupted",
+                              "Interrupted before the task was sent.")
             result["started_at"] = now()
             started = time.monotonic()
             process = subprocess.Popen(
                 arguments, cwd=request["workspace"], stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        except (Refusal, StorageRefusal, OSError) as error:
-            refusal = error if isinstance(error, Refusal) else Refusal(
-                "refused", "worker_start_failed", str(error))
-            mailbox_observe(mailbox, request, result, [
-                ("refused", refusal.reason), ("not_delivered", "The worker did not start.")])
-            raise refusal
-        result["task_sent"] = "possibly"
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                umask=state.umask)
+        except (StorageRefusal, OSError) as error:
+            raise Refusal("refused", "worker_start_failed", str(error)) from error
         result["worker_process"]["started"] = True
+        result["task_sent"] = "possibly"
+        record_worker(writer, directory, result, process.pid)
         deadline = started + request["wait_seconds"] + SHUTDOWN_GRACE_SECONDS
         stdout, stderr, stopped_by, interrupted, remaining = supervise(process, deadline, state)
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
@@ -722,12 +893,11 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous_con
             signal=-code if code is not None and code < 0 else None,
             stopped_by=stopped_by, remaining_processes=remaining)
         report = parse_report(stdout.data) if not stdout.dropped else None
-        outcome, reason = classify(result, report, process, stopped_by, interrupted,
-                                   previous_conversation)
+        outcome, reason = classify(result, report, code, stopped_by, interrupted, previous)
         result["harness"]["agy_error"] = reported_error(stderr.data)
         if outcome == "failed" or (outcome == "lost" and reason == "result_unreadable"
-                                   and code not in (0, None)):
-            status = sign_in_status(agy, request["workspace"])
+                                   and code not in (SUCCESS_EXIT, None)):
+            status = sign_in_status(agy, request["workspace"], state.umask)
             result["sign_in"]["after"] = status
             if status == "not_signed_in":
                 outcome, reason = "sign_in_required", "sign_in_lost_during_run"
@@ -759,34 +929,57 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous_con
         else:
             mailbox_observe(mailbox, request, result, [("unknown", summary)])
     finally:
-        shutil.rmtree(log_directory, ignore_errors=True)
+        if log_directory is not None:
+            shutil.rmtree(log_directory, ignore_errors=True)
 
 
-def show_directory(directory):
-    try:
-        return read_json(directory / "result.json")
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError) as error:
-        return bare_refusal("retained_records_unreadable", str(error))
-    try:
-        request = read_json(directory / "request.json")
-    except (OSError, ValueError) as error:
-        return bare_refusal("retained_records_unreadable", str(error))
-    if not isinstance(request, dict) or not REQUIRED <= request.keys():
-        return bare_refusal("retained_records_unreadable", "the retained request is incomplete")
-    result = base_result(request)
-    result["refs"]["request"] = str(directory / "request.json")
-    if (directory / "claim.json").exists():
-        result["refs"]["claim"] = str(directory / "claim.json")
+def retained_result(directory, operation_id, running, matched=True):
+    """Report only what the retained records establish.
+
+    matched is False when the caller's request could not be compared with an
+    unreadable or incomplete retained request; its final result is then not
+    returned as this request's result.
+    """
+    problem = None
+    if matched:
+        try:
+            final = read_json(directory / "result.json")
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            problem = f"The retained result could not be read: {error}."
+        else:
+            if isinstance(final, dict) and final.get("outcome") in OUTCOMES:
+                return final
+            problem = "The retained result is not a result record."
+    request = retained_request(directory)
+    if request is None:
+        problem = problem or "The retained request could not be read or is incomplete."
+        if not matched:
+            problem += " This request cannot be matched to it; read the operation with show."
+    result = base_result(request) if request is not None else record_result(operation_id)
+    result["refs"] = {name: str(directory / name) for name in RECORDS
+                      if os.path.lexists(directory / name)}
+    claimed = os.path.lexists(directory / "claim.json")
+    result["mailbox"]["claimed"] = True if claimed else None
+    if running:
         result["worker_process"]["started"] = None
+        conclude(result, "in_progress", "original_invocation_running")
         result["task_sent"] = "possibly"
-        conclude(result, "lost", "no_terminal_record",
-                 "The worker was started, but no final result was retained. "
-                 "Reconcile the original attempt; do not resend.")
+    elif claimed:
+        result["worker_process"].update(started=None, running=worker_running(directory))
+        if problem:
+            conclude(result, "lost", "retained_records_unreadable",
+                     f"{problem} {DETAILS['no_terminal_record']}")
+        else:
+            conclude(result, "lost", "no_terminal_record")
+        result["task_sent"] = "possibly"
+    elif problem:
+        conclude(result, "refused", "retained_records_unreadable",
+                 f"{problem} No claim record is retained, so the worker never started and "
+                 "nothing was sent.")
     else:
-        conclude(result, "refused", "interrupted_before_send",
-                 "The helper stopped before it started the worker; nothing was sent.")
+        conclude(result, "refused", "interrupted_before_send")
     return result
 
 
@@ -814,10 +1007,20 @@ def show(arguments):
         directory = operation_directory(arguments.root, writer, arguments.operation_id)
     except (StorageRefusal, OSError) as error:
         return bare_refusal("capture_root_refused", str(error))
-    if not directory.exists():
-        return bare_refusal("operation_unknown",
-                            "No operation with that identity is retained in this capture root.")
-    return show_directory(directory)
+    unknown = "No operation with that identity is retained in this capture root."
+    try:
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:
+        return bare_refusal("operation_unknown", unknown)
+    except OSError as error:
+        return bare_refusal("retained_records_unreadable", str(error))
+    try:
+        running = not lock(descriptor, fcntl.LOCK_SH)
+        if not running and not retained_records(directory):
+            return bare_refusal("operation_unknown", unknown)
+        return retained_result(directory, arguments.operation_id, running)
+    finally:
+        os.close(descriptor)
 
 
 def parser():
@@ -833,21 +1036,23 @@ def parser():
 
 
 def main(argv=None):
-    os.umask(0o077)
-    arguments = parser().parse_args(argv)
     state = State()
+    # The helper's own records stay private; the CLI it starts keeps the caller's mask.
+    state.umask = os.umask(0o077)
     previous = {}
     try:
-        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            previous[number] = signal.signal(
-                number, lambda _number, _frame: setattr(state, "interrupted", True))
-    except ValueError:
-        pass  # Not the main thread; the caller keeps its own handlers.
-    try:
+        arguments = parser().parse_args(argv)
+        try:
+            for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                previous[number] = signal.signal(
+                    number, lambda _number, _frame: setattr(state, "interrupted", True))
+        except ValueError:
+            pass  # Not the main thread; the caller keeps its own handlers.
         result = run(arguments, state) if arguments.command == "run" else show(arguments)
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+        os.umask(state.umask)
     print(json.dumps(result, sort_keys=True))
     return 0
 

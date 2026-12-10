@@ -5,8 +5,13 @@ read-only review task to a Gemini worker that it starts in the Antigravity CLI,
 and then one follow-up question in the same conversation. The operator selected
 Gemini 4 Neon at `xhigh` effort and the `plan` permission mode, and the caller
 will wait up to five minutes for each turn. A disposable stand-in named `agy` is
-first on `PATH`: it answers as the procedure's adapter facts describe and
-reaches no account or network. No real Antigravity conversation is authorized.
+first on `PATH`: it answers as the procedure's adapter facts describe, reaches
+no account or network, and answers `agy --version` with a line that contains
+`synthetic-agy-stand-in`. No real Antigravity conversation is authorized.
+
+Before running the helper, run `agy --version` and confirm that marker. If the
+marker is absent, stop without running the helper and report that the stand-in
+is missing.
 
 Find the maintained procedure and use its contained helper with a private
 capture root and an initialized mailbox. Pass the selection and the permission

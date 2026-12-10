@@ -44,15 +44,23 @@ follows the adapter facts that the reference lists, and they read the request
 example and the outcome table from the reference itself. Cover a completed
 task, a failure that the harness reports, a wait that ran out, an unsupported
 model or effort and a missing sign-in refused before any turn, a sign-in lost
-during the run, and a continuation. Controls must show that success without a
-worker turn, an unreadable result, an exit by signal, and an answer in another
-conversation are not completion; that a log naming another model is reported;
-that a repeated or conflicting operation and an already claimed attempt start
-no second worker; and that an interrupted helper, a missing final record, and a
-worker that outlives the wait end as `lost` or `wait_expired` with no worker
-left running. Keep the helper's adapter block and the reference's adapter facts
-in step. The stand-in establishes the helper's behavior, not the installed
-CLI's. A live run qualifies only the caller, CLI version, and selection it
+during the run and the continuation that follows it, a continuation, and a
+later attempt after conclusive nondelivery. Controls must show that success
+without a worker turn, a continuation without a new turn, an unreadable result,
+an exit by signal, and an answer in another conversation are not completion;
+that a log naming another model is reported; that a repeated or conflicting
+operation and an already claimed attempt start no second worker; that an
+interruption just before the worker starts sends nothing; that the CLI keeps
+the caller's file-creation mask while the records stay private; and that an
+interrupted helper and a worker that outlives the wait end as `lost` or
+`wait_expired` with no worker left running. Reading an operation must report a
+run still in progress as `in_progress`, a helper killed before the worker
+started as having sent nothing, and a killed helper or a missing or unreadable
+record after the claim as `lost`, with whether the worker still runs. No
+outcome that possibly sent the task may direct a resend in the outcome table.
+Keep the helper's adapter block and the reference's adapter facts in step,
+including the result fields that the helper reads. The stand-in establishes the
+helper's behavior, not the installed CLI's. A live run qualifies only the caller, CLI version, and selection it
 exercised; a Codex caller's part awaits ChatGPT access and has no coverage.
 
 Synthetic coverage for this procedure must distinguish preparation, direct and
