@@ -155,11 +155,14 @@ class Caller(unittest.TestCase):
         self.mailbox = self.base / "mailbox.sqlite"
         subprocess.run([sys.executable, "-B", str(MAILBOX), "--store", str(self.mailbox), "init"],
                        check=True, capture_output=True)
+        # The helper's private log folder lands under the test root, so a helper
+        # that a test kills outright leaves nothing behind.
+        (self.base / "tmp").mkdir()
         self.scenario_path = self.base / "scenario.json"
         self.calls_path = self.base / "calls.jsonl"
         self.env = {**os.environ, "PATH": f"{stand_in_dir}{os.pathsep}{os.environ['PATH']}",
                     "FAKE_AGY_SCENARIO": str(self.scenario_path),
-                    "FAKE_AGY_CALLS": str(self.calls_path)}
+                    "FAKE_AGY_CALLS": str(self.calls_path), "TMPDIR": str(self.base / "tmp")}
         self.script(turn={"stdout": success("No factual errors found.")})
 
     def script(self, *, turn, signed_in=True, models=MODELS):
