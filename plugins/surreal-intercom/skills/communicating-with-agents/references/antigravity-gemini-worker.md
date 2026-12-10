@@ -96,7 +96,7 @@ command of its own instead of a task.
 
 Run `python -B "$HELPER" --root "$CAPTURE_ROOT" run --input request.json`, where
 `$HELPER` is this skill's installed helper. Give the command a tool timeout of
-at least `wait_seconds` plus four minutes; when that is longer than the caller's
+at least `wait_seconds` plus five minutes; when that is longer than the caller's
 foreground limit, run it in the background and read its output when it exits.
 The caller must not end its work on the task until that background run reports.
 In Claude Code, the harness's notice that the background command exited brings
@@ -116,7 +116,10 @@ limit, about `wait_seconds` after it started, or longer if Antigravity does not
 stop it. Reading the operation afterward reports `lost`, as described under
 [Reconcile Without Resending](#reconcile-without-resending). As for any `lost`
 result, reconcile the original attempt and do not resend the task, and do not
-reuse the workspace while the worker may still be running.
+reuse the workspace while the worker may still be running. The helper's private
+log folder can also remain. The log names the signed-in account, and the folder
+is the one that holds the `--log-file` path in the claim record that
+`refs.claim` names: delete that folder once `worker_process.running` is `false`.
 
 ## Read The Outcome
 
@@ -128,19 +131,26 @@ reuse the workspace while the worker may still be running.
 | `lost` | The worker ended, the helper was interrupted, or the retained records stop, without a result that shows a finished turn in the expected conversation. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `sign_in_required` | Antigravity has no usable sign-in. | no, or possibly when found after the worker started | Ask the operator to sign in to Antigravity. If `task_sent` is `no`, start a new operation; the same message and attempt identities can be used again, because nothing was planned or claimed. If `task_sent` is `possibly`, do not resend the task: after the sign-in, continue the conversation when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `unsupported_selection` | The installed CLI does not offer the selected model and effort. | no | Choose an offered selection, listed in `selection.offered_efforts`, and start a new operation. |
-| `in_progress` | The original invocation is still running, so no final result is retained yet. Only `show` and a repeated `run` report it. | possibly | Do not resend the task. Wait until the original invocation exits, then read the operation again. |
-| `refused` | The request or the retained records were refused, and this operation did not send the task. `reason` says why. | no | When `reason` is `attempt_not_claimed`, the mailbox already holds an attempt for this message: reconcile that attempt instead of sending under fresh identities. Otherwise correct the request and start a new operation. |
+| `in_progress` | The original invocation is still running, so no final result is retained yet. `show` and a repeated `run` report it; of two concurrent runs of the same request, the one that does not start the worker reports it. | possibly | Do not resend the task. Wait until the original invocation exits, then read the operation again. |
+| `refused` | This command sent nothing. `reason` says why it was refused, and `task_sent` says what the operation's records establish. | no, or `null` when no record establishes it | If `task_sent` is `null`, this command sent nothing and read no record that settles the operation: if this `operation_id` was used before, do not start a new operation for the same task; correct the capture root or the request, and read the operation with `show`. When `reason` is `operation_conflict`, this `operation_id` already holds a different request: read that operation with `show` and reconcile it. When `reason` is `attempt_not_claimed`, the mailbox already holds an attempt for this message: reconcile that attempt instead of sending under fresh identities. Otherwise, if `task_sent` is `no`, correct the request and start a new operation. |
 
 The helper can continue a conversation when the result has a `conversation_id`
 and its `continuity` is not `different`; see
 [Continue A Conversation](#continue-a-conversation).
 
-The result also carries `conversation_id` for continuation, `selection` with the
-model, effort, listed slug, and label, `model_observed` with the model labels
-found in the CLI's log for this run, `permission_mode`, `usage` with the token
-counts, `harness` with the reported status, error, and duration, `sign_in`
+A full result also carries `conversation_id` for continuation, `selection` with
+the model, effort, listed slug, and label, `model_observed` with the model
+labels found in the CLI's log for this run, `permission_mode`, `usage` with the
+token counts, `harness` with the reported status, error, and duration, `sign_in`
 with the status before the run and, after a failure, after it, the elapsed
 time, the worker process's closure, and references to the retained records.
+Two kinds of result carry less. A refusal with `task_sent` `null` carries only
+`schema`, `caller_support`, `outcome`, `reason`, `detail`, `task_sent`, and
+`operation_id` when the command names one. A result read from the retained
+records when the retained request cannot be read carries only `schema`,
+`caller_support`, `operation_id`, `outcome`, `reason`, `detail`, `task_sent`,
+`worker_process`, `mailbox`, and `refs`.
+
 Check `model_observed.matches_selection`: `false` means that the log named a
 different model than the one selected. `elapsed_seconds` is this run's own
 time. The duration, turn count, and token counts in `harness` and `usage` are
@@ -172,12 +182,15 @@ outcome is `lost`, with `continuity` set to `different`.
 
 Run `python -B "$HELPER" --root "$CAPTURE_ROOT" show OPERATION_ID` to read the
 retained result. Running `run` again with the same request returns the retained
-result without starting another worker; a different request under the same
-`operation_id` is refused.
+result without starting another worker, even when the workspace or an added
+directory has since been removed. A different request under the same
+`operation_id` is refused as `operation_conflict`.
 
 `show` and a repeated `run` are conclusive only after the original invocation
-has exited. While it still runs, they report `in_progress`. After it exits, they
-report only what the retained records establish:
+has exited. Once the original invocation has recorded the operation, and while
+it still runs, they report `in_progress`; a read made before that finds no
+operation. After it exits, they report only what the retained records
+establish:
 
 - A readable final result is returned as it was retained.
 - When the records show that the worker may have started but hold no readable
@@ -190,7 +203,9 @@ report only what the retained records establish:
   with `task_sent` `no`.
 
 A record that cannot be read is reported as unreadable, never as a different
-request.
+request. When the operation's folder cannot be read at all, or the capture root
+holds no operation under that identity, the refusal has `task_sent` `null`: it
+concerns this read, not the operation.
 
 The mailbox keeps the attempt under the recipient
 `antigravity:new-conversation`, or `antigravity:` followed by the conversation
@@ -208,10 +223,15 @@ The helper's contact with Antigravity is limited to these facts, observed with
 `agy` 1.5.28 on 2026-12-10. They are kept together in the helper, so that a
 changed CLI changes one place; the result reports the installed version.
 
+- `agy --version` prints the installed version on its first line, which the
+  result reports.
 - `agy login --status` exits 0 when signed in and 1 otherwise, without signing
   in.
 - `agy models` prints one line per offered model as a slug and a label separated
-  by a tab, and the slug of a model and effort is `<model>-<effort>`.
+  by a tab, and the slug of a model and effort is `<model>-<effort>`. Every
+  listed effort was one word of lowercase letters and digits, so the helper
+  reads only such a word as an effort: a listed `gemini-4-neon-pro-high` is the
+  model `gemini-4-neon-pro` at `high`, not `gemini-4-neon` at `pro-high`.
 - `--print=<task>` runs one turn without interaction. With `--output-format
   json` it prints one result object, and the helper reads these of its fields:
   `conversation_id`, `status`, `response`, `error`, `duration_seconds`,
@@ -238,6 +258,4 @@ changed CLI changes one place; the result reports the installed version.
 - The log for a run names the model label sent to the backend and the agent
   mode applied. Those lines are log observations, not a stable interface. The
   log also names the signed-in account, so the helper keeps only those lines
-  and deletes the rest. If the helper itself is killed outright, the log can
-  remain in the private temporary folder that the claim record names; delete
-  that folder once the worker has stopped.
+  and deletes the rest.

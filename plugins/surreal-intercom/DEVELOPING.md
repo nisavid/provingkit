@@ -56,12 +56,16 @@ interrupted helper and a worker that outlives the wait end as `lost` or
 `wait_expired` with no worker left running. Reading an operation must report a
 run still in progress as `in_progress`, a helper killed before the worker
 started as having sent nothing, and a killed helper or a missing or unreadable
-record after the claim as `lost`, with whether the worker still runs. No
-outcome that possibly sent the task may direct a resend in the outcome table.
+record after the claim as `lost`, with whether the worker still runs. A refusal
+that no retained record settles, such as a conflicting request or an operation
+folder that cannot be read, must report `task_sent` as `null`. No outcome that
+possibly sent the task may direct a resend in the outcome table.
+
 Keep the helper's adapter block and the reference's adapter facts in step,
-including the result fields that the helper reads. The stand-in establishes the
-helper's behavior, not the installed CLI's. A live run qualifies only the caller, CLI version, and selection it
-exercised; a Codex caller's part awaits ChatGPT access and has no coverage.
+including every CLI command and result field that the helper uses. The stand-in
+establishes the helper's behavior, not the installed CLI's. A live run
+qualifies only the caller, CLI version, and selection it exercised; a Codex
+caller's part awaits ChatGPT access and has no coverage.
 
 Synthetic coverage for this procedure must distinguish preparation, direct and
 pending creation binding, completed/pending/unknown bootstrap, setup receipt and

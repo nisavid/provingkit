@@ -9,12 +9,14 @@ installed CLI's behavior.
 
 import ast
 import contextlib
+import fcntl
 import importlib
 import io
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -283,6 +285,13 @@ class Caller(unittest.TestCase):
         self.assertEqual(result["task_sent"], "no")
         self.assertEqual(self.turns(), [])
 
+    def assert_unestablished(self, result, reason):
+        """A refusal of the command that establishes nothing about the operation."""
+        self.assertEqual(result["outcome"], "refused", result)
+        self.assertEqual(result["reason"], reason)
+        self.assertIsNone(result["task_sent"])
+        self.assertNotIn("mailbox", result)
+
     def assert_uncertain(self, result, outcome):
         self.assertEqual(result["outcome"], outcome, result)
         self.assertEqual(result["task_sent"], "possibly")
@@ -376,8 +385,11 @@ class ConsumerExamples(Caller):
         self.assertEqual(len(self.turns()), 1)
 
     def test_unsupported_model_or_effort_is_refused_before_anything_is_sent(self):
+        neon = ["high", "low", "medium", "xhigh"]
         for model, effort, offered in (
-            ("gemini-4-neon", "max", ["high", "low", "medium", "xhigh"]),
+            ("gemini-4-neon", "max", neon),
+            ("gemini-4-neon", "extra-high", neon),
+            ("gemini-4-neon", "XHigh", neon),
             ("gemini-4-carbon", "xhigh", ["high", "low", "medium"]),
             ("gemini-9-ultra", "high", []),
         ):
@@ -393,6 +405,25 @@ class ConsumerExamples(Caller):
                 self.assertIsNone(self.attempt(request["message_id"]))
                 self.assertEqual(self.show(request["operation_id"])["selection"]["effort"],
                                  effort)
+
+    def test_a_listed_model_whose_name_extends_another_is_its_own_selection(self):
+        self.script(models=MODELS + [("gemini-4-neon-pro-high", "Gemini 4 Neon Pro (High)")],
+                    turn={"stdout": success("Done.")})
+        for operation, model, effort, outcome, offered in (
+            ("neon", "gemini-4-neon", "xhigh", "completed", ["high", "low", "medium", "xhigh"]),
+            ("neon-pro-high", "gemini-4-neon", "pro-high", "unsupported_selection",
+             ["high", "low", "medium", "xhigh"]),
+            ("pro", "gemini-4-neon-pro", "high", "completed", ["high"]),
+        ):
+            with self.subTest(model=model, effort=effort):
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation,
+                    model=model, effort=effort))
+                self.assertEqual(result["outcome"], outcome, result)
+                self.assertEqual(result["selection"]["offered_efforts"], offered)
+        self.assertEqual([turn["argv"][turn["argv"].index("--model") + 1]
+                          for turn in self.turns()],
+                         ["gemini-4-neon-xhigh", "gemini-4-neon-pro-high"])
 
     def test_missing_sign_in_is_an_operator_blocker_and_nothing_is_sent(self):
         self.script(signed_in=False, turn={"stdout": success("unused")})
@@ -585,23 +616,21 @@ class Controls(Caller):
         request = self.request()
         self.run_helper(request)
         result = self.run_helper(self.request(payload="A different task."))
-        self.assertEqual(result["outcome"], "refused")
-        self.assertEqual(result["reason"], "operation_conflict")
+        self.assert_unestablished(result, "operation_conflict")
         self.assertEqual(len(self.turns()), 1)
 
     def test_task_text_that_reads_as_a_harness_command_is_refused(self):
         result = self.run_helper(self.request(payload="  /logout"))
-        self.assert_not_sent(result, "refused")
-        self.assertEqual(result["reason"], "task_reads_as_command")
+        self.assert_unestablished(result, "task_reads_as_command")
+        self.assertEqual(self.calls(), [])
 
     def test_invalid_selection_fields_and_modes_are_refused_before_any_harness_call(self):
-        for changes in ({"permission_mode": "default"}, {"effort": "x high"},
+        for changes in ({"permission_mode": "default"}, {"effort": ""}, {"model": 5},
                         {"wait_seconds": 0}, {"workspace": "relative/path"},
                         {"sender": {"thread_id": "caller"}}, {"surprise": True}):
             with self.subTest(changes=changes):
                 result = self.run_helper(self.request(**changes))
-                self.assertEqual(result["outcome"], "refused")
-                self.assertEqual(result["reason"], "invalid_request")
+                self.assert_unestablished(result, "invalid_request")
         self.assertEqual(self.calls(), [])
 
     def test_a_claimed_attempt_is_not_claimed_again_under_a_new_operation(self):
@@ -651,7 +680,7 @@ class Controls(Caller):
         without_refused = tuple(item for item in helper.OUTCOMES if item != "refused")
         with mock.patch.object(helper, "OUTCOMES", without_refused):
             with self.assertRaises(ValueError):
-                helper.bare_refusal("invalid_request", "the request is invalid")
+                helper.command_refusal("invalid_request", "the request is invalid")
 
     def test_a_changed_cli_shape_changes_only_the_adapter_block(self):
         models = [(slug.replace("neon-", "neon@").replace("carbon-", "carbon@"), label)
@@ -740,12 +769,89 @@ class RetainedRecords(Caller):
         self.assert_uncertain(again, "lost")
         self.assertEqual(again["reason"], "retained_records_unreadable")
         self.assertNotIn("different request", again["detail"])
+        self.assertNotIn("no final result was retained", again["detail"])
+        self.assertIn("show", again["detail"])
 
         (directory / "result.json").unlink()
         for result in (self.show(request["operation_id"]), self.run_helper(request)):
             self.assert_uncertain(result, "lost")
             self.assertTrue(result["mailbox"]["claimed"])
         self.assertEqual(len(self.turns()), 1)
+
+    def test_a_conflicting_request_establishes_nothing_while_or_after_the_original_runs(self):
+        self.script(turn={"stdout": success("Done.")}, models_sleep=5)
+        request = self.request()
+        helper = self.start_helper(request)
+        self.wait_for_call(["models"])
+        conflicting = self.request(payload="A different task.", wait_seconds=1800)
+        self.assert_unestablished(self.run_helper(conflicting), "operation_conflict")
+
+        stdout, stderr = helper.communicate(timeout=60)
+        self.assertEqual(json.loads(stdout)["outcome"], "completed", stderr)
+        self.assert_unestablished(self.run_helper(conflicting), "operation_conflict")
+        self.assertEqual(len(self.turns()), 1)
+
+    def test_a_missing_workspace_or_added_folder_does_not_hide_the_retained_result(self):
+        added = self.base / "added"
+        added.mkdir()
+        request = self.request(additional_directories=[str(added)])
+        self.assert_completed(self.run_helper(request), response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        added.rmdir()
+        self.assertEqual(self.run_helper(request)["outcome"], "completed")
+        shutil.rmtree(self.workspace)
+        self.assertEqual(self.run_helper(request)["outcome"], "completed")
+        self.assertEqual(len(self.turns()), 1)
+
+        # A new operation is refused before anything is retained, and establishes nothing.
+        fresh = self.request(operation_id="fresh", message_id="fresh", attempt_id="fresh")
+        self.assert_unestablished(self.run_helper(fresh), "invalid_request")
+        self.assert_unestablished(self.show("fresh"), "operation_unknown")
+        self.assertEqual(len(self.turns()), 1)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any directory")
+    def test_an_operation_directory_that_cannot_be_read_establishes_nothing(self):
+        request = self.request()
+        self.run_helper(request)
+        directory = self.records(request["operation_id"])
+        self.addCleanup(directory.chmod, 0o700)
+        for mode in (0o000, 0o600):
+            with self.subTest(mode=oct(mode)):
+                directory.chmod(mode)
+                for result in (self.show(request["operation_id"]), self.run_helper(request)):
+                    self.assert_unestablished(result, "operation_unreadable")
+        directory.chmod(0o700)
+        self.assertEqual(self.show(request["operation_id"])["outcome"], "completed")
+        self.assertEqual(len(self.turns()), 1)
+
+    def test_reading_under_another_root_establishes_nothing(self):
+        request = self.request()
+        self.run_helper(request)
+        other = self.base / "other-root"
+        other.mkdir(mode=0o700)
+        completed = subprocess.run(
+            [sys.executable, "-B", str(HELPER), "--root", str(other), "show",
+             request["operation_id"]], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assert_unestablished(json.loads(completed.stdout), "operation_unknown")
+
+    def test_show_waits_briefly_for_another_reader_of_the_operation(self):
+        request = self.request()
+        self.run_helper(request)
+        directory = self.records(request["operation_id"])
+        (directory / "result.json").unlink()
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, descriptor)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        reader = subprocess.Popen(
+            [sys.executable, "-B", str(HELPER), "--root", str(self.root), "show",
+             request["operation_id"]], env=self.env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True)
+        time.sleep(1.0)
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        stdout, stderr = reader.communicate(timeout=30)
+        shown = json.loads(stdout)
+        self.assertEqual((shown["outcome"], shown["reason"]), ("lost", "no_terminal_record"),
+                         stderr)
 
 
 class Interruption(Caller):
@@ -795,7 +901,6 @@ class Interruption(Caller):
             self.assertTrue(result["mailbox"]["claimed"])
             self.assertIs(result["worker_process"]["running"], True)
             self.assertIn("may still be running", result["detail"])
-            self.assertIn("do not resend", result["detail"].lower())
             again = self.run_helper(request)
             self.assertEqual(again["reason"], "no_terminal_record")
             self.assertEqual(len(self.turns()), 1)
@@ -868,6 +973,85 @@ class ProcedureBinding(unittest.TestCase):
                     or "AGY_ERROR" in node.value):
                 found.append((node.lineno, node.value))
         self.assertEqual(found, [])
+        # Text grammars, such as the slug's effort token, also live in the block.
+        patterns = [node.lineno for node in ast.walk(tree)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "compile" and not start <= node.lineno <= end]
+        self.assertEqual(patterns, [])
+
+    def test_every_cli_command_the_helper_runs_is_an_adapter_fact(self):
+        helper = load_helper(self)
+        facts = reference_prose().split("## Adapter Facts", 1)[1]
+        commands = {name: value for name, value in vars(helper).items()
+                    if name.endswith("_ARGUMENTS") and isinstance(value, tuple)}
+        self.assertEqual(set(commands),
+                         {"VERSION_ARGUMENTS", "SIGN_IN_STATUS_ARGUMENTS", "MODELS_ARGUMENTS"})
+        for name, arguments in commands.items():
+            with self.subTest(name=name):
+                self.assertIn("`agy " + " ".join(arguments) + "`", facts)
+
+    def test_the_refused_row_never_starts_a_new_operation_for_an_unestablished_refusal(self):
+        [(_outcome, _established, sent, next_step)] = [
+            row for row in reference_rows() if row[0] == "refused"]
+        self.assertIn("`null`", sent)
+        sentences = re.split(r"(?<=\.)\s+", next_step)
+        unestablished = [sentence for sentence in sentences if "`null`" in sentence]
+        conflict = [sentence for sentence in sentences if "`operation_conflict`" in sentence]
+        self.assertTrue(unestablished and conflict)
+        for sentence in unestablished + conflict:
+            self.assertIn("`show`", sentence)
+        for sentence in conflict:
+            self.assertIn("reconcile", sentence)
+        for sentence in sentences:
+            if "new operation" in sentence:
+                self.assertTrue("if `task_sent` is `no`" in sentence.lower()
+                                or "do not start a new operation" in sentence, sentence)
+
+    def test_no_result_detail_carries_a_next_step_the_table_owns(self):
+        helper = load_helper(self)
+        for reason, detail in helper.DETAILS.items():
+            with self.subTest(reason=reason):
+                self.assertNotIn("resend", detail.lower())
+
+    def test_the_reduced_results_carry_the_fields_the_procedure_lists(self):
+        helper = load_helper(self)
+        prose = reference_prose()
+
+        def listed(anchor):
+            text = prose.split(anchor, 1)[1].split(".", 1)[0]
+            return set(re.findall(r"`([a-z_]+)`", text))
+
+        refusal = helper.command_refusal("invalid_request", "detail", {"operation_id": "op"})
+        self.assertEqual(set(refusal), listed("A refusal with `task_sent` `null` carries only"))
+        self.assertIsNone(refusal["task_sent"])
+        records = helper.record_result("op")
+        self.assertEqual(set(records), listed(
+            "when the retained request cannot be read carries only"))
+
+    def test_the_tool_timeout_allowance_covers_the_helpers_own_bounds(self):
+        helper = load_helper(self)
+        # Python's sqlite3 waits up to 5 s for a busy store, and the mailbox sets no
+        # other timeout. A run makes four write transactions (plan, claim, the unknown
+        # observation, and the final observation), each a begin and a commit.
+        mailbox = 4 * 2 * 5
+        lock = helper.LOCK_ATTEMPTS * helper.LOCK_INTERVAL_SECONDS
+        # Each preflight command can run to its limit, then have its group cleared.
+        preflight = (sum(helper.PREFLIGHT_SECONDS.values())
+                     + len(helper.PREFLIGHT_SECONDS) * helper.TERMINATE_GRACE_SECONDS)
+        # After the wait, the worker has the shutdown grace. A stopped worker is then
+        # terminated, killed, drained, and its group cleared. A worker that exits by
+        # itself with a failure is drained, its group cleared, and the sign-in checked
+        # again; a stopped worker never gets that check.
+        stopped = (helper.SHUTDOWN_GRACE_SECONDS + helper.TERMINATE_GRACE_SECONDS
+                   + helper.KILL_WAIT_SECONDS + helper.DRAIN_SECONDS
+                   + helper.TERMINATE_GRACE_SECONDS)
+        rechecked = (helper.SHUTDOWN_GRACE_SECONDS + helper.DRAIN_SECONDS
+                     + helper.TERMINATE_GRACE_SECONDS + helper.PREFLIGHT_SECONDS["sign_in"]
+                     + helper.TERMINATE_GRACE_SECONDS)
+        overhead = lock + preflight + max(stopped, rechecked) + mailbox
+        stated = re.search(r"at least `wait_seconds` plus (\w+) minutes", reference_prose())
+        minutes = {"three": 3, "four": 4, "five": 5, "six": 6}[stated.group(1)]
+        self.assertLess(overhead, minutes * 60)
 
     def test_the_request_example_names_the_verified_selection(self):
         request = reference_request()
@@ -882,6 +1066,9 @@ class ProcedureBinding(unittest.TestCase):
             "must not end its work on the task until that background run reports",
             "conclusive only after the original invocation has exited",
             "the worker may outlive it",
+            "Once the original invocation has recorded the operation",
+            "the one that does not start the worker reports it",
+            "delete that folder once `worker_process.running` is `false`",
         ):
             self.assertIn(required, prose)
 
