@@ -31,6 +31,14 @@ Daybreak selection, and submits each task with `gpt-6-sol`, `medium`, and
 original references without replay. Effective program/backend selection and live
 compatibility remain unqualified.
 
+The [Antigravity Gemini worker](skills/communicating-with-agents/references/antigravity-gemini-worker.md)
+procedure hands one authorized task to a Gemini worker that the caller starts in
+the Antigravity CLI, with the model, effort, and permission mode the caller
+selected, and can continue that conversation later. It checks the sign-in and
+the offered models before it sends, reports each outcome separately, and never
+resends. It is verified for Claude Code callers only; a Codex caller's part
+awaits ChatGPT access.
+
 The [older explicit busy and idle operations](skills/communicating-with-agents/references/codex-ipc-sender.md)
 retain their separate contracts. Selecting one is an explicit operation choice.
 

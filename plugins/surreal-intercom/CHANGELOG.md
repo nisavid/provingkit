@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add a procedure and helper with which a caller hands one authorized task to a
+  Gemini worker that it starts in the Antigravity CLI, with the model, effort,
+  and permission mode it selected and a bounded wait, and later continues that
+  conversation. The helper checks the sign-in and the offered models before it
+  sends, retains the attempt, reports completed, failed, expired, lost, and
+  blocked runs separately, and never resends. Verified for Claude Code callers
+  only; a Codex caller's part awaits ChatGPT access.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing
   identity in both bounded samples.

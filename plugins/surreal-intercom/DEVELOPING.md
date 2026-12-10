@@ -37,6 +37,24 @@ and explicit continuation on the same child. Keep its caller-control shapes and
 retained input/status contracts aligned with the script. The helper is not a
 native creation/read actuator or a general reply observer.
 
+The [Antigravity Gemini worker procedure](skills/communicating-with-agents/references/antigravity-gemini-worker.md)
+owns invocation of `antigravity_gemini_worker.py`. Its consumer examples run the
+actual command against a scripted `agy` stand-in placed first on `PATH`, which
+follows the adapter facts that the reference lists, and they read the request
+example and the outcome table from the reference itself. Cover a completed
+task, a failure that the harness reports, a wait that ran out, an unsupported
+model or effort and a missing sign-in refused before any turn, a sign-in lost
+during the run, and a continuation. Controls must show that success without a
+worker turn, an unreadable result, an exit by signal, and an answer in another
+conversation are not completion; that a log naming another model is reported;
+that a repeated or conflicting operation and an already claimed attempt start
+no second worker; and that an interrupted helper, a missing final record, and a
+worker that outlives the wait end as `lost` or `wait_expired` with no worker
+left running. Keep the helper's adapter block and the reference's adapter facts
+in step. The stand-in establishes the helper's behavior, not the installed
+CLI's. A live run qualifies only the caller, CLI version, and selection it
+exercised; a Codex caller's part awaits ChatGPT access and has no coverage.
+
 Synthetic coverage for this procedure must distinguish preparation, direct and
 pending creation binding, completed/pending/unknown bootstrap, setup receipt and
 saved-selection readback before task submission, accepted versus uncertain

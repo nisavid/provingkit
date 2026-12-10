@@ -87,6 +87,10 @@ revision before execution:
   used only when the request supplies it, and the Claude reply route.
 - [Codex Daybreak recipient](references/codex-daybreak-recipient.md): an authorized
   fresh local child, explicit Daybreak task, or retained observation/continuation.
+- [Antigravity Gemini worker](references/antigravity-gemini-worker.md): one
+  authorized task for a Gemini worker that the caller starts in the Antigravity
+  CLI with its selected model and effort, or a follow-up in a conversation it
+  started there. Verified for Claude Code callers only.
 - [Codex owner admission](references/codex-owner-admission.md): one message to the
   exact existing local Codex recipient through its discovered owner, consuming
   the guarded nomination when the ordinary-entry procedure produced it.
