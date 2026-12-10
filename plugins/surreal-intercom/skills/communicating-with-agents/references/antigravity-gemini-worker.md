@@ -123,7 +123,12 @@ counts, `harness` with the reported status, error, and duration, `sign_in`
 with the status before the run and, after a failure, after it, the elapsed
 time, the worker process's closure, and references to the retained records.
 Check `model_observed.matches_selection`: `false` means that the log named a
-different model than the one selected.
+different model than the one selected. `elapsed_seconds` is this run's own
+time. The duration, turn count, and token counts in `harness` and `usage` are
+as Antigravity reports them, and for a continuation they cover the whole
+conversation, not only the latest turn. When `harness.num_turns` is one more
+than in the earlier operation's result, the difference between the two `usage`
+records is the latest turn's token counts.
 
 A wait that ran out and a lost worker are not proof that the worker did
 nothing. The helper never resends a task on its own, and neither does the
@@ -180,7 +185,13 @@ changed CLI changes one place; the result reports the installed version.
 - The release notes, not this procedure's observations, say that a turn cut
   short by `--print-timeout` reports `finished_reason` `print_timeout`, and that
   a failed turn exits with a non-zero status and writes an `AGY_ERROR` line.
+- For a continued conversation, `duration_seconds`, `num_turns`, and `usage`
+  cover the whole conversation: a second turn of about 44 seconds reported
+  `num_turns` 2 and a duration of about 202 seconds, the time since the
+  conversation began.
 - The log for a run names the model label sent to the backend and the agent
   mode applied. Those lines are log observations, not a stable interface. The
   log also names the signed-in account, so the helper keeps only those lines
-  and deletes the rest.
+  and deletes the rest. If the helper itself is killed outright, the log can
+  remain in the private temporary folder that the claim record names; delete
+  that folder.
