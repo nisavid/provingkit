@@ -1,0 +1,1034 @@
+#!/usr/bin/env python3
+"""Read-only evidence for installed-member acceptance in Cursor.
+
+Each operation prints one JSON document for the person or agent grading a
+Cursor Agent CLI run of an installed Provingkit member.
+
+``read-stream TRANSCRIPT --installed-root ROOT --skill NAME --client EXECUTABLE``
+    Reads one ``cursor-agent -p --output-format stream-json`` transcript.
+    Reports the start event's fields, the result, every ``SKILL.md`` the run
+    read and which copy it came from, which files of the installed Skill it
+    read and whether those bytes match the installed copy, the tools the run
+    used, and its shell commands. Cursor's start event lists no Skills,
+    plugins, or tools, so reads and tool use come only from tool-call events.
+
+``check-shadowing --skill NAME --plugin NAME --installed-root ROOT [--home DIR] [--workspace DIR ...]``
+    Lists every copy of the Skill and every folder of the member under the
+    path families Cursor recognizes, at user level and anywhere in each
+    workspace, with its version and whether its bytes equal the installed
+    copy. Symbolic links are followed only after they are reported.
+
+``check-installed --installed DIR --candidate DERIVATIVE.json``
+    Compares the member folder Cursor reads with the candidate that a
+    ``member_zip.py`` record describes: each file's SHA-256 digest, each
+    file's and folder's full mode, and missing, extra, linked, and
+    unreadable entries.
+
+Exit status: 0 when the observation was made (for ``check-installed``, when
+the folders match); 3 when ``check-installed`` finds a difference; 1 when an
+input is refused, with ``{"status": "rejected", "reason": ...}`` on stdout.
+
+Nothing here starts Cursor or writes to the folders it reads. The event
+shapes are those Cursor Agent CLI 2026.12.02-5c6ebdc writes, read statically
+from its bundle; another version can change them.
+"""
+
+import argparse
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+
+START_FIELDS = ("session_id", "model", "apiKeySource", "cwd", "permissionMode")
+KNOWN_EVENTS = {"system", "user", "assistant", "tool_call", "thinking", "usage",
+                "interaction_query", "retry", "connection", "result"}
+TOOL_CALL_METADATA = {"hookAdditionalContexts", "toolCallId", "startedAtMs", "completedAtMs"}
+PATH_ARGUMENTS = {"readToolCall": "path", "lsToolCall": "path", "grepToolCall": "path",
+                  "globToolCall": "targetDirectory", "editToolCall": "path",
+                  "deleteToolCall": "path"}
+# Cursor's manifest search order, from the same bundle.
+MANIFESTS = (".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json")
+MANIFEST_FOLDERS = {".cursor-plugin", ".claude-plugin"}
+# The path families Cursor recognizes, and how each is scanned. "skills" walks
+# a folder as Cursor 2026.12.02 walks skill folders: up to SKILL_DEPTH levels,
+# following links, skipping dot-names and CURSOR_SKIPPED_NAMES. "plugins" walks
+# member folders more widely, dot-folders included. "cloud" looks for
+# <skill>.md files.
+FAMILY_SCAN = {
+    ".cursor/skills": "skills", ".cursor/skills-cursor": "skills",
+    ".cursor/cloud-skills": "cloud", ".cursor/plugins": "plugins",
+    ".claude/skills": "skills", ".claude/plugins": "plugins",
+    ".codex/skills": "skills", ".grok/skills": "skills", ".agents/skills": "skills",
+}
+FAMILIES = tuple(FAMILY_SCAN)
+CURSOR_SKIPPED_NAMES = {"node_modules", "__pycache__", "dist", "build"}
+PLUGIN_SKIPPED_NAMES = {".git", "node_modules", "__pycache__"}
+SKILL_DEPTH = 10
+PLUGIN_DEPTH = 12
+WORKSPACE_DEPTH = 10
+DIFFERENCE_LIMIT = 50
+STREAM_NOTES = (
+    "Skill reads are reads of SKILL.md seen in tool-call events. Cursor sends "
+    "Skill content in the request context, which the transcript does not record, "
+    "so it cannot show which copies Cursor sent; check-shadowing shows which "
+    "copies Cursor could see.",
+    "read_from_installed and installed_body_read are null when the run made no "
+    "complete read of the installed SKILL.md: not observed, not absent.",
+    "Delivered bytes are compared with the installed copy as it is at grading time; "
+    "check-installed, run in the same grading pass, binds that copy to the candidate.",
+    "The transcript does not name the client that wrote it; client records the "
+    "executable the grader named, its resolved path, and its SHA-256.",
+    "The tool inventory lists only tools the run called; Cursor's start event lists "
+    "no tools, Skills, or plugins.",
+    "Paths are compared as written in the transcript, after resolving relative paths "
+    "against the start event's cwd; symbolic links are not resolved.",
+)
+STREAM_OPEN_ITEMS = (
+    "Whether the model reads SKILL.md through the read tool at all, rather than "
+    "working from the Skill content in its request, is unobserved until the first "
+    "real recording.",
+)
+
+
+class Refusal(Exception):
+    pass
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def within(path, root):
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+def skipped(name, mode):
+    if mode == "plugins":
+        return name in PLUGIN_SKIPPED_NAMES
+    return name.startswith(".") or name in CURSOR_SKIPPED_NAMES
+
+
+def linked_components(path):
+    """Each component of an absolute path that is a symbolic link, with its target.
+
+    Empty when the path resolves to itself.
+    """
+    if os.path.realpath(path) == path:
+        return []
+    links, current = [], os.sep
+    for part in path.split(os.sep):
+        if part:
+            current = os.path.join(current, part)
+            if os.path.islink(current):
+                links.append({"path": current, "target": os.readlink(current)})
+    return links
+
+
+def manifest_of(directory):
+    for name in MANIFESTS:
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            try:
+                value = read_json(path)
+            except (OSError, ValueError):
+                return {"file": name, "error": "unreadable manifest"}
+            if not isinstance(value, dict):
+                return {"file": name, "error": "manifest is not an object"}
+            return {"file": name, "name": value.get("name"), "version": value.get("version")}
+    return None
+
+
+def read_regular(path, follow=True, limit=None):
+    """The bytes of a regular file (at most limit); never blocks on a FIFO or device.
+
+    Raises OSError when the path is not a regular file (or, with follow
+    false, is a link).
+    """
+    flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW)
+    descriptor = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+        chunks, size = [], 0
+        while limit is None or size < limit:
+            chunk = os.read(descriptor, 1 << 20 if limit is None else min(1 << 20, limit - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def read_json(path):
+    """A regular file's JSON value; OSError or ValueError when it is not one."""
+    return json.loads(read_regular(path).decode("utf-8"))
+
+
+def walk_tree(top):
+    """Every entry under top without following links: kind, full mode, file digest.
+
+    Folder keys end in "/". An entry that cannot be read is listed in
+    unreadable; the walk goes on.
+    """
+    entries, unreadable = {}, []
+    stack = [""]
+    while stack:
+        prefix = stack.pop()
+        try:
+            with os.scandir(os.path.join(top, prefix) if prefix else top) as iterator:
+                children = sorted(iterator, key=lambda entry: entry.name)
+        except OSError as error:
+            unreadable.append({"path": prefix or "./", "error": error.strerror})
+            continue
+        for child in children:
+            relative = prefix + child.name
+            try:
+                status = os.lstat(child.path)
+                mode = stat.S_IMODE(status.st_mode)
+                if stat.S_ISLNK(status.st_mode):
+                    entries[relative] = {"kind": "symlink", "mode": mode, "sha256": None,
+                                         "target": os.readlink(child.path)}
+                elif stat.S_ISDIR(status.st_mode):
+                    entries[relative + "/"] = {"kind": "directory", "mode": mode, "sha256": None}
+                    stack.append(relative + "/")
+                elif stat.S_ISREG(status.st_mode):
+                    entries[relative] = {"kind": "file", "mode": mode, "sha256": None}
+                    entries[relative]["sha256"] = digest(read_regular(child.path, follow=False))
+                else:
+                    entries[relative] = {"kind": "special", "mode": mode, "sha256": None}
+            except OSError as error:
+                unreadable.append({"path": relative, "error": error.strerror})
+    unreadable.sort(key=lambda item: item["path"])
+    return entries, unreadable
+
+
+def client_record(path):
+    """Which executable the grader says wrote the transcript; it is read, never run."""
+    return {"path": path, "resolved": os.path.realpath(path),
+            "sha256": digest(read_regular(path))}
+
+
+def file_digest(path):
+    """SHA-256 of a regular file's bytes, or None when it cannot be read as one."""
+    try:
+        return digest(read_regular(path))
+    except OSError:
+        return None
+
+
+def skill_tree(top):
+    """A Skill folder's readable files by digest, its links and special entries, and what failed."""
+    entries, unreadable = walk_tree(top)
+    files = {path: entry["sha256"] for path, entry in entries.items()
+             if entry["kind"] == "file" and entry["sha256"] is not None}
+    links = sorted(path for path, entry in entries.items() if entry["kind"] == "symlink")
+    special = sorted(path for path, entry in entries.items() if entry["kind"] == "special")
+    return files, links, special, unreadable
+
+
+# read-stream
+
+def parse_events(path):
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as error:
+        raise Refusal(f"cannot read transcript: {error.strerror}") from error
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Refusal("transcript is not UTF-8") from error
+    events = []
+    # Only "\n" ends an event: JSON.stringify leaves U+0085, U+2028, and U+2029
+    # unescaped inside strings, and str.splitlines() would split on them.
+    for number, line in enumerate(text.split("\n"), start=1):
+        line = line.removesuffix("\r")
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError as error:
+            raise Refusal(f"line {number} is not JSON") from error
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            raise Refusal(f"line {number} is not a stream-json event")
+        events.append(event)
+    return raw, events
+
+
+def merge_tool_calls(events):
+    """Join each call's started and completed events; one call_id names one call.
+
+    The tool is the one key ending in ``ToolCall`` (the protobuf oneof); any
+    other key that is not known metadata is collected, not allowed to hide
+    the call.
+    """
+    calls, unrecognized = {}, []
+    for number, event in enumerate(events, start=1):
+        if event["type"] != "tool_call":
+            continue
+        call_id = event.get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            raise Refusal(f"event {number}: tool call has no non-empty string call_id")
+        tool_call = event.get("tool_call")
+        if not isinstance(tool_call, dict):
+            raise Refusal(f"tool call {call_id!r} carries no tool")
+        kinds = [key for key in tool_call if key.endswith("ToolCall")]
+        kind = kinds[0] if len(kinds) == 1 else "unknown"
+        for key in tool_call:
+            if (key not in TOOL_CALL_METADATA and not key.endswith("ToolCall")
+                    and key not in unrecognized):
+                unrecognized.append(key)
+        body = tool_call.get(kind) if kind != "unknown" else {}
+        body = body if isinstance(body, dict) else {}
+        args = body.get("args") if isinstance(body.get("args"), dict) else None
+        call = calls.get(call_id)
+        if call is None:
+            call = calls[call_id] = {"kind": kind, "args": {}, "result": None}
+        elif call["kind"] != kind:
+            raise Refusal(f"call_id {call_id!r} changes its tool from {call['kind']} to {kind}")
+        if args is not None:
+            key = PATH_ARGUMENTS.get(kind, "path")
+            if call["args"] and call["args"].get(key) != args.get(key):
+                raise Refusal(f"call_id {call_id!r} changes its {key} argument")
+            call["args"] = args
+        if isinstance(body.get("result"), dict):
+            call["result"] = body["result"]
+    return calls, sorted(unrecognized)
+
+
+def frontmatter_name_in(text):
+    """The name a SKILL.md's frontmatter declares, or None."""
+    lines = text[:8192].split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return None
+        if line.startswith("name:"):
+            return line[len("name:"):].strip().strip("'\"") or None
+    return None
+
+
+def skill_name(path):
+    if os.path.basename(path) == "SKILL.md":
+        return os.path.basename(os.path.dirname(path)) or None
+    if "/.cursor/cloud-skills/" in path and path.endswith(".md"):
+        return os.path.basename(path)[:-3]
+    return None
+
+
+def observe_read(call_id, call, cwd, roots):
+    path = call["args"].get("path")
+    if not isinstance(path, str):
+        return None
+    if not os.path.isabs(path) and cwd:
+        path = os.path.join(cwd, path)
+    path = os.path.normpath(path)
+    installed_root = next((root for root in roots if within(path, root)), None)
+    outcome = call["result"] or {}
+    success = outcome.get("success") if isinstance(outcome.get("success"), dict) else None
+    failure = outcome.get("error") if isinstance(outcome.get("error"), dict) else None
+    status = "delivered" if success is not None else "error" if failure is not None else "unfinished"
+    content = success.get("content") if success is not None else None
+    content = content if isinstance(content, str) else None
+    args = call["args"]
+    partial = bool(args.get("offset") is not None or args.get("limit") is not None
+                   or (success or {}).get("readRange") or (success or {}).get("exceededLimit"))
+    numbered = bool(args.get("includeLineNumbers") or (success or {}).get("includeLineNumbers"))
+    installed_sha256 = file_digest(path) if installed_root else None
+    content_sha256 = (digest(content.encode("utf-8", "surrogatepass"))
+                      if content is not None else None)
+    matches = None
+    if (status == "delivered" and content_sha256 and installed_sha256
+            and not partial and not numbered):
+        matches = content_sha256 == installed_sha256
+    return {
+        "call_id": call_id, "path": path,
+        "provider": "installed" if installed_root else "other",
+        "installed_relative": os.path.relpath(path, installed_root) if installed_root else None,
+        "status": status,
+        "error": failure.get("errorMessage") if failure is not None else None,
+        "content_sha256": content_sha256, "installed_sha256": installed_sha256,
+        "content_matches_installed": matches, "partial": partial,
+        "line_numbered": numbered,
+        "frontmatter_name": (frontmatter_name_in(content)
+                             if content is not None and not numbered else None),
+    }
+
+
+def read_stream(arguments):
+    raw, events = parse_events(arguments.transcript)
+    starts = [event for event in events
+              if event["type"] == "system" and event.get("subtype") == "init"]
+    if len(starts) != 1:
+        raise Refusal(f"expected one start event, found {len(starts)}")
+    start = starts[0]
+    session = start.get("session_id")
+    if not isinstance(session, str) or not session:
+        raise Refusal("start event has no session_id")
+    for number, event in enumerate(events, start=1):
+        if "session_id" in event and event["session_id"] != session:
+            raise Refusal(f"event {number} belongs to another session")
+    results = [event for event in events if event["type"] == "result"]
+    if len(results) > 1:
+        raise Refusal(f"expected at most one result event, found {len(results)}")
+
+    cwd = start.get("cwd") if isinstance(start.get("cwd"), str) else None
+    given_root = os.path.normpath(os.path.abspath(arguments.installed_root))
+    roots = [given_root]
+    if os.path.realpath(given_root) != given_root:
+        roots.append(os.path.realpath(given_root))
+    calls, unrecognized_keys = merge_tool_calls(events)
+    client = client_record(arguments.client)
+
+    reads, evidence, counts, mcp_tools, shell_commands = [], [], {}, [], []
+    for call_id, call in calls.items():
+        kind = call["kind"]
+        counts[kind] = counts.get(kind, 0) + 1
+        args = call["args"]
+        if kind == "readToolCall":
+            observation = observe_read(call_id, call, cwd, roots)
+            if observation is not None:
+                reads.append(observation)
+        if kind in PATH_ARGUMENTS and isinstance(args.get(PATH_ARGUMENTS[kind]), str):
+            path = args[PATH_ARGUMENTS[kind]]
+            if not os.path.isabs(path) and cwd:
+                path = os.path.join(cwd, path)
+            path = os.path.normpath(path)
+            evidence.append({"tool": kind, "path": path, "call_id": call_id,
+                             "provider": "installed" if any(within(path, root) for root in roots)
+                             else "other"})
+        if kind == "mcpToolCall":
+            name = (f"{args.get('providerIdentifier')}:{args.get('toolName')}"
+                    if args.get("providerIdentifier") and args.get("toolName")
+                    else args.get("name"))
+            if name and name not in mcp_tools:
+                mcp_tools.append(name)
+        if kind == "shellToolCall" and isinstance(args.get("command"), str):
+            shell_commands.append(args["command"])
+
+    skill_reads = []
+    for observation in reads:
+        name = skill_name(observation["path"])
+        if name is not None:
+            skill_reads.append({"skill": name, **observation})
+
+    skill = arguments.skill
+    skill_directories = [os.path.join(root, "skills", skill) for root in roots]
+    other_copies = []
+    for load in skill_reads:
+        if (skill in (load["skill"], load["frontmatter_name"]) and load["provider"] == "other"
+                and load["status"] == "delivered" and load["path"] not in other_copies):
+            other_copies.append(load["path"])
+    files_read = []
+    delivered = set()
+    for observation in reads:
+        directory = next((item for item in skill_directories
+                          if within(observation["path"], item)), None)
+        if directory is None:
+            continue
+        relative = os.path.relpath(observation["path"], directory)
+        files_read.append({"relative": relative, "call_id": observation["call_id"],
+                           "status": observation["status"],
+                           "content_matches_installed": observation["content_matches_installed"]})
+        if observation["status"] == "delivered":
+            delivered.add(relative)
+    installed_reads = [item for item in files_read
+                       if item["relative"] == "SKILL.md" and item["status"] == "delivered"]
+    matches = [item["content_matches_installed"] for item in installed_reads]
+    if True in matches:
+        body = True
+    elif matches and all(match is False for match in matches):
+        body = False
+    else:
+        body = None
+    if os.path.isdir(skill_directories[0]):
+        on_disk = sorted(skill_tree(skill_directories[0])[0])
+        files_not_read = [relative for relative in on_disk if relative not in delivered]
+    else:
+        files_not_read = None
+
+    unrecognized = []
+    for event in events:
+        if event["type"] not in KNOWN_EVENTS and event["type"] not in unrecognized:
+            unrecognized.append(event["type"])
+    result = results[0] if results else None
+    if result is None:
+        result_view = {"present": False}
+    else:
+        result_view = {"present": True, "subtype": result.get("subtype"),
+                       "is_error": result.get("is_error"), "text": result.get("result"),
+                       "duration_ms": result.get("duration_ms")}
+    return 0, {
+        "contract": "cursor-member-stream-observation-v1",
+        "transcript": str(arguments.transcript),
+        "transcript_sha256": digest(raw),
+        "client": client,
+        "event_count": len(events),
+        "installed_root": given_root,
+        "installed_root_links": linked_components(given_root),
+        "skill": skill,
+        "start": {**{field: start.get(field) for field in START_FIELDS},
+                  "unreviewed_fields": sorted(set(start) - {"type", "subtype", *START_FIELDS})},
+        "result": result_view,
+        "complete": bool(result and result.get("subtype") == "success"
+                         and result.get("is_error") is False),
+        "installed_skill": {
+            "read_from_installed": True if installed_reads else None,
+            "installed_body_read": body,
+            "other_copies_read": other_copies,
+            "files_read": files_read,
+            "files_not_read": files_not_read,
+        },
+        "skill_reads": skill_reads,
+        "path_evidence": evidence,
+        "tool_inventory": {"source": "tool calls observed in the transcript",
+                           "counts": dict(sorted(counts.items())), "mcp_tools": mcp_tools},
+        "shell_commands": shell_commands,
+        "unrecognized_events": unrecognized,
+        "unrecognized_tool_call_keys": unrecognized_keys,
+        "notes": list(STREAM_NOTES),
+        "open_items": list(STREAM_OPEN_ITEMS),
+    }
+
+
+# check-shadowing
+
+def plugin_table(installed_plugins):
+    """installed_plugins.json's plugins object, or {} when the file has none."""
+    plugins = (installed_plugins.get("plugins")
+               if isinstance(installed_plugins, dict) else None)
+    return plugins if isinstance(plugins, dict) else {}
+
+
+def frontmatter_name(path):
+    try:
+        head = read_regular(path, limit=8192).decode("utf-8", "replace")
+    except OSError:
+        return None
+    return frontmatter_name_in(head)
+
+
+def compare_trees(observed, installed, unreadable=()):
+    """File differences from the installed copy, leaving out paths that could not be read."""
+    blind = [item["path"] for item in unreadable]
+    differences = []
+    for relative in sorted(set(observed) | set(installed)):
+        if any(relative == path or (path.endswith("/") and relative.startswith(path))
+               for path in blind):
+            continue
+        if relative not in observed:
+            differences.append({"path": relative, "kind": "missing"})
+        elif relative not in installed:
+            differences.append({"path": relative, "kind": "extra"})
+        elif observed[relative] != installed[relative]:
+            differences.append({"path": relative, "kind": "changed"})
+    return differences
+
+
+class ShadowScan:
+    def __init__(self, arguments):
+        self.skill = arguments.skill
+        self.plugin = arguments.plugin
+        self.home = os.path.normpath(os.path.abspath(arguments.home or os.path.expanduser("~")))
+        self.workspaces = [os.path.normpath(os.path.abspath(item)) for item in arguments.workspace]
+        self.installed_root = os.path.normpath(os.path.abspath(arguments.installed_root))
+        self.installed_skill = os.path.join(self.installed_root, "skills", self.skill)
+        if not os.path.isfile(os.path.join(self.installed_skill, "SKILL.md")):
+            raise Refusal("installed root has no skills/<skill>/SKILL.md")
+        files, links, _, unreadable = skill_tree(self.installed_skill)
+        if links:
+            raise Refusal("installed Skill contains symbolic links")
+        if unreadable:
+            raise Refusal(f"installed Skill is not fully readable: {unreadable[0]['path']}")
+        self.installed_files = files
+        self.installed_skill_real = os.path.realpath(self.installed_skill)
+        self.installed_root_real = os.path.realpath(self.installed_root)
+        self.roots, self.copies, self.plugin_folders = [], [], []
+        self.symlinks, self.unreadable, self.depth_cutoffs = [], [], []
+        self.seen_folders = set()
+        self.visited = set()
+        self.copy_by_real = {}
+        self.claude_install_paths = self.claude_install_records()
+
+    def claude_install_records(self):
+        path = os.path.join(self.home, ".claude/plugins/installed_plugins.json")
+        try:
+            value = read_json(path)
+        except (OSError, ValueError):
+            return None
+        paths = set()
+        for entries in plugin_table(value).values():
+            for entry in entries if isinstance(entries, list) else ():
+                if isinstance(entry, dict) and isinstance(entry.get("installPath"), str):
+                    paths.add(os.path.normpath(entry["installPath"]))
+        return paths
+
+    def note_link(self, link, root_real, followed):
+        target = os.readlink(link)
+        resolved = os.path.realpath(link)
+        record = {"link": link, "target": target, "resolved": resolved,
+                  "outside_root": not within(resolved, root_real), "followed": followed}
+        self.symlinks.append(record)
+        return record, {"link": link, "target": target, "outside_root": record["outside_root"]}
+
+    def add_root(self, scope, family, path):
+        present = os.path.isdir(path)
+        components = linked_components(path)
+        entry = {"scope": scope, "family": family, "path": path, "present": present,
+                 "symlink_target": os.readlink(path) if os.path.islink(path) else None,
+                 "linked_components": components}
+        self.roots.append(entry)
+        if not present:
+            return
+        root_real = os.path.realpath(path)
+        chain = [self.note_link(item["path"], root_real, True)[1] for item in components]
+        self.walk(scope, family, path, root_real, chain)
+
+    def entries(self, path):
+        try:
+            with os.scandir(path) as iterator:
+                return sorted(iterator, key=lambda entry: entry.name)
+        except OSError as error:
+            self.unreadable.append({"path": path, "error": error.strerror})
+            return []
+
+    def cut_off(self, scope, family, path, limit):
+        self.depth_cutoffs.append({"scope": scope, "family": family, "path": path, "limit": limit})
+
+    def walk(self, scope, family, root, root_real, chain):
+        """Walk one root; every real folder is entered once across the whole scan."""
+        mode = FAMILY_SCAN[family]
+        limit = PLUGIN_DEPTH if mode == "plugins" else SKILL_DEPTH
+        stack = [(root, 0, chain, None)]
+        while stack:
+            directory, depth, chain, link_record = stack.pop()
+            if depth > limit:
+                self.cut_off(scope, family, directory, limit)
+                continue
+            real = os.path.realpath(directory)
+            if real in self.visited:
+                self.alias(scope, family, directory, chain, real)
+                continue
+            self.visited.add(real)
+            if link_record is not None:
+                link_record["followed"] = True
+            if mode == "plugins":
+                self.consider_folder(scope, family, directory, chain)
+            children = []
+            for entry in self.entries(directory):
+                linked = entry.is_symlink()
+                if linked:
+                    try:
+                        status = os.stat(entry.path)
+                    except OSError:
+                        self.note_link(entry.path, root_real, False)
+                        continue
+                    is_directory, is_file = stat.S_ISDIR(status.st_mode), stat.S_ISREG(status.st_mode)
+                else:
+                    is_directory = entry.is_dir(follow_symlinks=False)
+                    is_file = entry.is_file(follow_symlinks=False)
+                if is_directory:
+                    if skipped(entry.name, mode):
+                        if linked:
+                            self.note_link(entry.path, root_real, False)
+                        continue
+                    record, item = (self.note_link(entry.path, root_real, False) if linked
+                                    else (None, None))
+                    children.append((entry.path, depth + 1, chain + [item] if item else chain,
+                                     record))
+                elif is_file and self.matches(entry.name, mode):
+                    item_chain = chain
+                    if linked:
+                        item_chain = chain + [self.note_link(entry.path, root_real, True)[1]]
+                    if mode == "cloud":
+                        self.consider(scope, family, entry.path, item_chain, root, cloud=True)
+                    else:
+                        self.consider(scope, family, directory, item_chain, root)
+                elif linked:
+                    self.note_link(entry.path, root_real, False)
+            stack.extend(reversed(children))
+
+    def matches(self, name, mode):
+        if mode == "cloud":
+            return name == f"{self.skill}.md"
+        return name == "SKILL.md"
+
+    def alias(self, scope, family, path, chain, real):
+        copy = self.copy_by_real.get(real)
+        if copy is not None and path != copy["skill_dir"]:
+            copy["also_reached_via"].append(
+                {"path": path, "family": family, "scope": scope, "via_symlinks": chain})
+
+    def consider_folder(self, scope, family, path, chain):
+        name = os.path.basename(path)
+        if name in MANIFEST_FOLDERS:
+            return
+        manifest = manifest_of(path)
+        if manifest is None:
+            return
+        named = manifest.get("name") == self.plugin
+        if not (named or name == self.plugin or name.startswith(self.plugin + "~")):
+            return
+        if path in self.seen_folders:
+            return
+        self.seen_folders.add(path)
+        self.plugin_folders.append({
+            "path": path, "family": family, "scope": scope, "manifest": manifest,
+            "has_skill": os.path.isfile(os.path.join(path, "skills", self.skill, "SKILL.md")),
+            "is_installed": os.path.realpath(path) == self.installed_root_real,
+            "via_symlinks": chain,
+        })
+
+    def plugin_root(self, skill_dir, root_path):
+        current = os.path.dirname(skill_dir)
+        while within(current, root_path):
+            if manifest_of(current) is not None:
+                return current
+            if current == root_path:
+                break
+            current = os.path.dirname(current)
+        return None
+
+    def consider(self, scope, family, skill_dir, chain, root_path, cloud=False):
+        skill_file = skill_dir if cloud else os.path.join(skill_dir, "SKILL.md")
+        declared = frontmatter_name(skill_file)
+        if not cloud and os.path.basename(skill_dir) != self.skill and declared != self.skill:
+            return
+        real = os.path.realpath(skill_dir)
+        if real in self.copy_by_real:
+            self.alias(scope, family, skill_dir, chain, real)
+            return
+        if cloud:
+            kind, plugin_root = "cloud-skill", None
+        elif FAMILY_SCAN[family] == "skills":
+            kind, plugin_root = "standalone-skill", None
+        else:
+            plugin_root = self.plugin_root(skill_dir, root_path)
+            kind = "plugin-skill" if plugin_root else "unmanaged-skill"
+        body = file_digest(skill_file)
+        skill_md_equal = None if body is None else body == self.installed_files["SKILL.md"]
+        if cloud:
+            tree_equal, differences = None, []
+            unreadable = [] if body is not None else [
+                {"path": os.path.basename(skill_dir), "error": "not readable as a regular file"}]
+        else:
+            files, links, other, unreadable = skill_tree(skill_dir)
+            differences = compare_trees(files, self.installed_files, unreadable)
+            differences += [{"path": relative, "kind": "symlink"} for relative in links]
+            differences += [{"path": relative, "kind": "special"} for relative in other]
+            tree_equal = None if unreadable else not differences
+        listed = None
+        if family == ".claude/plugins" and self.claude_install_paths is not None:
+            listed = bool(plugin_root) and (
+                os.path.normpath(plugin_root) in self.claude_install_paths
+                or os.path.realpath(plugin_root) in self.claude_install_paths)
+        copy = {
+            "skill_dir": skill_dir, "family": family, "scope": scope, "kind": kind,
+            "frontmatter_name": declared, "plugin_root": plugin_root,
+            "manifest": manifest_of(plugin_root) if plugin_root else None,
+            "is_installed": real == self.installed_skill_real,
+            "skill_md_equal": skill_md_equal, "skill_tree_equal": tree_equal,
+            "differences": differences[:DIFFERENCE_LIMIT],
+            "differences_truncated": len(differences) > DIFFERENCE_LIMIT,
+            "unreadable": unreadable,
+            "via_symlinks": chain,
+            "also_reached_via": [],
+            "listed_in_claude_installed_plugins": listed,
+        }
+        self.copy_by_real[real] = copy
+        self.copies.append(copy)
+
+    def workspace_roots(self, workspace):
+        """Family folders anywhere in a workspace, following linked subfolders."""
+        found, visited = [], set()
+        workspace_real = os.path.realpath(workspace)
+        stack = [(workspace, 0, None)]
+        while stack:
+            directory, depth, link_record = stack.pop()
+            if depth > WORKSPACE_DEPTH:
+                self.cut_off("workspace", None, directory, WORKSPACE_DEPTH)
+                continue
+            real = os.path.realpath(directory)
+            if real in visited:
+                continue
+            visited.add(real)
+            if link_record is not None:
+                link_record["followed"] = True
+            for family in FAMILIES:
+                family_path = os.path.join(directory, family)
+                if os.path.isdir(family_path):
+                    found.append((family, family_path))
+            children = []
+            for entry in self.entries(directory):
+                if skipped(entry.name, "skills"):
+                    continue
+                if entry.is_symlink():
+                    if os.path.isdir(entry.path):
+                        record, _ = self.note_link(entry.path, workspace_real, False)
+                        children.append((entry.path, depth + 1, record))
+                elif entry.is_dir(follow_symlinks=False):
+                    children.append((entry.path, depth + 1, None))
+            stack.extend(reversed(children))
+        return found
+
+    def workspace_claude_settings(self):
+        records = []
+        for workspace in self.workspaces:
+            for name in (".claude/settings.json", ".claude/settings.local.json"):
+                path = os.path.join(workspace, name)
+                if not os.path.exists(path):
+                    continue
+                try:
+                    value = read_json(path)
+                except (OSError, ValueError) as error:
+                    records.append({"workspace": workspace, "file": name,
+                                    "error": type(error).__name__})
+                    continue
+                records.append({"workspace": workspace, "file": name,
+                                "enabledPlugins": value.get("enabledPlugins")
+                                if isinstance(value, dict) else None})
+        return records
+
+    def local_plugins(self):
+        local = os.path.join(self.home, ".cursor/plugins/local")
+        local_real = os.path.realpath(local)
+        records = []
+        for entry in self.entries(local) if os.path.isdir(local) else []:
+            linked = entry.is_symlink()
+            directory = os.path.isdir(entry.path)
+            records.append({
+                "name": entry.name, "path": entry.path,
+                "symlink_target": os.readlink(entry.path) if linked else None,
+                "target_outside_local": (not within(os.path.realpath(entry.path), local_real)
+                                         if linked else False),
+                "is_directory": directory,
+                "manifest": manifest_of(entry.path) if directory else None,
+            })
+        return records
+
+    def claude_plugin_records(self):
+        path = os.path.join(self.home, ".claude/plugins/installed_plugins.json")
+        settings_path = os.path.join(self.home, ".claude/settings.json")
+        try:
+            installed = read_json(path)
+        except (OSError, ValueError):
+            return None
+        try:
+            enabled = read_json(settings_path).get("enabledPlugins") or {}
+        except (OSError, ValueError, AttributeError):
+            enabled = {}
+        records = []
+        for key, entries in sorted(plugin_table(installed).items()):
+            if key.split("@", 1)[0] != self.plugin:
+                continue
+            for entry in entries if isinstance(entries, list) else []:
+                if isinstance(entry, dict):
+                    records.append({"key": key, "installPath": entry.get("installPath"),
+                                    "version": entry.get("version"), "scope": entry.get("scope"),
+                                    "enabled": enabled.get(key) if isinstance(enabled, dict)
+                                    else None})
+        return records
+
+    def cursor_settings(self):
+        path = os.path.join(self.home, ".cursor/settings.json")
+        try:
+            value = read_json(path)
+        except (OSError, ValueError):
+            return None
+        return value.get("enabled_plugins") if isinstance(value, dict) else None
+
+    def run(self):
+        for family in FAMILIES:
+            self.add_root("user", family, os.path.join(self.home, family))
+        plugins_real = os.path.realpath(os.path.join(self.home, ".claude/plugins"))
+        for install_path in sorted(self.claude_install_paths or ()):
+            if not within(os.path.realpath(install_path), plugins_real):
+                self.add_root("claude-install-record", ".claude/plugins", install_path)
+        for workspace in self.workspaces:
+            for family, path in self.workspace_roots(workspace):
+                self.add_root("workspace", family, path)
+        return 0, {
+            "contract": "cursor-member-shadowing-v1",
+            "skill": self.skill, "plugin": self.plugin,
+            "home": self.home, "workspaces": self.workspaces,
+            "installed": {"root": self.installed_root, "skill_dir": self.installed_skill,
+                          "skill_md_sha256": self.installed_files["SKILL.md"],
+                          "files": len(self.installed_files)},
+            "roots": self.roots,
+            "copies": self.copies,
+            "plugin_folders": self.plugin_folders,
+            "local_plugins": self.local_plugins(),
+            "claude_installed_plugins": self.claude_plugin_records(),
+            "cursor_settings_enabled_plugins": self.cursor_settings(),
+            "workspace_claude_settings": self.workspace_claude_settings(),
+            "symlinks": self.symlinks,
+            "depth_cutoffs": self.depth_cutoffs,
+            "unreadable": self.unreadable,
+        }
+
+
+# check-installed
+
+DERIVATIVE_SCHEMA = "provingkit-member-zip-derivative-v1"
+ROOT_ENTRY = "./"
+
+
+def octal_mode(value, where):
+    if not isinstance(value, str) or len(value) != 4 or any(c not in "01234567" for c in value):
+        raise Refusal(f"candidate record has a malformed mode at {where}")
+    return int(value, 8)
+
+
+def load_derivative(path):
+    """The entries a member_zip.py DERIVATIVE.json records, keyed as walk_tree keys them."""
+    raw = read_regular(path)
+    try:
+        record = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise Refusal("candidate record is not JSON") from error
+    if not isinstance(record, dict) or record.get("schema") != DERIVATIVE_SCHEMA:
+        raise Refusal(f"candidate is not a {DERIVATIVE_SCHEMA} record")
+    rows, root = record.get("entries"), record.get("member_root")
+    if not isinstance(rows, list) or not isinstance(root, dict):
+        raise Refusal("candidate record has no entries or member root")
+    expected = {ROOT_ENTRY: {"kind": "directory", "mode": octal_mode(root.get("mode"), "root"),
+                             "sha256": None}}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("kind") not in ("file", "directory"):
+            raise Refusal("candidate record has an entry that is not a file or folder")
+        name, kind, sha256 = row.get("path"), row["kind"], row.get("sha256")
+        if not isinstance(name, str) or name.endswith("/") != (kind == "directory"):
+            raise Refusal("candidate record has a malformed entry path")
+        parts = name.rstrip("/").split("/")
+        if name.startswith("/") or any(part in ("", ".", "..") for part in parts):
+            raise Refusal(f"candidate record has an entry outside the member: {name!r}")
+        if (sha256 is not None) if kind == "directory" else not (
+                isinstance(sha256, str) and len(sha256) == 64):
+            raise Refusal(f"candidate record has a malformed digest at {name!r}")
+        if name in expected:
+            raise Refusal(f"candidate record lists {name!r} twice")
+        expected[name] = {"kind": kind, "mode": octal_mode(row.get("mode"), name),
+                          "sha256": sha256}
+    identity = record.get("identity") if isinstance(record.get("identity"), dict) else {}
+    archive = record.get("zip") if isinstance(record.get("zip"), dict) else {}
+    summary = {"record": path, "record_sha256": digest(raw), "schema": DERIVATIVE_SCHEMA,
+               "target": record.get("target"), "member": record.get("member"),
+               "version": identity.get("version"), "zip_name": archive.get("name"),
+               "zip_sha256": archive.get("sha256"), "entries": len(expected)}
+    return summary, expected
+
+
+def check_installed(arguments):
+    summary, expected = load_derivative(arguments.candidate)
+    installed = os.path.normpath(os.path.abspath(arguments.installed))
+    linked = os.path.islink(installed)
+    try:
+        status = os.stat(installed)
+        kind = ("directory" if stat.S_ISDIR(status.st_mode)
+                else "file" if stat.S_ISREG(status.st_mode) else "special")
+    except OSError:
+        status, kind = None, "absent"
+    problems, found, unreadable = [], {}, []
+    if linked:
+        problems.append("installed folder is a symbolic link")
+    if kind == "directory":
+        found, unreadable = walk_tree(installed)
+        found[ROOT_ENTRY] = {"kind": "directory", "mode": stat.S_IMODE(status.st_mode),
+                             "sha256": None}
+    else:
+        problems.append(f"installed path is not a folder ({kind})")
+    entries = {"matching": 0, "changed": [], "missing": [], "extra": [], "mode_changed": [],
+               "kind_changed": [], "symlinks": [], "special": [], "unreadable": unreadable}
+    for path in sorted(set(expected) | set(found)):
+        want, have = expected.get(path), found.get(path)
+        if have is not None and have["kind"] == "symlink":
+            entries["symlinks"].append({"path": path, "target": have["target"]})
+        elif have is not None and have["kind"] == "special":
+            entries["special"].append({"path": path})
+        if have is None:
+            entries["missing"].append({"path": path, "kind": want["kind"],
+                                       "candidate_sha256": want["sha256"]})
+            continue
+        if want is None:
+            entries["extra"].append({"path": path, "kind": have["kind"],
+                                     "installed_sha256": have["sha256"]})
+            continue
+        if have["kind"] != want["kind"]:
+            entries["kind_changed"].append({"path": path, "installed_kind": have["kind"],
+                                            "candidate_kind": want["kind"]})
+            continue
+        same = True
+        if want["kind"] == "file" and have["sha256"] is not None and have["sha256"] != want["sha256"]:
+            entries["changed"].append({"path": path, "installed_sha256": have["sha256"],
+                                       "candidate_sha256": want["sha256"]})
+            same = False
+        if have["mode"] != want["mode"]:
+            entries["mode_changed"].append({"path": path, "installed_mode": f"{have['mode']:04o}",
+                                            "candidate_mode": f"{want['mode']:04o}"})
+            same = False
+        if same and (want["kind"] == "directory" or have["sha256"] is not None):
+            entries["matching"] += 1
+    equal = not problems and all(not value for key, value in entries.items() if key != "matching")
+    return (0 if equal else 3), {
+        "contract": "cursor-member-installed-v1",
+        "installed": {"path": installed, "kind": kind,
+                      "symlink_target": os.readlink(installed) if linked else None,
+                      "manifest": manifest_of(installed) if kind == "directory" else None},
+        "candidate": summary,
+        "equal": equal,
+        "problems": problems,
+        "entries": entries,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    stream = commands.add_parser("read-stream", help="read one stream-json transcript")
+    stream.add_argument("transcript")
+    stream.add_argument("--installed-root", required=True,
+                        help="the installed member's plugin folder, as Cursor sees it")
+    stream.add_argument("--skill", required=True, help="the Skill the case expects")
+    stream.add_argument("--client", required=True, metavar="EXECUTABLE",
+                        help="the Cursor Agent CLI executable that wrote the transcript "
+                             "(recorded and hashed, never run)")
+    shadow = commands.add_parser("check-shadowing", help="list competing copies")
+    shadow.add_argument("--skill", required=True)
+    shadow.add_argument("--plugin", required=True)
+    shadow.add_argument("--installed-root", required=True,
+                        help="the installed member's plugin folder, as Cursor sees it")
+    shadow.add_argument("--home", help="the profile's home folder (default: $HOME)")
+    shadow.add_argument("--workspace", action="append", default=[])
+    installed = commands.add_parser("check-installed", help="compare installed member bytes")
+    installed.add_argument("--installed", required=True)
+    installed.add_argument("--candidate", required=True, metavar="DERIVATIVE.json",
+                           help="the record member_zip.py verify checked")
+    arguments = parser.parse_args(argv)
+    operations = {"read-stream": read_stream,
+                  "check-shadowing": lambda value: ShadowScan(value).run(),
+                  "check-installed": check_installed}
+    try:
+        status, document = operations[arguments.command](arguments)
+    except (Refusal, OSError) as error:
+        reason = str(error) if isinstance(error, Refusal) else f"{error.filename}: {error.strerror}"
+        print(json.dumps({"status": "rejected", "reason": reason}))
+        return 1
+    except Exception as error:  # noqa: BLE001 - any other failure is a refusal, not a traceback
+        print(json.dumps({"status": "rejected", "reason": type(error).__name__}))
+        return 1
+    print(json.dumps(document, indent=2, sort_keys=True))
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
