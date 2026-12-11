@@ -1113,6 +1113,295 @@ class ValidateMergecraftTests(unittest.TestCase):
                     self.assert_rejected(diagnostic)
                     self.assert_rejected(diagnostic, "--write-content-lock")
 
+    @staticmethod
+    def selected_relation_run(
+        experiment: dict, case: int, repetition: int | None = None
+    ) -> dict:
+        selection = experiment["selection"]
+        if repetition is None:
+            collection = "native_and_trigger_runs"
+            run_id = f"{selection['trigger_experiment']}/case-{case:02d}"
+        else:
+            collection = "behavior_runs"
+            group = selection["behavior_by_case"][str(case)]
+            run_id = f"{group}/case-{case:02d}-with-skill-{repetition}"
+        return next(row for row in experiment[collection] if row["id"] == run_id)
+
+    def assert_strict_relation_mutations(self, mutations: dict) -> None:
+        """Check strict validation and strict lock writing on each mutation.
+
+        Each mutation edits a copy of the fresh fixture and returns the expected
+        diagnostic, or None when both strict commands must accept the copy.
+        A rejected command must leave the lock file itself in place, not only
+        its bytes: the writer replaces the file, so a write shows as a new inode.
+        """
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        lock = self.repo / CONTENT_LOCK
+        original = json.loads(path.read_bytes())
+        before = lock.read_bytes()
+
+        def identity() -> tuple[int, int]:
+            status = lock.stat()
+            return status.st_ino, status.st_mtime_ns
+
+        baseline = identity()
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                experiment = copy.deepcopy(original)
+                diagnostic = mutate(experiment)
+                path.write_text(json.dumps(experiment), encoding="utf-8")
+                for flags in ((), ("--write-content-lock",)):
+                    result = self.run_validator(*flags)
+                    if diagnostic is None:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        baseline = identity()
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn(diagnostic, result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(identity(), baseline)
+                    self.assertEqual(lock.read_bytes(), before)
+
+    def test_strict_relation_evidence_accepts_bare_and_path_claude_executables(
+        self,
+    ) -> None:
+        def executable(command: str):
+            def mutate(experiment: dict) -> None:
+                # Case 0 retains a compact argv and case 11 a full invocation.
+                for case in (0, 11):
+                    run = self.selected_relation_run(experiment, case, 1)
+                    run["invocation"]["argv"][0] = command
+                    self.hash_relation_command(run)
+                return None
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "bare claude": executable("claude"),
+                "path ending in /claude": executable("/opt/claude-code/bin/claude"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_a_full_invocation_from_another_case(
+        self,
+    ) -> None:
+        def from_case_11(*aligned: str):
+            def mutate(experiment: dict) -> str:
+                source = self.selected_relation_run(experiment, 11, 1)
+                run = self.selected_relation_run(experiment, 0, 1)
+                run["invocation"] = invocation = copy.deepcopy(source["invocation"])
+                run["command_sha256"] = source["command_sha256"]
+                if aligned:
+                    # Disagree only in the case field or request digest.
+                    for field in aligned:
+                        invocation[field] = run[field]
+                    argv = invocation["argv"]
+                    argv[argv.index("--session-id") + 1] = run["session_id"]
+                    self.hash_relation_command(run)
+                return f"behavior full invocation case or request drift: {run['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied with its command digest": from_case_11(),
+                "case disagrees": from_case_11("request_sha256", "session_id"),
+                "request digest disagrees": from_case_11("case_id", "session_id"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_full_invocations_between_repetitions(
+        self,
+    ) -> None:
+        def between_repetitions(change: str):
+            def mutate(experiment: dict) -> str:
+                first = self.selected_relation_run(experiment, 11, 1)
+                second = self.selected_relation_run(experiment, 11, 2)
+                if change == "copied":
+                    first["invocation"] = copy.deepcopy(second["invocation"])
+                    first["command_sha256"] = second["command_sha256"]
+                elif change == "swapped":
+                    for key in ("invocation", "command_sha256"):
+                        first[key], second[key] = second[key], first[key]
+                else:
+                    first["invocation"][change] = second[change]
+                    self.hash_relation_command(first)
+                return (
+                    "behavior full invocation repetition or session drift: "
+                    f"{first['id']}"
+                )
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied with its command digest": between_repetitions("copied"),
+                "swapped with their command digests": between_repetitions("swapped"),
+                "session disagrees": between_repetitions("session_id"),
+                "repetition disagrees": between_repetitions("repetition"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_a_compact_invocation_from_another_run(
+        self,
+    ) -> None:
+        def between_repetitions(change: str):
+            def mutate(experiment: dict) -> str:
+                first = self.selected_relation_run(experiment, 0, 1)
+                second = self.selected_relation_run(experiment, 0, 2)
+                self.assertNotEqual(first["session_id"], second["session_id"])
+                if change == "copied":
+                    first["invocation"] = copy.deepcopy(second["invocation"])
+                else:
+                    first["invocation"], second["invocation"] = (
+                        second["invocation"],
+                        first["invocation"],
+                    )
+                return f"behavior command session drift: {first['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied with its argv digest": between_repetitions("copied"),
+                "swapped with their argv digests": between_repetitions("swapped"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_single_model_usage_from_another_run(
+        self,
+    ) -> None:
+        def between_repetitions(change: str):
+            def mutate(experiment: dict) -> str:
+                first = self.selected_relation_run(experiment, 11, 1)
+                second = self.selected_relation_run(experiment, 11, 2)
+                (record,) = second["model_usage"].values()
+                self.assertNotEqual(
+                    record["outputTokens"], first["usage"]["output_tokens"]
+                )
+                if change == "copied":
+                    first["model_usage"] = copy.deepcopy(second["model_usage"])
+                else:
+                    first["model_usage"], second["model_usage"] = (
+                        second["model_usage"],
+                        first["model_usage"],
+                    )
+                return f"Opus usage output drift: {first['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied": between_repetitions("copied"),
+                "swapped": between_repetitions("swapped"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_multi_model_usage_from_another_run(
+        self,
+    ) -> None:
+        def opus_output(run: dict) -> int:
+            (output,) = (
+                record["outputTokens"]
+                for name, record in run["model_usage"].items()
+                if name.startswith("claude-opus-")
+            )
+            return output
+
+        def from_another_run(change: str, *, trigger: bool = False):
+            def mutate(experiment: dict) -> str:
+                if trigger:
+                    first = self.selected_relation_run(experiment, 0)
+                    second = self.selected_relation_run(experiment, 1)
+                else:
+                    first = self.selected_relation_run(experiment, 0, 1)
+                    second = self.selected_relation_run(experiment, 0, 2)
+                # Another model also reports usage, so a single-model check passes.
+                self.assertGreater(len(second["model_usage"]), 1)
+                self.assertNotEqual(
+                    opus_output(second), first["usage"]["output_tokens"]
+                )
+                if change == "copied":
+                    first["model_usage"] = copy.deepcopy(second["model_usage"])
+                else:
+                    first["model_usage"], second["model_usage"] = (
+                        second["model_usage"],
+                        first["model_usage"],
+                    )
+                return f"Opus usage output drift: {first['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "behavior copied": from_another_run("copied"),
+                "behavior swapped": from_another_run("swapped"),
+                "trigger copied": from_another_run("copied", trigger=True),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_a_model_pair_as_the_executable(
+        self,
+    ) -> None:
+        def model_pair_first(case: int, shape: str):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(experiment, case, 1)
+                argv = run["invocation"]["argv"]
+                option = argv.index("--model")
+                pair = argv[option : option + 2]
+                if shape == "only the model pair":
+                    argv[:] = pair
+                else:
+                    del argv[option : option + 2]
+                    argv[0 : 1 if shape == "replaces the executable" else 0] = pair
+                self.hash_relation_command(run)
+                return f"behavior command executable drift: {run['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "compact pair replaces the executable": model_pair_first(
+                    0, "replaces the executable"
+                ),
+                "compact pair precedes the executable": model_pair_first(
+                    0, "precedes the executable"
+                ),
+                "compact argv is only the model pair": model_pair_first(
+                    0, "only the model pair"
+                ),
+                "full pair replaces the executable": model_pair_first(
+                    11, "replaces the executable"
+                ),
+            }
+        )
+
+    def test_strict_relation_session_operands_cannot_be_options(self) -> None:
+        def session(value: str, *, trigger: bool):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(
+                    experiment, 0, None if trigger else 1
+                )
+                argv = run["invocation"]["argv"]
+                argv[argv.index("--session-id") + 1] = run["session_id"] = value
+                self.hash_relation_command(run)
+                if trigger:
+                    return "native configured controls"
+                return f"behavior command session drift: {run['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "trigger delimiter": session("--", trigger=True),
+                "trigger option": session("-x", trigger=True),
+                "trigger empty": session("", trigger=True),
+                "behavior option": session("-x", trigger=False),
+                "behavior empty": session("", trigger=False),
+            }
+        )
+
     def test_selected_relation_runs_require_the_declared_experiment_model(self) -> None:
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
         for pending in (False, True):
