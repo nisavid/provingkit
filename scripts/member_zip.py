@@ -315,7 +315,11 @@ def selected_parent(request):
     end = 0
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for entry in archive:
-            end = archive.offset  # where the header after this entry's padded data would start
+            # The packing recipe writes GNU headers only. A pax record can change an entry's size
+            # without moving this reader, so another reader finds entries that this one skips.
+            if entry.pax_headers:
+                raise ValueError(f"parent archive entry has pax extended headers: {entry.name!r}")
+            end = entry.offset_data + (0 if entry.isdir() else entry.size)  # where this entry's data ends
             name = entry.name.removesuffix("/") if entry.isdir() else entry.name
             if (not safe_relative(name) or name.split("/", 1)[0] != expected_root
                     or not (entry.isdir() or entry.type in (tarfile.REGTYPE, tarfile.AREGTYPE))
@@ -329,7 +333,8 @@ def selected_parent(request):
             data = b"" if entry.isdir() else archive.extractfile(entry).read()
             mode = (stat.S_IFDIR if entry.isdir() else stat.S_IFREG) | entry.mode
             entries[relative] = (mode, data, kind)
-        # However the reader stopped, everything after the last entry's data must be zero fill.
+        # However the reader stopped, everything after the last entry's data, its padding included,
+        # must be zero fill.
         if payload[end:].strip(b"\0"):
             raise ValueError("parent archive has content after its last entry")
     for relative in entries:

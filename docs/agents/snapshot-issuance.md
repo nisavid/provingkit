@@ -478,8 +478,9 @@ The helper has these limits:
   so it rejects a named release.
 - It requires the parent archive to be one complete gzip stream, with a
   matching checksum and length and nothing after it, and it allows only zero
-  bytes after the last tar entry it reads. It does not require an
-  end-of-archive marker.
+  bytes after the last tar entry it reads. It rejects tar entries with pax
+  extended headers, which the packing recipe does not write. It does not
+  require an end-of-archive marker.
 - The seven-member slate and this repository's address are written into it.
 - Its tests run on Linux. Most use synthetic evidence; one derives from what the
   projector, the

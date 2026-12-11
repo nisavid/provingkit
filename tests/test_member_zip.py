@@ -824,19 +824,30 @@ class MemberZipContract(unittest.TestCase):
             hidden.pax_headers = {"size": "-1", "comment": "hidden content after the last entry"}
             return recompressed(payload[:end] + hidden.tobuf(tarfile.PAX_FORMAT) + payload[end:])
 
+        def nonzero_padding_after_the_last_entry(payload):
+            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                last = list(archive)[-1]
+            padding_end = last.offset_data + -(-last.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+            self.assertLess(last.offset_data + last.size, padding_end, "the last entry has no padding")
+            return recompressed(payload[:padding_end - 1] + b"\1" + payload[padding_end:])
+
+        gzip_stream, after_entries = "gzip stream", "content after its last entry"
         cases = {
-            "recompressed-control": lambda raw: recompressed(gzip.decompress(raw)),
-            "trailing-bytes": lambda raw: raw + b"trailing bytes",
-            "second-member": lambda raw: raw + gzip.compress(b"second member", mtime=0),
-            "checksum": lambda raw: raw[:-8] + bytes([raw[-8] ^ 1]) + raw[-7:],
-            "length": lambda raw: raw[:-4] + bytes([raw[-4] ^ 1]) + raw[-3:],
-            "truncated": lambda raw: raw[:-8],
-            "content-after-entries": lambda raw: content_after_entries(gzip.decompress(raw)),
+            "recompressed-control": (lambda raw: recompressed(gzip.decompress(raw)), None),
+            "trailing-bytes": (lambda raw: raw + b"trailing bytes", gzip_stream),
+            "second-member": (lambda raw: raw + gzip.compress(b"second member", mtime=0), gzip_stream),
+            "checksum": (lambda raw: raw[:-8] + bytes([raw[-8] ^ 1]) + raw[-7:], gzip_stream),
+            "length": (lambda raw: raw[:-4] + bytes([raw[-4] ^ 1]) + raw[-3:], gzip_stream),
+            "truncated": (lambda raw: raw[:-8], gzip_stream),
+            "content-after-entries": (lambda raw: content_after_entries(gzip.decompress(raw)), after_entries),
             "pax-header-with-invalid-size-after-entries":
-                lambda raw: pax_header_with_invalid_size_after_entries(gzip.decompress(raw)),
-            "no-entries": lambda raw: recompressed(b"\0" * (2 * tarfile.BLOCKSIZE)),
+                (lambda raw: pax_header_with_invalid_size_after_entries(gzip.decompress(raw)), after_entries),
+            "nonzero-padding-after-the-last-entry":
+                (lambda raw: nonzero_padding_after_the_last_entry(gzip.decompress(raw)), after_entries),
+            "no-entries": (lambda raw: recompressed(b"\0" * (2 * tarfile.BLOCKSIZE)),
+                           "lacks the selected member directory"),
         }
-        for case, change in cases.items():
+        for case, (change, reason) in cases.items():
             with self.subTest(case=case):
                 parent = SyntheticParent(self.base / case)
                 parent.archive_path.write_bytes(change(parent.archive_path.read_bytes()))
@@ -844,10 +855,10 @@ class MemberZipContract(unittest.TestCase):
                 output = self.base / (case + "-out")
                 result = self.invoke(parent, output)
                 self.assertNotIn("Traceback", result.stderr)
-                if case == "recompressed-control":
+                if reason is None:
                     self.assert_success(result)
                     continue
-                self.assert_rejected(result, "parent archive")
+                self.assert_rejected(result, reason)
                 self.assertFalse(output.exists())
 
     def test_pinned_parent_with_crafted_tar_headers_gets_the_json_rejection_without_a_traceback(self):
@@ -885,11 +896,81 @@ class MemberZipContract(unittest.TestCase):
                 self.assert_rejected(result)
                 self.assertFalse(output.exists())
 
-    def test_member_path_beyond_the_zip_entry_name_limit_gets_the_json_rejection(self):
-        for case, length in {"limit": 0xFFFF, "over-limit": 0x10000}.items():
+    def test_parent_tar_entry_with_pax_records_is_rejected_before_it_can_hide_a_tar_entry(self):
+        """A pax record can shrink an entry's size without moving the tar reader past fewer bytes."""
+        block = tarfile.BLOCKSIZE
+
+        def record(keyword, value):
+            body = f" {keyword}={value}\n".encode()
+            length = len(body) + 1
+            while len(str(length)) + len(body) != length:
+                length = len(str(length)) + len(body)
+            return str(length).encode() + body
+
+        def pax_header(kind, records):
+            data = b"".join(records)
+            info = tarfile.TarInfo("././@PaxHeader")
+            info.type, info.size = kind, len(data)
+            return info.tobuf(tarfile.USTAR_FORMAT) + data + b"\0" * (-len(data) % block)
+
+        def hide_an_entry_in(parent, path, kind, records, receipt_records_the_whole_body):
+            data = parent.files[path]
+            evil = tarfile.TarInfo(parent.root_name + "/plugins/mergecraft/EVIL")
+            evil.size = 13
+            body = (data + b"\0" * (-len(data) % block) + evil.tobuf(tarfile.GNU_FORMAT)
+                    + b"hidden entry\n".ljust(block, b"\0"))
+            if receipt_records_the_whole_body:
+                parent.files[path] = body
+                parent.refresh()
+            payload = gzip.decompress(parent.archive_path.read_bytes())
+            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                rows = list(archive)
+                end = archive.offset
+            index = [row.name for row in rows].index(parent.root_name + "/" + path)
+            target = copy.copy(rows[index])
+            target.size = len(body)
+            crafted = (payload[:target.offset] + pax_header(kind, records(len(data), len(body)))
+                       + target.tobuf(tarfile.GNU_FORMAT) + body + b"\0" * (-len(body) % block))
+            stops = [row.offset for row in rows[index + 2:]] + [end]
+            for row, stop in zip(rows[index + 1:], stops):
+                if kind == tarfile.XGLTYPE:  # A global record lasts, so restate each later entry's own size.
+                    crafted += pax_header(kind, [record("size", row.size)])
+                crafted += payload[row.offset:stop]
+            parent.archive_path.write_bytes(gzip.compress(crafted + payload[end:], mtime=0))
+            parent.repin("archive")
+
+        middle, last = "plugins/mergecraft/a.b", "plugins/versionkeeping/plugin.json"
+        realsize = lambda data, body: [record("GNU.sparse.realsize", data)]
+        size = lambda data, body: [record("size", data)]
+        realsize_then_whole_size = lambda data, body: [record("GNU.sparse.realsize", data),
+                                                       record("size", body)]
+        cases = {
+            "entry-realsize-at-the-last-entry": (last, tarfile.XHDTYPE, realsize, False),
+            "entry-realsize-at-a-middle-entry": (middle, tarfile.XHDTYPE, realsize, False),
+            "global-size-at-the-last-entry": (last, tarfile.XGLTYPE, size, False),
+            "global-size-at-a-middle-entry": (middle, tarfile.XGLTYPE, size, False),
+            "global-realsize-at-the-last-entry": (last, tarfile.XGLTYPE, realsize, False),
+            "entry-realsize-then-whole-size-at-a-middle-entry":
+                (middle, tarfile.XHDTYPE, realsize_then_whole_size, True),
+        }
+        for case, (path, kind, records, receipt_records_the_whole_body) in cases.items():
             with self.subTest(case=case):
                 parent = SyntheticParent(self.base / case)
-                name = "plugins/mergecraft/" + "x" * length
+                if path == last:
+                    self.assertEqual(sorted([*parent.files, "RECEIPT.json"])[-1], last)
+                hide_an_entry_in(parent, path, kind, records, receipt_records_the_whole_body)
+                output = self.base / (case + "-out")
+                result = self.invoke(parent, output)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assert_rejected(result, "pax extended headers")
+                self.assertFalse(output.exists())
+
+    def test_member_path_beyond_the_zip_entry_name_limit_gets_the_json_rejection(self):
+        # The limit counts bytes: the over-limit name is 65536 bytes in 32768 characters.
+        for case, entry_name in {"limit": "x" * 0xFFFF, "over-limit": "é" * 0x8000}.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case)
+                name = "plugins/mergecraft/" + entry_name
                 parent.files[name] = b"long entry name\n"
                 parent.modes[name] = 0o644
                 parent.refresh()
@@ -899,7 +980,7 @@ class MemberZipContract(unittest.TestCase):
                 if case == "limit":
                     self.assert_success(result)
                     with zipfile.ZipFile(next(output.glob("*.zip"))) as archive:
-                        self.assertIn("x" * length, archive.namelist())
+                        self.assertIn(entry_name, archive.namelist())
                     continue
                 self.assert_rejected(result, "ZIP entry name limit")
                 self.assertFalse(output.exists())
