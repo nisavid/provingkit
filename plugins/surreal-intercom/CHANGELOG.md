@@ -12,11 +12,14 @@
   caller's part awaits ChatGPT access.
 - Let a caller add folders to the worker's workspace, from which the worker can
   load a skill that the task does not name, while it keeps the operator's
-  ordinary configuration. Each result records the folders and reports the skills
-  loaded and the connector tools called in that turn, as the CLI's conversation
-  transcript shows them, with a refused call as attempted, not made. When the
-  transcript is missing or not of the form the helper reads, the result says
-  that it cannot show them. No value kept from the log or the transcript holds
+  ordinary configuration. Each result records the folders and reports, for that
+  turn only, the skills that the worker read from the folders where the CLI
+  looks for skills, its other `SKILL.md` reads, and its connector tool calls, as
+  the CLI's conversation transcript shows them, with a call that ended in an
+  error as refused or failed. For a CLI version other than the one the helper
+  was written against, or a transcript that is missing or not of the form the
+  helper reads, the result says that it cannot show them. No value kept from
+  the log or the transcript holds
   the signed-in account.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing

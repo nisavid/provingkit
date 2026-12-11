@@ -23,7 +23,10 @@ The operator or the caller chooses the model and effort for the task explicitly;
 Rolecasting does not yet place Gemini models. This procedure supplies the
 session and does not choose them. Bind the original sender, submitting actor,
 obligation owner, payload, and exchange correlation as for any Intercom message.
-The payload is the task text, and the worker receives it unchanged.
+The payload is the task text, and the worker receives it unchanged. The
+worker's reply comes back in the helper's result to the caller, so the request
+carries no `reply_route`; the helper refuses any field that the request
+description below does not list.
 
 The worker runs with the operator's ordinary Antigravity configuration: its
 tools, plugins, skills, MCP servers, and settings. The helper adds no setting or
@@ -198,28 +201,59 @@ Whether `usage` also covers the whole conversation was not established, so do
 not subtract one result's token counts from another's.
 
 `worker_activity` reports what the CLI's own conversation transcript shows for
-this run's turn; for a continuation, that is only the latest turn.
+only this operation's turn. A turn made by another run, including one that was
+stopped, is not in it; when turns came between the count that the earlier
+operation's result recorded and this turn, the `statement` names them as made
+by another run. The helper reads the transcript only of agy 1.5.28, the version it was
+written against, which `written_for_agy` names. For any other version, or when
+the version cannot be read, the result cannot show the activity. Within that
+version, the report looks only for `read_file` reads of a `SKILL.md` and
+`call_mcp_tool` calls. It does not cover shell commands, file writes, or other
+tools, so a report without skills or connector calls says nothing about them.
+
 `worker_activity.loaded_skills` lists each skill whose `SKILL.md` the worker
-read, as `skill`, the name of the skill's folder, and `path`, which is `null`
-unless the file lies in the workspace or an added directory. A skill that
-Antigravity only listed is not a loaded skill.
+read in a folder where, according to Antigravity's documentation, the CLI looks
+for skills: `.agents/skills/<name>/SKILL.md` or
+`.agents/plugins/<plugin>/skills/<name>/SKILL.md` in the working folder, in an
+added directory, or in a parent of one up to its repository root;
+`skills/<name>/SKILL.md` or `plugins/<plugin>/skills/<name>/SKILL.md` in
+`~/.gemini/config`; and `<name>/SKILL.md` in `~/.gemini/antigravity-cli/skills/`
+or `~/.gemini/skills/`. Each entry gives `skill`, the name of the skill's folder;
+`plugin`, the name of the plugin's folder or `null`; `found_in`, which is
+`workspace`, `repository` for a parent folder, `personal` for
+`~/.gemini/config`, `cli` for `~/.gemini/antigravity-cli/skills/`, or `gemini`
+for `~/.gemini/skills/`; and `path`, which is `null` unless the file lies in the
+working folder or an added directory. Two skills of one name differ in `path`,
+`plugin`, or `found_in`, except two in different parent folders of the same
+workspace folder, which appear as two identical entries. Antigravity names a
+plugin's skill `<plugin>:<skill>`, and the plugin's name may differ from its
+folder's. A skill that Antigravity only listed is not a loaded skill.
+`worker_activity.other_skill_files` lists each other `SKILL.md` that the worker
+read, such as one in an ordinary folder, one nested too deep, or one that a
+discovery manifest names, by its `path` on the same terms. These are file
+reads, not counted as skills.
+
 `worker_activity.connector_tool_calls` lists each connector (MCP) tool call as
-`server`, `tool`, and `made`, which is `false` for a call that Antigravity
-refused: that call was attempted, not made. The `statement` says the same in
-words, and `written_for_agy` names the CLI version whose transcript the helper
-was written to read, agy 1.5.28. The transcript is the CLI's internal format,
-not a stable interface. When it is missing, cannot be read in full within the
-helper's 64 MiB limit, or does not have the form that the helper reads, both
-lists are `null` and the statement says that the result cannot show whether
-the worker loaded a skill or called a connector tool; a result that read no
-transcript says so too. Without a transcript of that form, the result never
-says that no skill was loaded or no connector tool was called; judge that from
-the worker's response and its effects. The helper keeps nothing else from the
-transcript, no task, response, tool output, or argument beyond a skill's path,
-and it replaces any name that holds an email address with `<withheld>`. Only
-the log and the transcript are filtered: the worker's standard output and
-standard error, and the CLI's error text in `harness`, are kept and reported as
-the CLI wrote them.
+`server`, `tool`, and `ended`. `ended` is `error` when the CLI marked the call's
+result as an error: the call was refused or failed, no success was seen, and it
+may still have reached the server. It is `done` when the CLI marked the result
+done; that a call which runs ends this way is assumed, not observed, because no
+observed run has completed one. The `statement` says all of this in words.
+
+The transcript is the CLI's internal format, not a stable interface. When it is
+missing, cannot be read in full within the helper's 64 MiB limit, or this turn
+does not have the form that the helper reads, the three lists are `null` and
+the statement says that the result cannot show whether the worker loaded a
+skill or called a connector tool; a result that read no transcript says so too.
+A damaged step in an earlier turn does not prevent the report, as long as the
+turns that the helper finds match the CLI's count. Without a transcript of that
+form, the result never says that no skill was loaded or no connector tool was
+called; judge that from the worker's response and its effects. The helper keeps
+nothing else from the transcript, no task, response, tool output, or argument
+beyond a `SKILL.md` path, and it replaces any name that holds an email address
+with `<withheld>`. Only the log and the transcript are filtered: the worker's
+standard output and standard error, and the CLI's error text in `harness`, are
+kept and reported as the CLI wrote them.
 
 A wait that ran out and a lost worker are not proof that the worker did
 nothing. The helper never resends a task on its own, and neither does the
@@ -234,7 +268,11 @@ new request with fresh `operation_id`, `message_id`, and `attempt_id`, the same
 continues only a conversation whose identity it retained in the same capture
 root for the same owner, in an earlier operation's final result; it refuses any
 other conversation. A continuation sends only its own payload and does not
-discharge the earlier task's obligations. It completes only when Antigravity
+discharge the earlier task's obligations. It also passes only the directories
+that its own request names. Whether Antigravity keeps a directory added in an
+earlier turn is not established, so repeat the added directories in each
+continuation whose task needs their skills; the activity report keeps a path
+only within the directories that the continuation's own request names. It completes only when Antigravity
 reports more turns in the conversation than the earlier result recorded,
 whenever both results record a count; otherwise no new turn is shown, and the
 outcome is `lost`. The count is compared with the named operation's result, so
@@ -352,3 +390,7 @@ changed CLI changes one place; the result reports the installed version.
   `ERROR`, with an error saying that the tool is not enabled for the server.
   That a connector call which runs ends `DONE` is assumed, not observed: no
   observed run has completed one.
+- Antigravity's documentation, not this procedure's observations, names the
+  folders where the CLI looks for skills, one level deep, and says that it
+  reads the `.agents` folder of each workspace folder and of each parent up to
+  the repository root.

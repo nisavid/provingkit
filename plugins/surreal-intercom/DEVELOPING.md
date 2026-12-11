@@ -62,10 +62,15 @@ folder that cannot be read, must report `task_sent` as `null`. No outcome that
 possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
-run's own; and `worker_activity` must report the skills loaded and the
-connector tool calls in this turn of the CLI's conversation transcript, with a
-refused call as attempted, not made, report both as unknown, never as none, when
-the transcript is missing, unreadable, or not of the observed form, and keep no
+run's own; and `worker_activity` must report, for this operation's turn of the
+CLI's conversation transcript only, each skill read in a documented skill
+folder, told apart from a skill of the same name, each other `SKILL.md` read as
+a file read, and each connector tool call, with one that ended in an error as
+refused or failed, never as not made. It must name turns that another run made
+between the earlier result and this turn, say what it looked for and what it
+does not cover, report unknown, never none, for a CLI other than agy 1.5.28 or
+a transcript whose turn is missing, unreadable, or not of the observed form,
+let a damaged step in an earlier turn leave this turn's report, and keep no
 step content and no value that holds the signed-in account. A log longer than
 the helper reads must leave `model_observed.matches_selection` unsettled. The
 worker's output and the CLI's error text are kept as the CLI wrote them.

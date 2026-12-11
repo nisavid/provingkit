@@ -30,7 +30,11 @@ an explicitly requested change. Report unsupported account, model, effort, progr
 or target requirements before effects; preserve the requested destination.
 
 Before sending a message that requests a reply, establish a usable return path
-to the original sender. An already-held reply keeps its existing `reply_route`
+to the original sender. The
+[Antigravity Gemini worker](references/antigravity-gemini-worker.md) returns
+the worker's reply in the result of the command that starts it, so its request
+needs no other return path and takes no `reply_route` field; its helper refuses
+one. An already-held reply keeps its existing `reply_route`
 unchanged and follows [native reply forwarding](references/native-peer-relay.md),
 with no preparation or construction. When a verified native return send is already bound and
 available to the replying peer, retain its recipient, submitter, correlation,
@@ -90,7 +94,9 @@ revision before execution:
 - [Antigravity Gemini worker](references/antigravity-gemini-worker.md): one
   authorized task for a Gemini worker that the caller starts in the Antigravity
   CLI with its selected model and effort, or a follow-up in a conversation it
-  started there. Verified for Claude Code callers only.
+  started there. Its result's `worker_activity` says which skills the worker
+  read and which connector tools it called in that turn, where the CLI's
+  transcript can show them. Verified for Claude Code callers only.
 - [Codex owner admission](references/codex-owner-admission.md): one message to the
   exact existing local Codex recipient through its discovered owner, consuming
   the guarded nomination when the ordinary-entry procedure produced it.

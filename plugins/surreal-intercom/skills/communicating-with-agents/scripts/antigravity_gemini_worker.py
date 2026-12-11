@@ -84,12 +84,13 @@ APP_DATA_LINE = re.compile(r"CLI app data directory: (/.*)$")
 # token of that shape.
 ACCOUNT_SHAPE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 WITHHELD = "<withheld>"
-# The transcript is the CLI's internal format, read as observed: one JSON step
-# per line, numbered from 0, each turn opening with one USER_INPUT step. A
-# PLANNER_RESPONSE step can carry one tool call, whose argument values are JSON
-# text, and the GENERIC step after it holds the call's status. A skill counts as
-# loaded when the worker read its SKILL.md and that read was DONE. A connector
-# call refused with ERROR was attempted, not made. That a connector call which
+# The transcript is the CLI's internal format, read as observed with agy
+# 1.5.28 only: one JSON step per line, numbered from 0, each turn opening with
+# one USER_INPUT step. A PLANNER_RESPONSE step can carry one tool call, whose
+# argument values are JSON text, and the GENERIC step after it holds the call's
+# status. A skill counts as loaded when the worker read its SKILL.md in a skill
+# folder and that read was DONE. A connector call that ended ERROR was refused
+# or failed and may still have reached the server. That a connector call which
 # runs ends DONE is assumed, not observed: no run has yet completed one.
 CONVERSATION_SHAPE = re.compile(r"[A-Za-z0-9-]+\Z")
 TRANSCRIPT_PARTS = ("brain", "{conversation}", ".system_generated", "logs", "transcript.jsonl")
@@ -99,6 +100,79 @@ STEP_DONE, STEP_ERROR = "DONE", "ERROR"
 SKILL_READ = ("read_file", "Path")
 SKILL_FILE = "SKILL.md"
 CONNECTOR_CALL = ("call_mcp_tool", "ServerName", "ToolName")
+# Where the CLI looks for skills, from Antigravity's documentation and, for an
+# added folder, one observed run: a skill is <skills>/<name>/SKILL.md, one level
+# deep. A customization root holds skills/ and plugins/<plugin>/skills/. Each
+# workspace folder, meaning the working folder and each added folder, has one
+# at .agents, and so does each of its parents up to its repository root, the
+# folder that holds .git; outside a repository only the folder itself counts.
+# The personal root and the CLI's own two skill folders sit in the home folder.
+SKILLS_FOLDER, PLUGINS_FOLDER = "skills", "plugins"
+WORKSPACE_ROOT, REPOSITORY_MARK = ".agents", ".git"
+PERSONAL_ROOT = (".gemini", "config")
+CLI_SKILL_FOLDERS = (("cli", (".gemini", "antigravity-cli", "skills")),
+                     ("gemini", (".gemini", "skills")))
+
+
+def parse_step(line):
+    """One transcript line as a step object, or None."""
+    try:
+        step = json.loads(line.decode("utf-8"))
+    except ValueError:
+        return None
+    return step if isinstance(step, dict) else None
+
+
+def customization_folders(folders):
+    """Each folder whose .agents root the CLI reads, mapped to whether it is one
+    of the given workspace folders (True) or a parent of one up to its
+    repository root (False)."""
+    found = {}
+    for folder in map(os.path.normpath, folders):
+        found[folder] = True
+        parents, current = [], folder
+        while not os.path.lexists(os.path.join(current, REPOSITORY_MARK)):
+            parent = os.path.dirname(current)
+            if parent == current:
+                parents = []
+                break
+            parents.append(parent)
+            current = parent
+        for parent in parents:
+            found.setdefault(parent, False)
+    return found
+
+
+def skill_location(path, folders, home):
+    """(found_in, plugin, name) for a SKILL.md in a folder where the CLI looks
+    for skills, or None. folders comes from customization_folders."""
+    path = os.path.normpath(path)
+    if not os.path.isabs(path) or os.path.basename(path) != SKILL_FILE:
+        return None
+    skill = os.path.dirname(path)
+    name, skills = os.path.basename(skill), os.path.dirname(skill)
+    for found_in, parts in CLI_SKILL_FOLDERS:
+        if skills == os.path.join(home, *parts):
+            return found_in, None, name
+    if os.path.basename(skills) != SKILLS_FOLDER:
+        return None
+
+    def root_kind(root):
+        if root == os.path.join(home, *PERSONAL_ROOT):
+            return "personal"
+        owner = os.path.dirname(root)
+        if os.path.basename(root) == WORKSPACE_ROOT and owner in folders:
+            return "workspace" if folders[owner] else "repository"
+        return None
+
+    root = os.path.dirname(skills)
+    if found_in := root_kind(root):
+        return found_in, None, name
+    plugins = os.path.dirname(root)
+    if os.path.basename(plugins) == PLUGINS_FOLDER and (found_in := root_kind(
+            os.path.dirname(plugins))):
+        return found_in, os.path.basename(root), name
+    return None
 COMMAND_PREFIX = "/"  # A task starting with it runs as a harness command.
 MAX_TASK_BYTES = 98304  # Linux limits one argument to 128 KiB.
 
@@ -234,9 +308,12 @@ def transcript_path(app_data, conversation_id):
 def transcript_activity(data, turns):
     """The SKILL.md files read and the connector calls in a transcript's last turn.
 
-    Returns (paths, calls), each call a (server, tool, made) triple, or None
-    when the transcript does not have the observed form, including when it
-    holds other than the given number of turns.
+    Returns (paths, calls), each call a (server, tool, done) triple, or None
+    when the last turn cannot be bounded or does not have the observed form.
+    The last turn opens at the last step that reads as a USER_INPUT. The steps
+    before it are only counted, so a damaged one there does not matter: the
+    turns found must equal the CLI's own count, so a damaged step cannot hide
+    a turn's opening.
     """
     def argument(arguments, name):
         try:
@@ -245,21 +322,20 @@ def transcript_activity(data, turns):
             return None
         return value if isinstance(value, str) else None
 
-    position, seen_turns, paths, calls, pending = 0, 0, [], [], None
     # Each step is parsed and dropped in turn, so a long transcript is never
     # held as objects.
-    for line in data.split(b"\n"):
-        if not line.strip():
-            continue
-        try:
-            step = json.loads(line.decode("utf-8"))
-        except ValueError:
-            return None
-        if not (isinstance(step, dict) and type(step.get("step_index")) is int
+    lines = [line for line in data.split(b"\n") if line.strip()]
+    openings = [position for position, line in enumerate(lines)
+                if (step := parse_step(line)) is not None and step.get("type") == TURN_STEP]
+    if turns < 1 or len(openings) != turns:
+        return None
+    paths, calls, pending = [], [], None
+    for position, line in enumerate(lines[openings[-1]:], openings[-1]):
+        step = parse_step(line)
+        if not (step is not None and type(step.get("step_index")) is int
                 and step["step_index"] == position and step.get("type") in STEP_TYPES
                 and step.get("status") in (STEP_DONE, STEP_ERROR)):
             return None
-        position += 1
         kind, tool_calls = step["type"], step.get("tool_calls")
         # A GENERIC step follows each tool call, and nothing else.
         if (kind == CALL_RESULT_STEP) != (pending is not None):
@@ -279,8 +355,6 @@ def transcript_activity(data, turns):
                     return None
                 # Unverified: no observed connector call has ended DONE.
                 calls.append((server, tool, step["status"] == STEP_DONE))
-        if kind == TURN_STEP:
-            seen_turns, paths, calls = seen_turns + 1, [], []
         if tool_calls is None:
             continue
         if kind != CALL_STEP or not isinstance(tool_calls, list) or len(tool_calls) != 1:
@@ -291,7 +365,7 @@ def transcript_activity(data, turns):
                 and all(isinstance(value, str) for value in call["args"].values())):
             return None
         pending = call
-    if pending is not None or seen_turns != turns:
+    if pending is not None:
         return None
     return paths, calls
 
@@ -849,10 +923,64 @@ def read_log(path):
 CANNOT_SHOW = "cannot show whether the worker loaded a skill or called a connector tool"
 
 
+def activity(skills, others, calls, statement):
+    return {"source": "cli-transcript", "written_for_agy": AGY_OBSERVED_VERSION,
+            "loaded_skills": skills, "other_skill_files": others,
+            "connector_tool_calls": calls, "statement": statement}
+
+
 def unknown_activity(statement):
     """A worker_activity that shows neither skill loads nor connector calls, and says why."""
-    return {"source": "cli-transcript", "written_for_agy": AGY_OBSERVED_VERSION,
-            "loaded_skills": None, "connector_tool_calls": None, "statement": statement}
+    return activity(None, None, None, statement)
+
+
+FOUND_IN_TEXT = {"workspace": "in the working folder or an added folder",
+                 "repository": "in a parent folder up to the repository root",
+                 "personal": "in ~/" + "/".join(PERSONAL_ROOT),
+                 **{found_in: "in ~/" + "/".join(parts) for found_in, parts in CLI_SKILL_FOLDERS}}
+
+
+def activity_statement(skills, others, calls, turns, previous_turns):
+    """The activity in words: what was looked for and found, and what it does not cover."""
+    read, call = SKILL_READ[0], CONNECTOR_CALL[0]
+    opening = (f"In this operation's turn, turn {turns} of the conversation, the CLI's "
+               "conversation transcript shows")
+    shown = []
+    for entry in skills:
+        plugin = f" from plugin {entry['plugin']}" if entry["plugin"] else ""
+        place = entry["path"] or FOUND_IN_TEXT[entry["found_in"]]
+        shown.append(f"{entry['skill']}{plugin} ({place})")
+    sentences = [f"{opening} the worker reading the {SKILL_FILE} of these skills: "
+                 + ", ".join(shown) + "." if shown
+                 else f"{opening} no {read} of a skill's {SKILL_FILE}."]
+    if others:
+        kept = [entry["path"] for entry in others if entry["path"]]
+        outside = len(others) - len(kept)
+        if outside:
+            kept.append(f"{outside} file{'s' if outside != 1 else ''} outside the working "
+                        "and added folders")
+        sentences.append(f"It also shows {read} reads of a {SKILL_FILE} outside the skill "
+                         "folders that this helper recognizes, not counted as skills: "
+                         + ", ".join(kept) + ".")
+    if calls:
+        sentences.append(f"It shows these {call} calls: " + ", ".join(
+            f"{entry['server']}/{entry['tool']} "
+            + ("(marked done)" if entry["ended"] == "done"
+               else "(refused or failed, with no success seen)")
+            for entry in calls) + ".")
+    else:
+        sentences.append(f"It shows no {call} call.")
+    sentences.append("The report covers only this turn, so a turn made by another run, "
+                     "including one that was stopped, is not in it.")
+    if previous_turns is not None and turns > previous_turns + 1:
+        missed = (f"turn {previous_turns + 1} was" if turns == previous_turns + 2
+                  else f"turns {previous_turns + 1} to {turns - 1} were")
+        sentences.append(f"The earlier operation's result recorded {previous_turns} "
+                         f"turn{'s' if previous_turns != 1 else ''}, so {missed} made by "
+                         "another run.")
+    sentences.append(f"It covers only {read} reads of a {SKILL_FILE} and {call} calls, not "
+                     "shell commands, file writes, or other tools.")
+    return " ".join(sentences)
 
 
 def withheld(value):
@@ -867,17 +995,28 @@ def within(path, folders):
         for folder in folders)
 
 
-def read_activity(app_data, result, request):
+def read_activity(app_data, result, request, previous_turns=None):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
-    It reports unknown, never none, when the transcript is missing, unreadable,
-    or not of the form the adapter facts describe.
+    It reports unknown, never none, when the CLI is not the version the
+    adapter facts were observed with, or the transcript is missing, unreadable,
+    or not of the form they describe.
     """
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
-    if conversation is None or turns is None:
-        return unknown_activity("The CLI reported no conversation or turn count for this run, "
+    if conversation is None or turns is None or turns < 1:
+        return unknown_activity("The CLI reported no conversation or no turn for this run, "
                                 f"so this result read no conversation transcript and {CANNOT_SHOW}.")
-    path = transcript_path(app_data, conversation) if app_data else None
+    version = result["agy"]["version"]
+    if version != AGY_OBSERVED_VERSION:
+        found = f"reported version {withheld(version)}" if version else "version could not be read"
+        return unknown_activity(f"This run's CLI {found}, and this helper reads only the "
+                                f"conversation transcript of agy {AGY_OBSERVED_VERSION}, so this "
+                                f"result {CANNOT_SHOW}.")
+    if not app_data:
+        return unknown_activity("The part of the CLI's log that this helper read does not name "
+                                "its app data folder, so this result found no conversation "
+                                f"transcript and {CANNOT_SHOW}.")
+    path = transcript_path(app_data, conversation)
     data = None
     if path is not None:
         try:
@@ -894,30 +1033,28 @@ def read_activity(app_data, result, request):
                                 f"this helper reads, written against agy {AGY_OBSERVED_VERSION}, "
                                 f"so this result {CANNOT_SHOW}.")
     folders = [request["workspace"], *request.get("additional_directories", [])]
-    skills, calls = [], []
+    places, home = customization_folders(folders), os.path.expanduser("~")
+    skills, others, calls, seen = [], [], [], set()
+    # One entry per file read, so two skills of one name stay two entries.
     for path in found[0]:
-        entry = {"skill": withheld(os.path.basename(os.path.dirname(path)) or path),
-                 "path": withheld(path) if within(path, folders) else None}
-        if entry not in skills:
-            skills.append(entry)
-    for server, tool, made in found[1]:
-        entry = {"server": withheld(server), "tool": withheld(tool), "made": made}
+        if os.path.normpath(path) in seen:
+            continue
+        seen.add(os.path.normpath(path))
+        kept = withheld(path) if within(path, folders) else None
+        location = skill_location(path, places, home)
+        if location is None:
+            others.append({"path": kept})
+            continue
+        found_in, plugin, name = location
+        skills.append({"skill": withheld(name), "plugin": plugin and withheld(plugin),
+                       "found_in": found_in, "path": kept})
+    for server, tool, done in found[1]:
+        entry = {"server": withheld(server), "tool": withheld(tool),
+                 "ended": "done" if done else "error"}
         if entry not in calls:
             calls.append(entry)
-    read = "The CLI's conversation transcript shows"
-    sentences = [f"{read} these skills loaded in this turn: "
-                 + ", ".join(entry["skill"] for entry in skills) + "." if skills
-                 else f"{read} no skill loaded in this turn."]
-    if calls:
-        shown = ", ".join(f"{entry['server']}/{entry['tool']} "
-                          f"({'made' if entry['made'] else 'attempted, not made'})"
-                          for entry in calls)
-        sentences.append(f"It shows these connector tool calls in this turn: {shown}.")
-    else:
-        sentences.append("It shows no connector tool call in this turn.")
-    return {"source": "cli-transcript", "written_for_agy": AGY_OBSERVED_VERSION,
-            "loaded_skills": skills, "connector_tool_calls": calls,
-            "statement": " ".join(sentences)}
+    return activity(skills, others, calls,
+                    activity_statement(skills, others, calls, turns, previous_turns))
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):
@@ -1179,7 +1316,8 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
             (facts["kept"], facts["labels"], facts["mode"], facts["app_data"]) if facts
             else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
-        result["worker_activity"] = read_activity(app_data, result, request)
+        result["worker_activity"] = read_activity(app_data, result, request,
+                                                  previous[1] if previous else None)
         result["model_observed"].update(
             labels=labels,
             # A label naming another model settles the comparison; labels that all
