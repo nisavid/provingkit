@@ -269,17 +269,21 @@ this turn as `server`, `tool`, and `ended`, one entry for each call, so a call
 made twice appears twice. `ended` is `error` when the CLI marked the call's
 result as an error: the call was refused or failed, no success was seen, and it
 may still have reached the server. It is `done` when the CLI marked the result
-done, as a call that ran was observed to end. The `statement` says all of this
-in words.
+done, as a call that ran was observed to end. It is `unknown` when the call was
+made in one step with other calls whose results did not all end the same way,
+since the transcript does not show which result is the call's; it may have
+reached the server. The `statement` says all of this in words.
 When it finds no skill, it names only what it checked: completed `read_file`
 reads of a `SKILL.md` in the skill folders that the helper recognizes for this
 request's folders.
 
 The transcript is the CLI's internal format, not a stable interface. When it is
 missing, cannot be read in full within the helper's 64 MiB limit, or this turn
-does not have the form that the helper reads or shows a completed `read_file`
-of a `SKILL.md` by a path that is not absolute, the three lists are `null` and the
-statement says that the result cannot show whether the worker loaded a skill or
+does not have the form that the helper reads, shows a completed `read_file`
+of a `SKILL.md` by a path that is not absolute, or shows a `read_file` of a
+`SKILL.md` among calls made in one step whose results did not all end the same
+way, the three lists are `null` and the statement says that the result cannot
+show whether the worker loaded a skill or
 called a connector tool; a result that read no transcript says so too. A
 damaged step in an earlier turn does not prevent the report, as long as the
 turns that the helper finds match the CLI's count and the turn just before the
@@ -438,9 +442,13 @@ changed CLI changes one place; the result reports the installed version.
   clock it follows were not observed. The helper reads it as an ISO 8601 time
   with an offset, at whole seconds in UTC; one that is missing, not text,
   without an offset, or not such a time cannot be read. A `PLANNER_RESPONSE`
-  step can carry `tool_calls`, observed with one call each, as a `name` and
-  `args` whose values are JSON text, and the `GENERIC` step after it holds the
-  call's status. A file read is
+  step can carry `tool_calls`, observed with one call and with three, each as a
+  `name` and `args` whose values are JSON text, and one `GENERIC` step followed
+  it for each call, holding a status. Neither a call nor a `GENERIC` step names
+  the other, by an id or by the tool's name, so the helper gives a step's calls
+  the `GENERIC` steps after it in number: when their statuses agree, each call
+  has that status, and when they differ, no call's status is shown; fewer
+  `GENERIC` steps than calls do not have the observed form. A file read is
   `read_file` with its `Path`, and a connector call is `call_mcp_tool` with
   `ServerName` and `ToolName`. A connector call that Antigravity refused ended
   `ERROR`, with an error saying that the tool is not enabled for the server. A

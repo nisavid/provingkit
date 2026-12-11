@@ -87,11 +87,14 @@ ACCOUNT_SHAPE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 WITHHELD = "<withheld {number}>"
 # The transcript is the CLI's internal format, read as observed with agy
 # 1.5.28 only: one JSON step per line, numbered from 0, each turn opening with
-# one USER_INPUT step. A PLANNER_RESPONSE step can carry one tool call, whose
-# argument values are JSON text, and the GENERIC step after it holds the call's
-# status. A line nested too deeply for the JSON parser reads as not of this
-# form. A skill counts as loaded when the worker read its SKILL.md in a skill
-# folder and that read was DONE. A connector call that ran, to a connector
+# one USER_INPUT step. A PLANNER_RESPONSE step can carry tool calls, one or
+# three were observed, whose argument values are JSON text, and one GENERIC
+# step follows for each call, holding a status. Neither names the other, so N
+# calls take the N GENERIC steps after them: when their statuses agree, each
+# call has that status, and when they differ, no call's status is shown. A
+# line nested too deeply for the JSON parser reads as not of this form. A
+# skill counts as loaded when the worker read its SKILL.md in a skill folder
+# and that read was DONE. A connector call that ran, to a connector
 # configured directly, ended DONE; one that ended ERROR was refused or failed
 # and may still have reached the server.
 # Each USER_INPUT step carried created_at, in fresh-conversation turns and in a
@@ -336,12 +339,15 @@ def transcript_path(app_data, conversation_id):
 def transcript_activity(data, turns):
     """The SKILL.md files read and the connector calls in a transcript's last turn.
 
-    Returns (paths, calls, opened), each call a (server, tool, done) triple and
-    opened each turn's opening time from utc_second, or None when the last turn
-    cannot be bounded or does not have the observed form. The last turn opens
-    at the last step that reads as a USER_INPUT. The steps before it are only
-    counted, so a damaged one there does not matter: the turns found must equal
-    the CLI's own count, so a damaged step cannot hide a turn's opening.
+    Returns (paths, calls, opened, unsettled), or None when the last turn
+    cannot be bounded or does not have the observed form. paths are the
+    SKILL.md reads that ended DONE; each call is a (server, tool, status)
+    triple, its status None when it is not shown; opened is each turn's opening
+    time from utc_second; and unsettled says whether a SKILL.md read's status
+    is not shown. The last turn opens at the last step that reads as a
+    USER_INPUT. The steps before it are only counted, so a damaged one there
+    does not matter: the turns found must equal the CLI's own count, so a
+    damaged step cannot hide a turn's opening.
     """
     def argument(arguments, name):
         try:
@@ -360,7 +366,8 @@ def transcript_activity(data, turns):
             opened.append(utc_second(step.get(TURN_OPENED)))
     if turns < 1 or len(openings) != turns:
         return None
-    paths, calls, pending = [], [], None
+    paths, calls, unsettled = [], [], False
+    pending, statuses = [], []
     for position, line in enumerate(lines[openings[-1]:], openings[-1]):
         step = parse_step(line)
         if not (step is not None and type(step.get("step_index")) is int
@@ -368,36 +375,43 @@ def transcript_activity(data, turns):
                 and step.get("status") in (STEP_DONE, STEP_ERROR)):
             return None
         kind, tool_calls = step["type"], step.get("tool_calls")
-        # A GENERIC step follows each tool call, and nothing else.
-        if (kind == CALL_RESULT_STEP) != (pending is not None):
+        # One GENERIC step follows each tool call, and nothing else.
+        if (kind == CALL_RESULT_STEP) != (len(statuses) < len(pending)):
             return None
-        if pending is not None:
-            name, arguments = pending["name"], pending["args"]
-            pending = None
-            if name == SKILL_READ[0]:
-                path = argument(arguments, SKILL_READ[1])
-                if path is None:
-                    return None
-                if step["status"] == STEP_DONE and path.rpartition("/")[2] == SKILL_FILE:
-                    paths.append(path)
-            elif name == CONNECTOR_CALL[0]:
-                server, tool = (argument(arguments, key) for key in CONNECTOR_CALL[1:])
-                if server is None or tool is None:
-                    return None
-                calls.append((server, tool, step["status"] == STEP_DONE))
+        if kind == CALL_RESULT_STEP:
+            statuses.append(step["status"])
+            if len(statuses) < len(pending):
+                continue
+            status = statuses[0] if len(set(statuses)) == 1 else None
+            for call in pending:
+                name, arguments = call["name"], call["args"]
+                if name == SKILL_READ[0]:
+                    path = argument(arguments, SKILL_READ[1])
+                    if path is None:
+                        return None
+                    if path.rpartition("/")[2] == SKILL_FILE:
+                        unsettled = unsettled or status is None
+                        if status == STEP_DONE:
+                            paths.append(path)
+                elif name == CONNECTOR_CALL[0]:
+                    server, tool = (argument(arguments, key) for key in CONNECTOR_CALL[1:])
+                    if server is None or tool is None:
+                        return None
+                    calls.append((server, tool, status))
+            pending, statuses = [], []
         if tool_calls is None:
             continue
-        if kind != CALL_STEP or not isinstance(tool_calls, list) or len(tool_calls) != 1:
+        if kind != CALL_STEP or not isinstance(tool_calls, list) or not tool_calls:
             return None
-        call = tool_calls[0]
-        if not (isinstance(call, dict) and isinstance(call.get("name"), str)
-                and isinstance(call.get("args"), dict)
-                and all(isinstance(value, str) for value in call["args"].values())):
+        if not all(isinstance(call, dict) and isinstance(call.get("name"), str)
+                   and isinstance(call.get("args"), dict)
+                   and all(isinstance(value, str) for value in call["args"].values())
+                   for call in tool_calls):
             return None
-        pending = call
-    if pending is not None:
+        pending = tool_calls
+    if pending:
         return None
-    return paths, calls, opened
+    return paths, calls, opened, unsettled
 
 # End of adapter facts.
 
@@ -956,7 +970,10 @@ WITHHELD_PATH = "withheld"
 CALL_ENDINGS = {
     "done": "marked done, as an observed call that ran ended",
     "error": "refused or failed, with no success seen; it may still have reached the server",
+    "unknown": ("ending not shown, since the calls made in its step did not all end the same "
+                "way; it may have reached the server"),
 }
+ENDED = {STEP_DONE: "done", STEP_ERROR: "error", None: "unknown"}
 
 
 def activity(skills, others, calls, statement):
@@ -1158,10 +1175,15 @@ def read_activity(app_data, result, request, previous_turns=None):
         return unknown_activity("The CLI's conversation transcript does not have the form that "
                                 f"this helper reads, written against agy {AGY_OBSERVED_VERSION}, "
                                 f"so this result {CANNOT_SHOW}."), None
-    paths, found_calls, opened = found
+    paths, found_calls, opened, unsettled = found
     placement = turn_placement(opened, result["started_at"])
     if placement != "own":
         return unknown_activity(PLACEMENT_STATEMENTS[placement].format(CANNOT_SHOW)), placement
+    if unsettled:
+        return unknown_activity(f"The CLI's conversation transcript shows a {SKILL_READ[0]} of "
+                                f"a {SKILL_FILE} among calls made in one step whose results did "
+                                "not all end the same way, so it does not show whether that "
+                                f"read completed, and this result {CANNOT_SHOW}."), placement
     if not all(os.path.isabs(path) for path in paths):
         return unknown_activity(f"The CLI's conversation transcript shows a completed "
                                 f"{SKILL_READ[0]} of a {SKILL_FILE} by a path that is not "
@@ -1192,8 +1214,8 @@ def read_activity(app_data, result, request, previous_turns=None):
               for path, role, root, plugin, name in found_skills]
     others = [{"found_in": role, "path": root and hide.path(path, root, homes)}
               for role, path, root in found_others]
-    calls = [{"server": hide(server), "tool": hide(tool), "ended": "done" if done else "error"}
-             for server, tool, done in found_calls]
+    calls = [{"server": hide(server), "tool": hide(tool), "ended": ENDED[status]}
+             for server, tool, status in found_calls]
     return activity(skills, others, calls,
                     activity_statement(skills, others, calls, turns, previous_turns)), placement
 

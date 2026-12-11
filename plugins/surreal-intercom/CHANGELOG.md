@@ -18,14 +18,16 @@
   with the path withheld where the folder is `/` or holds a home folder or the
   file lies in another account's home folder, its other `SKILL.md` reads, and
   each of its connector tool calls, as the CLI's conversation transcript shows
-  them, with a call that ended in an error as refused or failed. The turn is
+  them, with a call that ended in an error as refused or failed, and one whose
+  ending the transcript does not show as unknown. The turn is
   this operation's only when it opened after the worker started; a run whose
   last turn opened before then is lost, not completed. When the CLI answers in
   another conversation, names no conversation, or shows no new turn, when the
   transcript does not show that only this run's turn opened since its worker
-  started, for a CLI version other than the one the helper was written
-  against, or for a transcript that is missing or not of the form the helper
-  reads, the result says that it cannot show them. No value kept from the log
+  started, when it does not show whether a `SKILL.md` read completed, for a CLI
+  version other than the one the helper was written against, or for a
+  transcript that is missing or not of the form the helper reads, the result
+  says that it cannot show them. No value kept from the log
   or the transcript holds the signed-in account.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing

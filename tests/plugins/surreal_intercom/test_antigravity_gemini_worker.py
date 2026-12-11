@@ -58,9 +58,10 @@ NEON_XHIGH_LOG = [
 ACCOUNT = "someone@example.invalid"
 ACCOUNT_LINE = f"I1210 15:42:01.471042 1 printmode.go:442] Print mode: authenticated as {ACCOUNT}"
 # Conversation transcripts in the shapes observed with agy 1.5.28: one step per
-# line, each turn opening with a USER_INPUT step, each tool call in a
-# PLANNER_RESPONSE step and its status in the GENERIC step after it, and each
-# argument value JSON-encoded text. The text in them is synthetic.
+# line, each turn opening with a USER_INPUT step, tool calls in a
+# PLANNER_RESPONSE step followed by one GENERIC step for each call, which holds
+# a status and names no call, and each argument value JSON-encoded text. The
+# text in them is synthetic.
 
 
 def read_file(path):
@@ -94,9 +95,10 @@ MISSING = object()
 def transcript(*turns, opened=None):
     """The steps of a conversation; each turn lists (tool call, its result's status).
 
-    opened gives each turn's opening time; by default every turn but the last
-    opened before the run started, and the last in the second it started.
-    MISSING leaves the time out.
+    A list of calls made in one step takes a list of the statuses of the result
+    steps after it. opened gives each turn's opening time; by default every
+    turn but the last opened before the run started, and the last in the second
+    it started. MISSING leaves the time out.
     """
     if opened is None:
         opened = [BEFORE_START] * (len(turns) - 1) + [since_start(0)]
@@ -112,10 +114,12 @@ def transcript(*turns, opened=None):
         add("USER_INPUT", when, source="USER_EXPLICIT", truncated_fields=["content"],
             content=f"<USER_REQUEST>\nReview the synthetic notes for {ACCOUNT}.\n</USER_REQUEST>")
         for call, status in calls:
+            batch, statuses = (call, status) if isinstance(call, list) else ([call], [status])
             add("PLANNER_RESPONSE", when, model="gemini-4-neon-xhigh",
-                thinking="Synthetic reasoning.", tool_calls=[call])
-            add("GENERIC", when, status=status, content="Synthetic tool output.",
-                **({"error": "synthetic refusal"} if status == "ERROR" else {}))
+                thinking="Synthetic reasoning.", tool_calls=batch)
+            for status in statuses:
+                add("GENERIC", when, status=status, content="Synthetic tool output.",
+                    **({"error": "synthetic refusal"} if status == "ERROR" else {}))
         add("PLANNER_RESPONSE", when, model="gemini-4-neon-xhigh", content="Synthetic answer.")
     return steps
 
@@ -1401,6 +1405,67 @@ class ConsumerExamples(Caller):
         self.assertEqual(activity["connector_tool_calls"], [])
         self.assertIn("turn 2 of the conversation", activity["statement"])
 
+    def test_several_calls_in_one_step_take_the_result_steps_after_it(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        reads = [read_file(skill), read_file(self.workspace / "notes.md"),
+                 read_file(self.workspace / "draft.md")]
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(reads, ["DONE"] * 3),
+                                                    (mcp_call("docs_docs", "search"), "DONE")])})
+        result = self.run_helper(self.request())
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        self.assertEqual(activity["loaded_skills"], [
+            {"skill": "release-notes-check", "plugin": None, "found_in": "workspace",
+             "path": ".agents/skills/release-notes-check/SKILL.md"}])
+        self.assertEqual(activity["other_skill_files"], [])
+        self.assertEqual(activity["connector_tool_calls"],
+                         [{"server": "docs_docs", "tool": "search", "ended": "done"}])
+
+    def test_calls_in_one_step_whose_results_differ_have_no_ending_shown(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        reads = [read_file(skill), read_file(self.workspace / "notes.md"),
+                 read_file(self.workspace / "draft.md")]
+        calls = [mcp_call("docs_docs", "search"),
+                 mcp_call("context7_context7", "resolve-library-id")]
+        unknown = [{"server": "docs_docs", "tool": "search", "ended": "unknown"},
+                   {"server": "context7_context7", "tool": "resolve-library-id",
+                    "ended": "unknown"}]
+        for case, turn, expected in (
+            ("connector calls", [(calls, ["DONE", "ERROR"])], ([], [], unknown)),
+            ("a file read beside a connector call",
+             [([read_file(self.workspace / "notes.md"), calls[0]], ["ERROR", "DONE"])],
+             ([], [], unknown[:1])),
+            ("a SKILL.md read", [(reads, ["DONE", "ERROR", "DONE"])], None),
+            ("too few result steps", [(reads, ["DONE", "DONE"])], None),
+        ):
+            with self.subTest(case=case):
+                self.script(turn={"stdout": success("No factual errors found."),
+                                  "transcript": transcript(turn)})
+                shutil.rmtree(self.home / ".gemini", ignore_errors=True)
+                operation = "unsettled-" + case.replace(" ", "-")
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation))
+                self.assert_completed(result, response="No factual errors found.",
+                                      conversation_id=NEW_CONVERSATION)
+                activity = result["worker_activity"]
+                lists = (activity["loaded_skills"], activity["other_skill_files"],
+                         activity["connector_tool_calls"])
+                if expected is not None:
+                    self.assertEqual(lists, expected)
+                    self.assertIn("ending not shown, since the calls made in its step did "
+                                  "not all end the same way", activity["statement"])
+                    continue
+                self.assertEqual(lists, (None, None, None))
+                self.assertIn("cannot show whether the worker loaded a skill",
+                              activity["statement"])
+                self.assertIn("does not show whether that read completed"
+                              if case == "a SKILL.md read" else
+                              "does not have the form that this helper reads",
+                              activity["statement"])
+
     def test_a_missing_or_unfamiliar_transcript_is_reported_as_unknown(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
         steps = transcript([(read_file(skill), "DONE")])
@@ -1433,7 +1498,8 @@ class ConsumerExamples(Caller):
             ("an unreadable step in this turn",
              {"transcript": numbered([steps[0], "{not json", *steps[1:]])}, unfamiliar),
             ("a step without a type", {"transcript": untyped}, unfamiliar),
-            ("two calls in one step", {"transcript": two_calls}, unfamiliar),
+            ("fewer result steps than calls in one step", {"transcript": two_calls},
+             unfamiliar),
             ("an argument that is not JSON text", {"transcript": raw_path}, unfamiliar),
             ("an argument nested too deeply to parse", {"transcript": deep_path}, unfamiliar),
             ("a SKILL.md read by a relative path",
@@ -2165,6 +2231,8 @@ class ProcedureBinding(unittest.TestCase):
             "`created_at`",
             "and the turn just before the last shows that it opened before this run's "
             "worker started",
+            "It is `unknown` when", "did not all end the same way",
+            "Neither a call nor a `GENERIC` step names the other",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)
@@ -2175,7 +2243,8 @@ class ProcedureBinding(unittest.TestCase):
                        "assumed, not observed", "assumed, not shown", "A count cannot show",
                        "the way from the folder into the home folder", "`<withheld N>/`",
                        "the turn at the CLI's count for this run",
-                       "as long as the turns that the helper finds match the CLI's count."):
+                       "as long as the turns that the helper finds match the CLI's count.",
+                       "observed with one call each"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)
 

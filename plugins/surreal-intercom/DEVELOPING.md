@@ -71,7 +71,11 @@ a skill of the same name, with no absolute path kept, each other `SKILL.md`
 read as a file read, never a read of the worker's own saved tool output, and
 each connector tool call as its own entry, with one that ended in an error as
 refused or failed, never as not made, and one marked done as a call that ran
-was observed to end. The path must be `withheld` when the folder is `/` or
+was observed to end. Calls made in one step take the result steps after it:
+the examples must show three reads in one step reported, connector calls whose
+results differ reported with `ended` as `unknown`, and a `SKILL.md` read among
+results that differ, or fewer result steps than calls, reported as unknown. The
+path must be `withheld` when the folder is `/` or
 holds a home folder, the run's own included, or when the file lies in another
 account's home folder, with one example for each case; a home folder is the
 run's `HOME` or one that the system's user database lists, a listed `/` aside.
@@ -105,8 +109,8 @@ qualifies only the caller, CLI version, and selection it exercised; a Codex
 caller's part awaits ChatGPT access and has no coverage. The adapter block
 reads the transcript in the step shapes observed with agy 1.5.28, and the
 consumer examples' transcripts copy those shapes with synthetic text, including
-a connector call that ran and ended `DONE`, followed by the worker's read of
-its saved output. The full form of a turn's `created_at` and its clock are
+three reads made in one step, and a connector call that ran and ended `DONE`,
+followed by the worker's read of its saved output. The full form of a turn's `created_at` and its clock are
 unobserved; when a live run shows them, confirm or correct that reading in the
 adapter block, the reference's adapter facts, and the examples together.
 
