@@ -327,7 +327,8 @@ retry path.
 
 A lost or missing executor result, an attempted failure, or an incomplete
 postcheck keeps the request pending. Recover its state with
-`{"operation":"inspect"}`. Retry recovers the original identity; it does not
+`{"operation":"inspect"}`. A retry, which submits the identical `issue` or
+`add-variants` request again, recovers the original identity; it does not
 authorize replaying a push. The existing publication owner reconciles the
 original executor and remote outcome before retry or continuation. Do not clear
 the hold by constructing a successful result or initializing new state.
@@ -416,11 +417,13 @@ ran; a record recovered by replaying the identical request, as the paragraph on 
 `issue` or `add-variants` output above describes, is also
 accepted. Keep the exact file you pin, because `verify` needs the same bytes.
 Before writing, the
-helper checks every pin, the entries its tar reader yields from the parent
-archive, the receipt's file inventory and tree digest, the
+helper checks every pin, the parent archive's whole gzip stream and the tar
+entries in it, the receipt's file inventory and tree digest, the
 mode inventory, the receipt identity, stamped manifests and catalog, and the
-issuer result's recorded variant for the target. It then writes a fresh
-directory containing exactly the member ZIP, its checksum file, and
+issuer result's recorded variant for the target. The receipt's preview label
+may abbreviate the source commit to 12 or more digits, as the projector does.
+It then writes a fresh directory containing exactly the member ZIP, its
+checksum file, and
 `DERIVATIVE.json`. The ZIP holds the member's files and directories without the
 `plugins/<member>/` prefix, with their original bytes and modes and a
 deterministic encoding. Archive and checksum names follow the
@@ -439,9 +442,10 @@ across runtimes. `verify` therefore passes only with the same
 `scripts/member_zip.py` bytes under the same Python and zlib versions, so
 record the helper revision with the retained digest. `verify` also requires the
 output directory and its parent to stay owned by the current user with no group
-or other permissions; `derive` creates the output that way. A rejection exits
-nonzero with `"status": "rejected"` and a reason; a failed write can leave a
-partial output that is not a usable derivative.
+or other permissions; `derive` creates the output that way. A rejection,
+including a command-line usage error, exits nonzero with `"status": "rejected"`
+and a reason; a failed write can leave a partial output that is not a usable
+derivative.
 
 A successful `derive` or `verify` establishes the local integrity of the
 derived files against the pinned snapshot evidence. It does not establish that
@@ -458,6 +462,11 @@ The helper has these limits:
   other permissions. The helper checks that parent and rejects an ancestor that
   its group or other users can write unless it is sticky; it does not
   establish ancestor ownership.
+- `verify` opens the output directory once and reads every file and the
+  directory listing through that opening, so replacing the directory during a
+  run cannot mix files from two directories. It does not detect a process
+  running as the current user that renames or rewrites entries inside the
+  output while `verify` runs, and it cannot prevent changes afterwards.
 - It opens every path it reads or writes, including its own file, without
   following symlinks, and rejects a path with a symlink in any component.
   Relative paths, including those in the request, resolve against the current
@@ -467,19 +476,17 @@ The helper has these limits:
   without symlinks, outside the checkout, so the checkout stays clean.
 - It supports Agent Plugins and Claude, not Cursor, and snapshot versions only,
   so it rejects a named release.
-- It checks only the parent archive entries its tar reader yields and does not
-  require an end-of-archive marker. Whether corruption elsewhere in the
-  compressed stream is caught depends on how the reader buffers it. The pins
-  bind the archive's bytes to the issued archive; they do not show that the
-  archive holds no entry beyond those read. The derived files are still checked
-  against the receipt's per-file digests.
-- It expects the 12-character source-commit abbreviation the projector uses in
-  the preview label, so it rejects a snapshot whose source commit needed a
-  longer abbreviation.
+- It requires the parent archive to be one complete gzip stream, with a
+  matching checksum and length and nothing after it, and it allows only zero
+  bytes after the last tar entry it reads. It does not require an
+  end-of-archive marker.
 - The seven-member slate and this repository's address are written into it.
-- Its tests are synthetic and were run on Linux. Real issuance, another
-  operating-system identity, very large inputs, which it holds in memory, and
-  other runtimes are not qualified.
+- Its tests run on Linux. Most use synthetic evidence; one derives from what the
+  projector, the
+  [packing recipe](../ad-hoc-artifact-publication.md#pack-and-freeze-one-generation),
+  and the issuer produce for a small synthetic source with a fresh temporary
+  issuance state. Real issuance, another operating-system identity, very large
+  inputs, which it holds in memory, and other runtimes are not qualified.
 
 Run its tests with `python -m unittest tests.test_member_zip`; the source
 workflow's artifact-projections job runs them.

@@ -1,12 +1,13 @@
 """Synthetic contract checks through the approved derive/verify CLI seam."""
 
+import gzip
 import hashlib
 import copy
 import io
 import json
-import lzma
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import stat
 import struct
@@ -15,10 +16,16 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import types
 import unittest
 import warnings
 import zipfile
 import zlib
+
+try:
+    import lzma
+except ImportError:  # Python can be built without the lzma module.
+    lzma = None
 
 
 ROOT = Path(__file__).resolve().parent
@@ -283,6 +290,8 @@ class MemberZipContract(unittest.TestCase):
                         self.assertEqual(entry.create_system, 3)
                         self.assertEqual(entry.compress_type,
                                          zipfile.ZIP_STORED if entry.is_dir() else zipfile.ZIP_DEFLATED)
+                        self.assertEqual(entry.extra, b"")
+                        self.assertEqual(entry.comment, b"")
                     self.assertEqual(json.loads(archive.read("plugin.json")),
                                      {"name": "mergecraft", "version": VERSION})
                     if target == "claude":
@@ -690,9 +699,10 @@ class MemberZipContract(unittest.TestCase):
         record = json.loads(record_path.read_bytes())
         record["member_root"]["mode"] = "0777"
         record_path.write_bytes(encoded(record))
-        for directory in (output, replacement):
+        for directory, reason in ((output, "ZIP digest or sidecar differs"),
+                                  (replacement, "derivative record digest differs")):
             with self.subTest(alone=directory.name):
-                self.assert_rejected(self.invoke(parent, directory, "verify", pin))
+                self.assert_rejected(self.invoke(parent, directory, "verify", pin), reason)
         hooks = self.base / "hooks"
         hooks.mkdir()
         event = self.base / "contender.json"
@@ -728,6 +738,8 @@ class MemberZipContract(unittest.TestCase):
         self.assert_rejected(result, "ZIP")
 
     def test_verify_rejects_a_damaged_lzma_entry_as_json_and_still_accepts_the_canonical_zip(self):
+        if lzma is None:
+            self.skipTest("this Python lacks the lzma module needed to build the damaged entry")
         parent = SyntheticParent(self.base / "parent")
         output = self.base / "output"
         result = self.invoke(parent, output)
@@ -759,6 +771,242 @@ class MemberZipContract(unittest.TestCase):
         self.assert_rejected(result, "ZIP")
         archive_path.write_bytes(canonical)
         self.assert_success(self.invoke(parent, output, "verify", pin))
+
+    def test_verify_rejects_an_output_directory_that_other_users_can_read(self):
+        parent = SyntheticParent(self.base / "parent")
+        output = self.base / "output"
+        result = self.invoke(parent, output)
+        self.assert_success(result)
+        pin = json.loads(result.stdout)["record_sha256"]
+        output.chmod(0o755)
+        self.assert_rejected(self.invoke(parent, output, "verify", pin),
+                             "output directory must be owned by the current user and private to that user")
+        output.chmod(0o700)
+        self.assert_success(self.invoke(parent, output, "verify", pin))
+
+    def test_command_line_usage_errors_are_reported_as_json_rejections(self):
+        parent = SyntheticParent(self.base / "parent")
+        output = self.base / "output"
+        request = str(parent.request_path)
+        cases = {
+            "no-operation": [],
+            "unknown-operation": ["extract", "--request", request, "--output", str(output)],
+            "missing-arguments": ["derive"],
+            "unknown-option": ["verify", "--request", request, "--output", str(output), "--unknown"],
+        }
+        for case, arguments in cases.items():
+            with self.subTest(case=case):
+                result = subprocess.run([sys.executable, str(CLI), *arguments], capture_output=True, text=True,
+                                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=10)
+                self.assertTrue(result.stdout.strip(), "the usage error wrote nothing to standard output")
+                self.assertNotIn("Traceback", result.stderr)
+                self.assert_rejected(result, "usage")
+                self.assertFalse(output.exists())
+
+    def test_parent_archive_must_be_one_complete_gzip_stream_with_nothing_after_its_entries(self):
+        def recompressed(payload):
+            return gzip.compress(payload, compresslevel=1, mtime=0)
+
+        def content_after_entries(payload):
+            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                for _ in archive:
+                    pass
+                end = archive.offset
+            block = b"hidden content after the last entry".ljust(tarfile.BLOCKSIZE, b"x")
+            return recompressed(payload[:end] + block + payload[end + tarfile.BLOCKSIZE:])
+
+        cases = {
+            "recompressed-control": lambda raw: recompressed(gzip.decompress(raw)),
+            "trailing-bytes": lambda raw: raw + b"trailing bytes",
+            "second-member": lambda raw: raw + gzip.compress(b"second member", mtime=0),
+            "checksum": lambda raw: raw[:-8] + bytes([raw[-8] ^ 1]) + raw[-7:],
+            "length": lambda raw: raw[:-4] + bytes([raw[-4] ^ 1]) + raw[-3:],
+            "truncated": lambda raw: raw[:-8],
+            "content-after-entries": lambda raw: content_after_entries(gzip.decompress(raw)),
+        }
+        for case, change in cases.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case)
+                parent.archive_path.write_bytes(change(parent.archive_path.read_bytes()))
+                parent.repin("archive")
+                output = self.base / (case + "-out")
+                result = self.invoke(parent, output)
+                self.assertNotIn("Traceback", result.stderr)
+                if case == "recompressed-control":
+                    self.assert_success(result)
+                    continue
+                self.assert_rejected(result, "parent archive")
+                self.assertFalse(output.exists())
+
+    def test_preview_label_may_abbreviate_the_source_commit_to_twelve_or_more_digits(self):
+        accepted = {"twelve": SOURCE[:12], "thirteen": SOURCE[:13], "full": SOURCE}
+        rejected = {"eleven": SOURCE[:11], "not-a-prefix": SOURCE[:12] + "2",
+                    "not-hexadecimal": SOURCE[:12] + "g", "longer-than-the-commit": SOURCE + "1"}
+        for case, abbreviation in {**accepted, **rejected}.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case, "claude")
+                parent.receipt["source"]["preview_label"] = "preview-" + abbreviation
+                parent.receipt_path.write_bytes(encoded(parent.receipt))
+                parent.write_tar()
+                parent.repin("archive", "receipt")
+                output = self.base / (case + "-out")
+                result = self.invoke(parent, output)
+                if case in accepted:
+                    self.assert_success(result)
+                else:
+                    self.assert_rejected(result, "identity")
+                    self.assertFalse(output.exists())
+
+    def test_derives_from_projector_packing_and_issuer_output_that_the_test_produces(self):
+        """Bind the helper to the real producers, using only a temporary issuance state."""
+        checkout = CLI.parents[1]
+        environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+
+        def run(command, cwd=None, **variables):
+            result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=120,
+                                    env={**environment, **variables})
+            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
+            return result.stdout
+
+        def git(directory, *arguments):
+            return run(["git", "-c", "user.name=Binding Test", "-c", "user.email=binding@example.invalid",
+                        "-c", "commit.gpgsign=false", *arguments], cwd=directory).decode().strip()
+
+        policy_bytes = (checkout / "release/artifact-projection-policy-v1.json").read_bytes()
+        policy = json.loads(policy_bytes)
+        source = self.base / "source"
+        (source / "release").mkdir(parents=True)
+        (source / "release/artifact-projection-policy-v1.json").write_bytes(policy_bytes)
+        for member in policy["slate"]:
+            directory = source / "plugins" / member
+            (directory / ".claude-plugin").mkdir(parents=True)
+            manifest = encoded({"name": member, "version": "0.1.0-trunk"})
+            (directory / "plugin.json").write_bytes(manifest)
+            (directory / ".claude-plugin/plugin.json").write_bytes(manifest)
+        member_source = source / "plugins/mergecraft"
+        for name, data in (("README.md", b"# Mergecraft binding fixture\n"),
+                           ("skills/do/SKILL.md", b"---\nname: do\n---\n"),
+                           ("skills/do/run.py", b"print('binding')\n"),
+                           ("evals/excluded.json", b"{}\n")):
+            (member_source / name).parent.mkdir(parents=True, exist_ok=True)
+            (member_source / name).write_bytes(data)
+        (member_source / "skills/do/run.py").chmod(0o755)
+        git(source, "init", "-q")
+        git(source, "add", ".")
+        git(source, "commit", "-qm", "test: binding product source")
+        commit = git(source, "rev-parse", "HEAD")
+
+        issuance = self.base / "issuance"
+        issuance.mkdir(mode=0o700)
+
+        def issuer(name, request):
+            path = issuance / (name + "-request.json")
+            path.write_bytes(encoded(request))
+            return run([sys.executable, str(checkout / "scripts/prepare_snapshot_issuance.py"),
+                        "--state", str(issuance / "state.sqlite"), "--request", str(path)])
+
+        fingerprint = "sha256:" + "a" * 64
+        issuer("initialize", {"operation": "initialize", "custody_owner": "binding-test-owner",
+                              "endpoint_fingerprint": fingerprint, "target_release": "0.1.0",
+                              "preceding_cut": "0.1.0-alpha.7", "next_named_release": "0.1.0-alpha.8"})
+        preparation_bytes = issuer("prepare", {"operation": "prepare", "request_id": "binding-delivery",
+                                               "source_commit": commit})
+        preparation = json.loads(preparation_bytes)
+        version = preparation["version"]
+        preparation_path = issuance / "preparation.json"
+        preparation_path.write_bytes(preparation_bytes)
+
+        targets = ("agent-plugins", "claude", "cursor")
+        trees, modes = self.base / "trees", self.base / "modes"
+        trees.mkdir()
+        modes.mkdir()
+        for target in targets:
+            tree = trees / target
+            run([sys.executable, str(checkout / "scripts/build_release_artifacts.py"), "--source", str(source),
+                 "--channel", "main", "--target", target, "--snapshot-record", str(preparation_path),
+                 "--output", str(tree)])
+            rows = ["path\tmode\torigin\n"] + [
+                f"{path.relative_to(tree).as_posix()}\t{stat.S_IMODE(path.stat().st_mode):04o}\tbinding-test\n"
+                for path in sorted(tree.rglob("*")) if path.is_file() and path != tree / "RECEIPT.json"]
+            (modes / f"{target}.modes.tsv").write_text("".join(rows))
+
+        guide = (checkout / "docs/ad-hoc-artifact-publication.md").read_text()
+        recipe = re.findall(r"```sh\npython - <<'PY'\n(.*?)\nPY\n", guide, re.DOTALL)[0]
+        self.assertIn("tarfile.GNU_FORMAT", recipe)
+        generation = f"{commit}/{version}"
+        stage = self.base / "packed"
+        run([sys.executable, "-c", recipe], PROVINGKIT_SOURCE_COMMIT=commit,
+            PROVINGKIT_DELIVERY_VERSION=version, PROVINGKIT_GENERATION=generation,
+            PROVINGKIT_PROJECTION_ROOT=str(trees), PROVINGKIT_MODE_ROOT=str(modes),
+            PROVINGKIT_TRANSPORT_STAGE=str(stage))
+        packed = stage / "ad-hoc" / generation
+
+        transport = self.base / "transport"
+        transport.mkdir()
+        git(transport, "init", "-q")
+        git(transport, "commit", "--allow-empty", "-qm", "test: transport base")
+        base = git(transport, "rev-parse", "HEAD")
+        shutil.copytree(stage / "ad-hoc", transport / "ad-hoc")
+        git(transport, "add", ".")
+        git(transport, "commit", "-qm", "test: binding transport")
+        plan_path = issuance / "plan.json"
+        plan_path.write_bytes(encoded({
+            "status": "ready", "source_sha": git(transport, "rev-parse", "HEAD"),
+            "outgoing_shas": git(transport, "rev-list", base + "..HEAD").splitlines(),
+            "destination": {"ref": "refs/heads/ivan/provingkit-ad-hoc-artifacts", "remote": "origin",
+                            "endpoint_fingerprint": fingerprint}}))
+        labels = {"archive": "artifact.tar.gz", "receipt": "RECEIPT.json", "modes": "modes.tsv"}
+        issued_bytes = issuer("issue", {
+            "operation": "issue", "request_id": "binding-delivery", "publication_plan": str(plan_path),
+            "reviewed_plan_sha256": "sha256:" + digest(plan_path.read_bytes()),
+            "transport_repository": str(transport),
+            "variants": {target: {name: str(packed / target / name) for name in labels.values()}
+                         for target in targets}})
+        issued = json.loads(issued_bytes)
+        self.assertEqual((issued["operation"], issued["exposure"]), ("issue", "pending"))
+        issued_path = issuance / "issue-result.json"
+        issued_path.write_bytes(issued_bytes)
+
+        projector_revision = git(checkout, "rev-parse", "HEAD")
+        for target in ("agent-plugins", "claude"):
+            with self.subTest(target=target):
+                request_path = self.base / f"request-{target}.json"
+                request_path.write_bytes(encoded({
+                    "schema": "provingkit-member-zip-request-v1", "target": target, "member": "mergecraft",
+                    "identity": {"source_commit": commit, "projector_revision": projector_revision,
+                                 "version": version, "request_id": preparation["request_id"],
+                                 "issuer_request_id": issued["request_id"],
+                                 "preparation_sha256": digest(preparation_bytes),
+                                 "policy_sha256": digest(encoded(policy)), "plugin_slate": policy["slate"]},
+                    "parent": {label: {"path": str(packed / target / name),
+                                       "sha256": digest((packed / target / name).read_bytes())}
+                               for label, name in labels.items()},
+                    "issuer_result": {"path": str(issued_path), "sha256": digest(issued_bytes)}}))
+                request = types.SimpleNamespace(request_path=request_path)
+                output = self.base / f"derived-{target}"
+                result = self.invoke(request, output)
+                self.assert_success(result)
+                self.assertEqual(json.loads(result.stdout)["issuer_exposure"], "pending")
+                tree = trees / target / "plugins/mergecraft"
+                projected = sorted(tree.rglob("*"), key=lambda path: path.relative_to(tree).as_posix())
+                expected = [path.relative_to(tree).as_posix() + ("/" if path.is_dir() else "")
+                            for path in projected]
+                suffix = "-claude" if target == "claude" else ""
+                with zipfile.ZipFile(output / f"provingkit-mergecraft-{version}{suffix}.zip") as archive:
+                    self.assertEqual(archive.namelist(), expected)
+                    for path in projected:
+                        if path.is_file():
+                            self.assertEqual(archive.read(path.relative_to(tree).as_posix()), path.read_bytes())
+                    self.assertEqual(json.loads(archive.read("plugin.json"))["version"], version)
+                    self.assertEqual(archive.getinfo("skills/do/run.py").external_attr >> 16,
+                                     stat.S_IFREG | 0o755)
+                    self.assertNotIn("evals/excluded.json", archive.namelist())
+                    self.assertEqual(".claude-plugin/plugin.json" in archive.namelist(), target == "claude")
+                record = json.loads((output / "DERIVATIVE.json").read_bytes())
+                self.assertEqual(record["parent"]["archive"]["sha256"],
+                                 issued["variants"][target]["artifact.tar.gz"]["sha256"])
+                self.assert_success(self.invoke(request, output, "verify",
+                                                json.loads(result.stdout)["record_sha256"]))
 
     def test_supported_snapshot_anchors_and_preserved_nondefault_inputs_remain_eligible(self):
         for index, version in enumerate(("0.2.0-0.snapshot.1", "0.1.0-beta.1.snapshot.27",
