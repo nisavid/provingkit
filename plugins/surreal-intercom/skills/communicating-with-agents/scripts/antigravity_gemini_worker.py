@@ -5,9 +5,10 @@ Verified for Claude Code callers only; a Codex caller's part awaits ChatGPT
 access. The helper checks the sign-in and the selection without sending the
 task, claims the mailbox attempt before it starts the worker, waits within the
 caller's bound, and retains the attempt with its strongest observed outcome.
-It never resends a task, signs in, reads a credential store, or changes the
-harness's saved settings. When it returns, nothing in the worker's process
-group is left running.
+It never resends a task, signs in, reads a credential store, or passes the CLI
+anything that changes its saved settings; the worker keeps the operator's
+ordinary configuration, plus any folders the caller names. When it returns,
+nothing in the worker's process group is left running.
 """
 
 import argparse
@@ -43,7 +44,9 @@ CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part 
 # Every contact with the Antigravity CLI is described in this block, as
 # observed with agy 1.5.28 on 2026-12-10, so that a changed CLI changes one
 # place. The release notes, not observation, supply the print-timeout finish
-# and the AGY_ERROR line.
+# and the AGY_ERROR line; the help text supplies --add-dir, and says that print
+# mode expands skills unless --disable-slash-commands, which the helper never
+# passes, is given.
 AGY = "agy"
 AGY_OBSERVED_VERSION = "1.5.28"
 VERSION_ARGUMENTS = ("--version",)
@@ -73,6 +76,17 @@ LOG_LINES = {
     "mode": re.compile(r"Print mode: applying agent mode (\S+)"),
     "label": re.compile(r'Propagating selected model override to backend: label="([^"]*)"'),
 }
+# No log line for a skill load or a connector (MCP) tool call has been
+# observed, so neither pattern is known yet. A skill-load pattern matches only
+# a record that a skill's body was read, never a listing of available skills,
+# and names the skill in its "skill" group. A connector-call pattern names the
+# tool in its "tool" group and, where the line gives it, the server in a
+# "server" group.
+SKILL_LOAD_LINE = None
+CONNECTOR_TOOL_LINE = None
+# The signed-in account can appear in the log as an email address, so no kept
+# line or reported value holds a token of that shape.
+ACCOUNT_SHAPE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 COMMAND_PREFIX = "/"  # A task starting with it runs as a harness command.
 MAX_TASK_BYTES = 98304  # Linux limits one argument to 128 KiB.
 
@@ -171,22 +185,45 @@ def reported_error(data):
 
 
 def log_facts(text):
-    """The allowlisted log lines, with the model labels and agent mode they name."""
-    kept, labels, mode = [], [], None
+    """The allowlisted log lines and what they name.
+
+    That is the model labels, the agent mode, the loaded skills, and the
+    connector tool calls. A line that holds an email address is read but never
+    kept, and no value that holds one is reported.
+    """
+    def public(value):
+        return value is not None and ACCOUNT_SHAPE.search(value) is None
+
+    patterns = list(LOG_LINES.items()) + [
+        (kind, pattern) for kind, pattern in (("skill", SKILL_LOAD_LINE),
+                                              ("tool", CONNECTOR_TOOL_LINE))
+        if pattern is not None]
+    facts = {"kept": [], "labels": [], "mode": None, "skills": [], "tools": []}
+    lists = {"label": "labels", "skill": "skills", "tool": "tools"}
     for line in text.splitlines():
         matched = False
-        for kind, pattern in LOG_LINES.items():
+        for kind, pattern in patterns:
             match = pattern.search(line)
             if match is None:
                 continue
             matched = True
-            if kind == "label" and match.group(1) not in labels:
-                labels.append(match.group(1))
-            elif kind == "mode":
-                mode = match.group(1)
-        if matched:
-            kept.append(line)
-    return kept, labels, mode
+            if kind == "start":
+                continue
+            if kind == "tool":
+                found = {"server": match.groupdict().get("server"), "tool": match.group("tool")}
+                shown = [found["tool"]] + ([found["server"]] if found["server"] is not None else [])
+            else:
+                found = match.group("skill") if kind == "skill" else match.group(1)
+                shown = [found]
+            if not all(public(value) for value in shown):
+                continue
+            if kind == "mode":
+                facts["mode"] = found
+            elif found not in facts[lists[kind]]:
+                facts[lists[kind]].append(found)
+        if matched and public(line):
+            facts["kept"].append(line)
+    return facts
 
 # End of adapter facts.
 
@@ -368,6 +405,9 @@ def base_result(request):
         "permission_mode": {"requested": request["permission_mode"], "observed": None},
         "workspace": request["workspace"],
         "additional_directories": request.get("additional_directories", []),
+        "worker_activity": {"source": "cli-log", "loaded_skills": [], "connector_tool_calls": [],
+                            "statement": "This result read no worker log, so it shows no skill "
+                                         "load or connector tool call either way."},
         "response": None,
         "harness": {"status": None, "error": None, "finished_reason": None, "num_turns": None,
                     "duration_seconds": None, "agy_error": None},
@@ -715,13 +755,37 @@ def supervise(process, deadline, state):
 
 
 def read_log(path):
-    """Keep only the allowlisted log lines; the rest names the account."""
+    """The log's facts, keeping only the allowlisted lines; None if it is unreadable."""
     try:
         with open(path, "rb") as handle:
             data = handle.read(LOG_READ_LIMIT)
     except OSError:
-        return [], [], None
+        return None
     return log_facts(data.decode("utf-8", "replace"))
+
+
+def worker_activity(facts):
+    """The skills loaded and connector tools called, as far as the log shows them."""
+    if facts is None:
+        return {"source": "cli-log", "loaded_skills": [], "connector_tool_calls": [],
+                "statement": "The worker's log could not be read, so this result cannot show "
+                             "whether the worker loaded a skill or called a connector tool."}
+    calls = [f"{call['server']}/{call['tool']}" if call["server"] else call["tool"]
+             for call in facts["tools"]]
+    sentences = []
+    for pattern, found, record, act, shown in (
+            (SKILL_LOAD_LINE, facts["skills"], "skill load", "loaded a skill", "skills loaded"),
+            (CONNECTOR_TOOL_LINE, calls, "connector tool call", "called a connector tool",
+             "connector tool calls")):
+        if pattern is None:
+            sentences.append(f"The helper recognizes no log line for a {record}, so it "
+                             f"cannot show whether the worker {act}.")
+        elif found:
+            sentences.append(f"The CLI's log shows these {shown}: {', '.join(found)}.")
+        else:
+            sentences.append(f"The CLI's log shows no {record}.")
+    return {"source": "cli-log", "loaded_skills": facts["skills"],
+            "connector_tool_calls": facts["tools"], "statement": " ".join(sentences)}
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):
@@ -976,7 +1040,10 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
                 outcome, reason = "sign_in_required", "sign_in_lost_during_run"
         conclude(result, outcome, reason)
         result["task_sent"] = "yes" if outcome == "completed" else "possibly"
-        kept, labels, mode = read_log(log_path)
+        facts = read_log(log_path)
+        kept, labels, mode = ((facts["kept"], facts["labels"], facts["mode"]) if facts
+                              else ([], [], None))
+        result["worker_activity"] = worker_activity(facts)
         result["model_observed"].update(
             labels=labels,
             matches_selection=(all(label == result["selection"]["label"] for label in labels)

@@ -55,6 +55,21 @@ NEON_XHIGH_LOG = [
     'I1210 15:42:01.444214 1 model_config_manager.go:379] Propagating selected '
     'model override to backend: label="Gemini 4 Neon (XHigh)"',
 ]
+ACCOUNT = "someone@example.invalid"
+ACCOUNT_LINE = f"I1210 15:42:01.471042 1 printmode.go:442] Print mode: authenticated as {ACCOUNT}"
+# No log format for a skill load or a connector tool call is established. These
+# invented lines and patterns stand for one, and the tests that use them replace
+# the helper's adapter patterns, as a CLI that records them would.
+SKILL_LOAD_PATTERN = re.compile(r'Skill body loaded: name="(?P<skill>[^"]+)"')
+CONNECTOR_TOOL_PATTERN = re.compile(
+    r'MCP tool call: server="(?P<server>[^"]+)" tool="(?P<tool>[^"]+)"')
+ACTIVITY_LOG = NEON_XHIGH_LOG + [
+    ACCOUNT_LINE,
+    'I1210 15:42:02.100000 1 skills.go:88] Skill body loaded: name="release-notes-check"',
+    'I1210 15:42:03.200000 1 mcp.go:51] MCP tool call: server="docs" tool="search"',
+    'I1210 15:42:03.900000 1 mcp.go:51] MCP tool call: server="docs" tool="search"',
+    f'I1210 15:42:04.000000 1 mcp.go:51] MCP tool call: server="mail" tool="read" for {ACCOUNT}',
+]
 
 # The stand-in follows the adapter facts the reference lists. A scenario file
 # scripts each answer, and every invocation is appended to a calls file with
@@ -68,7 +83,8 @@ mask = os.umask(0)
 os.umask(mask)
 with open(os.environ["FAKE_AGY_CALLS"], "a") as calls:
     calls.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "pid": os.getpid(),
-                            "umask": mask}) + "\n")
+                            "umask": mask, "home": os.environ.get("HOME"),
+                            "setting": os.environ.get("FAKE_AGY_OPERATOR_SETTING")}) + "\n")
 signed_out = os.path.exists(os.environ["FAKE_AGY_CALLS"] + ".signed-out")
 if argv == ["--version"]:
     print(scenario.get("version", "1.5.28"))
@@ -188,7 +204,8 @@ class Caller(unittest.TestCase):
         self.calls_path = self.base / "calls.jsonl"
         self.env = {**os.environ, "PATH": f"{stand_in_dir}{os.pathsep}{os.environ['PATH']}",
                     "FAKE_AGY_SCENARIO": str(self.scenario_path),
-                    "FAKE_AGY_CALLS": str(self.calls_path), "TMPDIR": str(self.base / "tmp")}
+                    "FAKE_AGY_CALLS": str(self.calls_path), "TMPDIR": str(self.base / "tmp"),
+                    "FAKE_AGY_OPERATOR_SETTING": "kept"}
         self.script(turn={"stdout": success("No factual errors found.")})
 
     def script(self, *, turn, signed_in=True, models=MODELS, models_sleep=0):
@@ -522,6 +539,107 @@ class ConsumerExamples(Caller):
         self.assert_completed(later, response="No factual errors found.",
                               conversation_id=NEW_CONVERSATION)
         self.assertEqual(len(self.turns()), 1)
+
+    def test_extra_folders_join_the_workspace_and_the_result_records_them(self):
+        first, second = self.base / "skills-a", self.base / "skills-b"
+        first.mkdir()
+        second.mkdir()
+        request = self.request(additional_directories=[str(first), str(second)])
+        result = self.run_helper(request)
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertEqual(result["additional_directories"], [str(first), str(second)])
+        [turn] = self.turns()
+        argv = turn["argv"]
+        self.assertEqual([argv[n + 1] for n, item in enumerate(argv) if item == "--add-dir"],
+                         [str(first), str(second)])
+        claim = json.loads((self.records(request["operation_id"]) / "claim.json").read_text())
+        self.assertEqual([item for item in claim["arguments_without_task"]
+                          if item in (str(first), str(second))], [str(first), str(second)])
+
+    def test_the_worker_runs_with_the_operators_own_configuration(self):
+        added = self.base / "skills-a"
+        added.mkdir()
+        self.run_helper(self.request(additional_directories=[str(added)]))
+
+        [turn] = self.turns()
+        # The worker inherits the caller's environment, its home included, so
+        # the operator's ordinary Antigravity configuration applies.
+        self.assertEqual(turn["home"], os.environ.get("HOME"))
+        self.assertEqual(turn["setting"], "kept")
+        # The entry adds nothing beyond the run's own settings and the named
+        # folder: no settings override, sandbox, agent, project, or permission
+        # bypass, and slash command and skill expansion stays on.
+        flags = sorted(item.split("=", 1)[0] for item in turn["argv"] if item.startswith("--"))
+        self.assertEqual(flags, sorted(["--print", "--output-format", "--model", "--mode",
+                                        "--print-timeout", "--log-file", "--add-dir"]))
+
+    def test_a_result_reports_the_skills_and_connector_tools_the_log_shows(self):
+        self.script(turn={"stdout": success("Line 3: the date is wrong."), "log": ACTIVITY_LOG})
+        request = self.request()
+        result = self.in_process(request, SKILL_LOAD_LINE=SKILL_LOAD_PATTERN,
+                                 CONNECTOR_TOOL_LINE=CONNECTOR_TOOL_PATTERN)
+
+        self.assert_completed(result, response="Line 3: the date is wrong.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        self.assertEqual(activity["source"], "cli-log")
+        self.assertEqual(activity["loaded_skills"], ["release-notes-check"])
+        self.assertEqual(activity["connector_tool_calls"],
+                         [{"server": "docs", "tool": "search"}, {"server": "mail", "tool": "read"}])
+        self.assertEqual(activity["statement"],
+                         "The CLI's log shows these skills loaded: release-notes-check. "
+                         "The CLI's log shows these connector tool calls: docs/search, mail/read.")
+        # The log is read without keeping the signed-in account, even from a
+        # line whose call the result reports.
+        directory = self.records(request["operation_id"])
+        log = (directory / "worker-log.txt").read_text(encoding="utf-8")
+        self.assertIn('Skill body loaded: name="release-notes-check"', log)
+        self.assertIn('MCP tool call: server="docs" tool="search"', log)
+        retained = "".join(path.read_text(encoding="utf-8", errors="replace")
+                           for path in directory.iterdir() if path.is_file())
+        self.assertNotIn(ACCOUNT, retained)
+        self.assertNotIn(ACCOUNT, json.dumps(result))
+
+    def test_a_result_whose_log_shows_neither_says_so_plainly(self):
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "log": NEON_XHIGH_LOG + [ACCOUNT_LINE]})
+        request = self.request()
+        result = self.in_process(request, SKILL_LOAD_LINE=SKILL_LOAD_PATTERN,
+                                 CONNECTOR_TOOL_LINE=CONNECTOR_TOOL_PATTERN)
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertEqual(result["worker_activity"], {
+            "source": "cli-log", "loaded_skills": [], "connector_tool_calls": [],
+            "statement": "The CLI's log shows no skill load. "
+                         "The CLI's log shows no connector tool call."})
+        log = (self.records(request["operation_id"]) / "worker-log.txt").read_text()
+        self.assertNotIn(ACCOUNT, log)
+
+    def test_a_log_format_the_helper_does_not_know_shows_nothing_either_way(self):
+        # No skill-load or connector-call line format is established for the
+        # installed CLI, so the shipped helper says what its log cannot show.
+        self.script(turn={"stdout": success("No factual errors found."), "log": ACTIVITY_LOG})
+        request = self.request()
+        result = self.run_helper(request)
+
+        activity = result["worker_activity"]
+        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
+        self.assertIn("cannot show whether the worker loaded a skill", activity["statement"])
+        self.assertIn("cannot show whether the worker called a connector tool",
+                      activity["statement"])
+        log = (self.records(request["operation_id"]) / "worker-log.txt").read_text()
+        self.assertNotIn(ACCOUNT, log)
+        self.assertNotIn("Skill body loaded", log)
+
+    def test_a_result_whose_worker_never_ran_reads_no_log(self):
+        result = self.run_helper(self.request(effort="max"))
+        self.assert_not_sent(result, "unsupported_selection")
+        activity = result["worker_activity"]
+        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
+        self.assertIn("read no worker log", activity["statement"])
 
 
 class Controls(Caller):
@@ -1069,6 +1187,30 @@ class ProcedureBinding(unittest.TestCase):
             "Once the original invocation has recorded the operation",
             "the one that does not start the worker reports it",
             "delete that folder once `worker_process.running` is `false`",
+        ):
+            self.assertIn(required, prose)
+
+    def test_a_turn_passes_only_flags_the_adapter_facts_list(self):
+        helper = load_helper(self)
+        request = {**reference_request(), "additional_directories": ["/absolute/added"]}
+        argv = helper.turn_arguments("agy", request, Path("/absolute/agy.log"), "conversation")
+        flags = {item.split("=", 1)[0] for item in argv[1:] if item.startswith("--")}
+        self.assertEqual(flags, {"--print", "--output-format", "--model", "--mode",
+                                 "--print-timeout", "--log-file", "--conversation", "--add-dir"})
+        facts = reference_prose().split("## Adapter Facts", 1)[1]
+        for flag in flags:
+            with self.subTest(flag=flag):
+                self.assertRegex(facts, "`" + re.escape(flag) + "[`= ]")
+        self.assertIn("the helper never passes `--disable-slash-commands`", facts)
+
+    def test_the_procedure_states_what_the_activity_report_can_show(self):
+        prose = reference_prose()
+        for required in (
+            "`worker_activity`", "`worker_activity.loaded_skills`",
+            "`worker_activity.connector_tool_calls`", "`statement`",
+            "`.agents/skills/<name>/SKILL.md`",
+            "documented, not observed",
+            "No log line for a skill load or a connector tool call has been observed",
         ):
             self.assertIn(required, prose)
 

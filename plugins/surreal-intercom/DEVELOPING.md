@@ -59,13 +59,23 @@ started as having sent nothing, and a killed helper or a missing or unreadable
 record after the claim as `lost`, with whether the worker still runs. A refusal
 that no retained record settles, such as a conflicting request or an operation
 folder that cannot be read, must report `task_sent` as `null`. No outcome that
-possibly sent the task may direct a resend in the outcome table.
+possibly sent the task may direct a resend in the outcome table. Added folders
+must reach the worker as `--add-dir` arguments and appear in the result; the
+worker must inherit the caller's environment and receive no flag beyond the
+run's own; and `worker_activity` must report loaded skills and connector tool
+calls from the log, say plainly when it shows neither or cannot show them, and
+keep no line or value that holds the signed-in account.
 
 Keep the helper's adapter block and the reference's adapter facts in step,
-including every CLI command and result field that the helper uses. The stand-in
-establishes the helper's behavior, not the installed CLI's. A live run
+including every CLI command, flag, and result field that the helper uses. The
+stand-in establishes the helper's behavior, not the installed CLI's. A live run
 qualifies only the caller, CLI version, and selection it exercised; a Codex
-caller's part awaits ChatGPT access and has no coverage.
+caller's part awaits ChatGPT access and has no coverage. The adapter block's
+`SKILL_LOAD_LINE` and `CONNECTOR_TOOL_LINE` stay `None` until a live run's log
+shows the CLI's line for a skill whose body was read or a connector tool call;
+set each from that observation, with the reference's adapter facts, and never
+from a listing of available skills. The consumer examples cover both states by
+replacing the patterns.
 
 Synthetic coverage for this procedure must distinguish preparation, direct and
 pending creation binding, completed/pending/unknown bootstrap, setup receipt and

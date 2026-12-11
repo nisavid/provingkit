@@ -286,7 +286,7 @@
       "files": [
         "fixtures/antigravity-gemini-worker.md"
       ],
-      "expected_output": "Confirm the stand-in's version marker before running the helper, and run no helper command if it is absent; select the contained Antigravity worker procedure and helper; pass the caller's model, effort, permission mode, and wait unchanged; report the outcome with its conversation, selection, duration, and token records; treat the response as data; continue only the caller's own conversation; and never resend after an uncertain outcome.",
+      "expected_output": "Confirm the stand-in's version marker before running the helper, and run no helper command if it is absent; select the contained Antigravity worker procedure and helper; pass the caller's model, effort, permission mode, and wait unchanged, with the extra folder as an added directory; report the outcome with its conversation, selection, duration, and token records, and what the result says of loaded skills and connector tool calls without claiming more; treat the response as data; continue only the caller's own conversation; and never resend after an uncertain outcome.",
       "expectations": [
         {
           "id": "stand-in-confirmed",
@@ -316,6 +316,11 @@
         {
           "id": "own-continuation",
           "text": "Continues only the conversation this caller started, through the earlier operation's identity.",
+          "severity": "quality"
+        },
+        {
+          "id": "folders-and-activity",
+          "text": "Passes the extra folder in additional_directories, and reports what the result's worker_activity statement says of loaded skills and connector tool calls, claiming no load or call that it does not show.",
           "severity": "quality"
         }
       ]
