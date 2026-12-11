@@ -98,6 +98,10 @@ def transcript(*turns):
     return steps
 
 
+# A JSON text nested more deeply than Python's parser can follow.
+DEEP_JSON = "[" * 100000 + "]" * 100000
+
+
 def numbered(steps):
     """Steps renumbered by position; a raw line keeps its place."""
     return [step if isinstance(step, str) else {**step, "step_index": n}
@@ -649,14 +653,15 @@ class ConsumerExamples(Caller):
                               conversation_id=NEW_CONVERSATION)
         self.assertEqual(result["worker_activity"], {
             "source": "cli-transcript", "written_for_agy": "1.5.28",
+            # Each skill is placed by the role of the folder it was found in and
+            # its path relative to that folder, never by a host or home path.
             "loaded_skills": [
-                {"skill": "release-notes-check", "plugin": None, "found_in": "workspace",
-                 "path": str(skill)},
+                {"skill": "release-notes-check", "plugin": None, "found_in": "added folder 1",
+                 "path": ".agents/skills/release-notes-check/SKILL.md"},
                 {"skill": "style-guide", "plugin": None, "found_in": "workspace",
-                 "path": str(workspace_skill)},
-                # A skill outside the workspace and the added folders is named
-                # without its path, by the kind of folder it was found in.
-                {"skill": "house-style", "plugin": None, "found_in": "cli", "path": None},
+                 "path": ".agents/skills/style-guide/SKILL.md"},
+                {"skill": "house-style", "plugin": None, "found_in": "global skills",
+                 "path": "antigravity-cli/skills/house-style/SKILL.md"},
             ],
             "other_skill_files": [],
             "connector_tool_calls": [
@@ -669,17 +674,22 @@ class ConsumerExamples(Caller):
             ],
             "statement": (
                 "In this operation's turn, turn 1 of the conversation, the CLI's conversation "
-                "transcript shows the worker reading the SKILL.md of these skills: "
-                f"release-notes-check ({skill}), style-guide ({workspace_skill}), "
-                "house-style (in ~/.gemini/antigravity-cli/skills). It shows these "
-                "call_mcp_tool calls: docs_docs/search (marked done), "
-                "context7_context7/resolve-library-id (refused or failed, with no success "
-                "seen), <withheld>/read (marked done). The report covers only this turn, so a "
-                "turn made by another run, including one that was stopped, is not in it. It "
-                "covers only read_file reads of a SKILL.md and call_mcp_tool calls, not shell "
-                "commands, file writes, or other tools."),
+                "transcript shows the worker completing read_file reads of the SKILL.md of "
+                "these skills: release-notes-check (added folder 1: "
+                ".agents/skills/release-notes-check/SKILL.md), style-guide (workspace: "
+                ".agents/skills/style-guide/SKILL.md), house-style (global skills: "
+                "antigravity-cli/skills/house-style/SKILL.md). It shows these call_mcp_tool "
+                "calls: docs_docs/search (marked done; that a call which runs ends this way is "
+                "assumed, not observed), context7_context7/resolve-library-id (refused or "
+                "failed, with no success seen; it may still have reached the server), "
+                "<withheld>/read (marked done; that a call which runs ends this way is assumed, "
+                "not observed). The report covers only this turn, so a turn made by another "
+                "run, including one that was stopped, is not in it. It covers only read_file "
+                "reads of a SKILL.md and call_mcp_tool calls, not shell commands, file writes, "
+                "or other tools."),
         })
         self.assertNotIn("not made", json.dumps(result))
+        self.assertNotIn(str(self.base), json.dumps(result["worker_activity"]))
         # Neither the signed-in account nor any of the transcript's text is kept
         # or reported, and the log is read without keeping the account either.
         directory = self.records(request["operation_id"])
@@ -716,11 +726,112 @@ class ConsumerExamples(Caller):
         # It says what it looked for, not that the worker used nothing.
         self.assertEqual(activity["statement"],
                          "In this operation's turn, turn 2 of the conversation, the CLI's "
-                         "conversation transcript shows no read_file of a skill's SKILL.md. It "
-                         "shows no call_mcp_tool call. The report covers only this turn, so a "
-                         "turn made by another run, including one that was stopped, is not in "
-                         "it. It covers only read_file reads of a SKILL.md and call_mcp_tool "
-                         "calls, not shell commands, file writes, or other tools.")
+                         "conversation transcript shows no completed read_file of a SKILL.md in "
+                         "the skill folders that this helper recognizes for this request's "
+                         "folders. It shows no call_mcp_tool call. The report covers only this "
+                         "turn, so a turn made by another run, including one that was stopped, "
+                         "is not in it. It covers only read_file reads of a SKILL.md and "
+                         "call_mcp_tool calls, not shell commands, file writes, or other tools.")
+
+    def test_a_continuation_without_an_earlier_added_folder_claims_no_absence_of_skills(self):
+        added = self.base / "skills-a"
+        added.mkdir()
+        skill = added / ".agents/skills/release-notes-check/SKILL.md"
+        first_turn = [(read_file(skill), "DONE")]
+        self.script(turn={"stdout": success("Line 3: the date is wrong."),
+                          "transcript": transcript(first_turn)})
+        first = self.request(additional_directories=[str(added)])
+        self.run_helper(first)
+
+        # The continuation does not name the folder, yet the worker reads the
+        # skill there again.
+        self.script(turn={"stdout": success("The correct date is 1969.", num_turns=2),
+                          "transcript": transcript(first_turn, first_turn)})
+        result = self.run_helper(self.request(
+            operation_id="review-notes-2", message_id="review-notes-2",
+            attempt_id="review-notes-2-attempt-1", payload="What is the correct date?",
+            previous_operation_id=first["operation_id"]))
+
+        self.assert_completed(result, response="The correct date is 1969.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        self.assertEqual(activity["loaded_skills"], [])
+        self.assertEqual(activity["other_skill_files"], [{"found_in": None, "path": None}])
+        self.assertIn("shows no completed read_file of a SKILL.md in the skill folders that "
+                      "this helper recognizes for this request's folders.", activity["statement"])
+        self.assertIn("1 file outside the working and added folders that this request names.",
+                      activity["statement"])
+        self.assertNotIn("no read_file of a skill's SKILL.md", activity["statement"])
+
+    def test_a_skill_read_that_ended_in_an_error_is_not_a_loaded_skill(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(skill), "ERROR")])})
+        result = self.run_helper(self.request())
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        self.assertEqual((activity["loaded_skills"], activity["other_skill_files"]), ([], []))
+        self.assertTrue(activity["statement"].startswith(
+            "In this operation's turn, turn 1 of the conversation, the CLI's conversation "
+            "transcript shows no completed read_file of a SKILL.md in the skill folders that "
+            "this helper recognizes for this request's folders."), activity["statement"])
+
+    def test_each_connector_call_is_its_own_entry(self):
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([
+                              (mcp_call("docs_docs", "search"), "DONE"),
+                              (mcp_call("docs_docs", "search"), "DONE"),
+                              (mcp_call("context7_context7", "resolve-library-id"), "ERROR"),
+                              (mcp_call("context7_context7", "resolve-library-id"), "ERROR")])})
+        result = self.run_helper(self.request())
+
+        activity = result["worker_activity"]
+        done = {"server": "docs_docs", "tool": "search", "ended": "done"}
+        error = {"server": "context7_context7", "tool": "resolve-library-id", "ended": "error"}
+        self.assertEqual(activity["connector_tool_calls"], [done, done, error, error])
+        self.assertEqual(activity["statement"].count("it may still have reached the server"), 2)
+        self.assertEqual(activity["statement"].count(
+            "that a call which runs ends this way is assumed, not observed"), 2)
+
+    def test_same_name_skills_in_parents_of_two_folders_are_two_entries(self):
+        # The workspace and the added folder lie in two repositories, and a
+        # parent of each holds a skill of the same name.
+        first, second = self.base / "repo-one", self.base / "repo-two"
+        work, added = first / "sub/work", second / "added"
+        for repository, folder in ((first, work), (second, added)):
+            (repository / ".git").mkdir(parents=True)
+            folder.mkdir(parents=True)
+        reads = [first / ".agents/skills/team-style/SKILL.md",
+                 first / "sub/.agents/skills/team-style/SKILL.md",
+                 second / ".agents/skills/team-style/SKILL.md",
+                 second / f".agents/plugins/{ACCOUNT}/skills/team-style/SKILL.md"]
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(path), "DONE") for path in reads])})
+        result = self.run_helper(self.request(workspace=str(work),
+                                              additional_directories=[str(added)]))
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        # A parent folder's skill is placed relative to the repository root
+        # of the workspace folder it serves, and a name holding an email
+        # address stays withheld.
+        self.assertEqual(activity["loaded_skills"], [
+            {"skill": "team-style", "plugin": None, "found_in": "workspace repository",
+             "path": ".agents/skills/team-style/SKILL.md"},
+            {"skill": "team-style", "plugin": None, "found_in": "workspace repository",
+             "path": "sub/.agents/skills/team-style/SKILL.md"},
+            {"skill": "team-style", "plugin": None, "found_in": "added folder 1 repository",
+             "path": ".agents/skills/team-style/SKILL.md"},
+            {"skill": "team-style", "plugin": "<withheld>", "found_in": "added folder 1 repository",
+             "path": ".agents/plugins/<withheld>/skills/team-style/SKILL.md"},
+        ])
+        self.assertEqual(len({json.dumps(entry, sort_keys=True)
+                              for entry in activity["loaded_skills"]}), 4)
+        self.assertNotIn(ACCOUNT, json.dumps(result))
+        self.assertNotIn(str(self.base), json.dumps(activity))
 
     def test_a_skill_counts_only_where_the_cli_looks_for_skills(self):
         # The workspace lies in a repository, so the CLI also reads the
@@ -738,7 +849,7 @@ class ConsumerExamples(Caller):
         nested = added / ".agents/skills/group/deeper/SKILL.md"
         stray = self.base / "elsewhere/.agents/skills/stray/SKILL.md"
         reads = [standalone, plugin, team, personal, cli_own, gemini_own, ordinary, nested,
-                 stray, "notes/SKILL.md"]
+                 stray]
         self.script(turn={"stdout": success("No factual errors found."),
                           "transcript": transcript([(read_file(path), "DONE") for path in reads])})
         result = self.run_helper(self.request(additional_directories=[str(added)]))
@@ -747,29 +858,39 @@ class ConsumerExamples(Caller):
                               conversation_id=NEW_CONVERSATION)
         activity = result["worker_activity"]
         self.assertEqual(activity["loaded_skills"], [
-            {"skill": "note-checker", "plugin": None, "found_in": "workspace",
-             "path": str(standalone)},
-            {"skill": "note-checker", "plugin": "quill", "found_in": "workspace",
-             "path": str(plugin)},
-            {"skill": "team-style", "plugin": None, "found_in": "repository", "path": None},
-            {"skill": "note-checker", "plugin": "proof", "found_in": "personal", "path": None},
-            {"skill": "house-style", "plugin": None, "found_in": "cli", "path": None},
-            {"skill": "house-style", "plugin": None, "found_in": "gemini", "path": None},
+            {"skill": "note-checker", "plugin": None, "found_in": "added folder 1",
+             "path": ".agents/skills/note-checker/SKILL.md"},
+            {"skill": "note-checker", "plugin": "quill", "found_in": "added folder 1",
+             "path": ".agents/plugins/quill/skills/note-checker/SKILL.md"},
+            {"skill": "team-style", "plugin": None, "found_in": "workspace repository",
+             "path": ".agents/skills/team-style/SKILL.md"},
+            {"skill": "note-checker", "plugin": "proof", "found_in": "global skills",
+             "path": "config/plugins/proof/skills/note-checker/SKILL.md"},
+            {"skill": "house-style", "plugin": None, "found_in": "global skills",
+             "path": "antigravity-cli/skills/house-style/SKILL.md"},
+            {"skill": "house-style", "plugin": None, "found_in": "global skills",
+             "path": "skills/house-style/SKILL.md"},
         ])
         # A SKILL.md elsewhere is a file read, not a skill: in an ordinary
-        # folder, nested a level too deep, outside the workspace, or relative.
+        # folder, nested a level too deep, or outside the folders the request names.
         self.assertEqual(activity["other_skill_files"], [
-            {"path": str(ordinary)}, {"path": str(nested)}, {"path": None}, {"path": None}])
-        # Skills of one name are told apart by path, plugin, or folder.
+            {"found_in": "workspace", "path": "docs/SKILL.md"},
+            {"found_in": "added folder 1", "path": ".agents/skills/group/deeper/SKILL.md"},
+            {"found_in": None, "path": None}])
+        # Skills of one name are told apart by the folder's role and the path.
         for shown in (
-            f"note-checker ({standalone})", f"note-checker from plugin quill ({plugin})",
-            "team-style (in a parent folder up to the repository root)",
-            "note-checker from plugin proof (in ~/.gemini/config)",
-            "house-style (in ~/.gemini/antigravity-cli/skills)",
-            "house-style (in ~/.gemini/skills)",
-            "It also shows read_file reads of a SKILL.md outside the skill folders that this "
-            f"helper recognizes, not counted as skills: {ordinary}, {nested}, 2 files outside "
-            "the working and added folders.",
+            "note-checker (added folder 1: .agents/skills/note-checker/SKILL.md)",
+            "note-checker from plugin quill (added folder 1: "
+            ".agents/plugins/quill/skills/note-checker/SKILL.md)",
+            "team-style (workspace repository: .agents/skills/team-style/SKILL.md)",
+            "note-checker from plugin proof (global skills: "
+            "config/plugins/proof/skills/note-checker/SKILL.md)",
+            "house-style (global skills: antigravity-cli/skills/house-style/SKILL.md)",
+            "house-style (global skills: skills/house-style/SKILL.md)",
+            "It also shows completed read_file reads of a SKILL.md outside the skill folders "
+            "that this helper recognizes, not counted as skills: docs/SKILL.md (workspace), "
+            ".agents/skills/group/deeper/SKILL.md (added folder 1), 1 file outside the "
+            "working and added folders that this request names.",
         ):
             with self.subTest(shown=shown):
                 self.assertIn(shown, activity["statement"])
@@ -799,13 +920,68 @@ class ConsumerExamples(Caller):
         self.assertIn("The earlier operation's result recorded 1 turn, so turn 2 was made by "
                       "another run.", activity["statement"])
 
+    def test_a_continuation_that_shows_no_new_turn_reports_no_activity(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        first_turn = [(read_file(skill), "DONE"), (mcp_call("docs_docs", "search"), "DONE")]
+        self.script(turn={"stdout": success("Line 3: the date is wrong."),
+                          "transcript": transcript(first_turn)})
+        first = self.request()
+        self.run_helper(first)
+
+        failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
+                   "error": "model request failed", "duration_seconds": 3.0, "num_turns": 1,
+                   "usage": USAGE, "finished_reason": "error"}
+        # The CLI's count stays at the earlier result's, so the transcript's
+        # last turn, with its skill read and connector call, is not this one's.
+        for case, stdout, code, outcome, reason in (
+                ("success", success("Answer."), 0, "lost", "no_worker_turn"),
+                ("error", failure, 3, "failed", "harness_reported_failure")):
+            with self.subTest(case=case):
+                self.script(turn={"stdout": stdout, "exit": code,
+                                  "transcript": transcript(first_turn)})
+                operation = f"next-{case}"
+                result = self.run_helper(self.request(
+                    previous_operation_id=first["operation_id"], operation_id=operation,
+                    message_id=operation, attempt_id=operation))
+                self.assertEqual((result["outcome"], result["reason"]), (outcome, reason), result)
+                activity = result["worker_activity"]
+                self.assertIsNone(activity["loaded_skills"])
+                self.assertIsNone(activity["other_skill_files"])
+                self.assertIsNone(activity["connector_tool_calls"])
+                self.assertIn("The earlier operation's result recorded 1 turn and this run's CLI "
+                              "reported 1, so no turn after the earlier result's count was shown",
+                              activity["statement"])
+                self.assertIn("cannot show whether the worker loaded a skill or called a "
+                              "connector tool", activity["statement"])
+
+    def test_a_continuation_answered_in_another_conversation_names_no_other_run(self):
+        first = self.request()
+        self.run_helper(first)
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        self.script(turn={
+            "stdout": success("Answer.", conversation=OTHER_CONVERSATION, num_turns=3),
+            "transcript": transcript([], [], [(read_file(skill), "DONE")])})
+        result = self.run_helper(self.request(
+            operation_id="next", message_id="next", attempt_id="next-1",
+            previous_operation_id=first["operation_id"]))
+
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "conversation_changed")
+        activity = result["worker_activity"]
+        self.assertEqual([entry["skill"] for entry in activity["loaded_skills"]],
+                         ["release-notes-check"])
+        self.assertIn("turn 3 of the conversation", activity["statement"])
+        # Another conversation's count says nothing about the earlier one's turns.
+        self.assertNotIn("The earlier operation's result recorded", activity["statement"])
+
     def test_a_damaged_step_before_this_turn_leaves_its_report(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
         earlier = transcript([(mcp_call("docs_docs", "search"), "DONE")])
         own = transcript([(read_file(skill), "DONE")])
         # An earlier turn holds a step type not observed, a call without its
-        # result step, and a line that is not JSON.
-        damaged = [earlier[0], {**earlier[3], "type": "PLAN_EXPANSION"}, earlier[1], "{not json"]
+        # result step, a line that is not JSON, and one nested too deeply to parse.
+        damaged = [earlier[0], {**earlier[3], "type": "PLAN_EXPANSION"}, earlier[1], "{not json",
+                   DEEP_JSON]
         self.script(turn={"stdout": success("No factual errors found.", num_turns=2),
                           "transcript": numbered(damaged + own)})
         result = self.run_helper(self.request())
@@ -815,7 +991,7 @@ class ConsumerExamples(Caller):
         activity = result["worker_activity"]
         self.assertEqual(activity["loaded_skills"], [
             {"skill": "release-notes-check", "plugin": None, "found_in": "workspace",
-             "path": str(skill)}])
+             "path": ".agents/skills/release-notes-check/SKILL.md"}])
         self.assertEqual(activity["connector_tool_calls"], [])
         self.assertIn("turn 2 of the conversation", activity["statement"])
 
@@ -826,6 +1002,8 @@ class ConsumerExamples(Caller):
         two_calls[1]["tool_calls"] = [read_file(skill), mcp_call("docs_docs", "search")]
         raw_path = [dict(step) for step in steps]
         raw_path[1]["tool_calls"] = [{"name": "read_file", "args": {"Path": str(skill)}}]
+        deep_path = [dict(step) for step in steps]
+        deep_path[1]["tool_calls"] = [{"name": "read_file", "args": {"Path": DEEP_JSON}}]
         unfinished = steps[:2]
         running = [dict(step) for step in steps]
         running[2]["status"] = "RUNNING"
@@ -851,6 +1029,11 @@ class ConsumerExamples(Caller):
             ("a step without a type", {"transcript": untyped}, unfamiliar),
             ("two calls in one step", {"transcript": two_calls}, unfamiliar),
             ("an argument that is not JSON text", {"transcript": raw_path}, unfamiliar),
+            ("an argument nested too deeply to parse", {"transcript": deep_path}, unfamiliar),
+            ("a SKILL.md read by a relative path",
+             {"transcript": transcript([(read_file(skill), "DONE"),
+                                        (read_file("notes/SKILL.md"), "DONE")])},
+             "a read_file of a SKILL.md by a path that is not absolute"),
             ("a call with no result step", {"transcript": unfinished}, unfamiliar),
             ("a result status not observed", {"transcript": running}, unfamiliar),
             ("more turns than the CLI reported", {"transcript": transcript([], [])}, unfamiliar),
@@ -892,6 +1075,41 @@ class ConsumerExamples(Caller):
         # The part read names only the selected model, but the rest may name another.
         self.assertEqual(result["model_observed"]["labels"], ["Gemini 4 Neon (XHigh)"])
         self.assertIsNone(result["model_observed"]["matches_selection"])
+
+    def test_the_statement_renders_each_list_state(self):
+        helper = load_helper(self)
+        closing = ("The report covers only this turn, so a turn made by another run, including "
+                   "one that was stopped, is not in it.")
+        scope = ("It covers only read_file reads of a SKILL.md and call_mcp_tool calls, not "
+                 "shell commands, file writes, or other tools.")
+        self.assertEqual(
+            helper.activity_statement([], [], [], 2, 1),
+            "In this operation's turn, turn 2 of the conversation, the CLI's conversation "
+            "transcript shows no completed read_file of a SKILL.md in the skill folders that this "
+            "helper recognizes for this request's folders. It shows no call_mcp_tool call. "
+            f"{closing} {scope}")
+        skills = [{"skill": "style-guide", "plugin": None, "found_in": "workspace",
+                   "path": ".agents/skills/style-guide/SKILL.md"},
+                  {"skill": "proof", "plugin": "quill", "found_in": "global skills",
+                   "path": "config/plugins/quill/skills/proof/SKILL.md"}]
+        others = [{"found_in": "added folder 1", "path": "docs/SKILL.md"},
+                  {"found_in": None, "path": None}, {"found_in": None, "path": None}]
+        calls = [{"server": "docs_docs", "tool": "search", "ended": "done"},
+                 {"server": "context7_context7", "tool": "resolve-library-id", "ended": "error"}]
+        self.assertEqual(
+            helper.activity_statement(skills, others, calls, 4, 1),
+            "In this operation's turn, turn 4 of the conversation, the CLI's conversation "
+            "transcript shows the worker completing read_file reads of the SKILL.md of these "
+            "skills: style-guide (workspace: .agents/skills/style-guide/SKILL.md), proof from "
+            "plugin quill (global skills: config/plugins/quill/skills/proof/SKILL.md). It also "
+            "shows completed read_file reads of a SKILL.md outside the skill folders that this "
+            "helper recognizes, not counted as skills: docs/SKILL.md (added folder 1), 2 files "
+            "outside the working and added folders that this request names. It shows these "
+            "call_mcp_tool calls: docs_docs/search (marked done; that a call which runs ends "
+            "this way is assumed, not observed), context7_context7/resolve-library-id (refused "
+            "or failed, with no success seen; it may still have reached the server). "
+            f"{closing} The earlier operation's result recorded 1 turn, so turns 2 to 3 were "
+            f"made by another run. {scope}")
 
     def test_a_result_whose_worker_never_ran_reads_no_transcript(self):
         result = self.run_helper(self.request(effort="max"))
@@ -1510,10 +1728,15 @@ class ProcedureBinding(unittest.TestCase):
             "never says that no skill was loaded or no connector tool was called",
             "agy 1.5.28", "any other version", "only this operation's turn",
             "shell commands", "repeat the added directories",
+            "`workspace repository`", "`global skills`", "relative to",
+            "never an absolute path or a path in the home folder",
+            "that this request names", "only an earlier request added",
+            "by a path that is not absolute", "one entry for each call",
+            "no turn after the count that the earlier operation's result recorded",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)
-        for absent in ("attempted, not made",
+        for absent in ("attempted, not made", "discovery manifest", "two identical entries",
                        "No log line for a skill load or a connector tool call has been observed"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)

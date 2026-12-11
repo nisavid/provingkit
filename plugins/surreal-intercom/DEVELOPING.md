@@ -64,14 +64,19 @@ must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
 run's own; and `worker_activity` must report, for this operation's turn of the
 CLI's conversation transcript only, each skill read in a documented skill
-folder, told apart from a skill of the same name, each other `SKILL.md` read as
-a file read, and each connector tool call, with one that ended in an error as
-refused or failed, never as not made. It must name turns that another run made
-between the earlier result and this turn, say what it looked for and what it
-does not cover, report unknown, never none, for a CLI other than agy 1.5.28 or
-a transcript whose turn is missing, unreadable, or not of the observed form,
-let a damaged step in an earlier turn leave this turn's report, and keep no
-step content and no value that holds the signed-in account. A log longer than
+folder, placed by its folder's role and a path relative to that folder so that
+it is told apart from a skill of the same name with no absolute or home-folder
+path kept, each other `SKILL.md` read as a file read, and each connector tool
+call as its own entry, with one that ended in an error as refused or failed,
+never as not made. It must name turns that another run made between the
+earlier result and this turn, compare turn counts only for a conversation not
+seen to change, say only what it looked for and what it does not cover, and
+report unknown, never none, when the CLI's count shows no turn after the
+earlier result's, for a CLI other than agy 1.5.28, for a `SKILL.md` read by a
+path that is not absolute, and for a transcript whose turn is missing,
+unreadable, or not of the observed form, including one nested too deeply to
+parse. It must let a damaged step in an earlier turn leave this turn's report,
+and keep no step content and no value that holds the signed-in account. A log longer than
 the helper reads must leave `model_observed.matches_selection` unsettled. The
 worker's output and the CLI's error text are kept as the CLI wrote them.
 

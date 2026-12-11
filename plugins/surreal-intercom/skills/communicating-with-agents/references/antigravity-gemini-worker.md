@@ -202,58 +202,77 @@ not subtract one result's token counts from another's.
 
 `worker_activity` reports what the CLI's own conversation transcript shows for
 only this operation's turn. A turn made by another run, including one that was
-stopped, is not in it; when turns came between the count that the earlier
-operation's result recorded and this turn, the `statement` names them as made
-by another run. The helper reads the transcript only of agy 1.5.28, the version it was
-written against, which `written_for_agy` names. For any other version, or when
-the version cannot be read, the result cannot show the activity. Within that
-version, the report looks only for `read_file` reads of a `SKILL.md` and
-`call_mcp_tool` calls. It does not cover shell commands, file writes, or other
-tools, so a report without skills or connector calls says nothing about them.
+stopped, is not in it. When the CLI's count shows no turn after the count that
+the earlier operation's result recorded, in a conversation not seen to change,
+the transcript's last turn is not this operation's, and the result cannot show
+the activity. When turns came between that count and this turn, the
+`statement` names them as made by another run; a continuation answered in a
+different conversation has no count to compare. The helper reads the
+transcript only of agy 1.5.28, the version it was written against, which
+`written_for_agy` names. For any other version, or when the version cannot be
+read, the result cannot show the activity. Within that version, the report
+looks only for completed `read_file` reads of a `SKILL.md` and `call_mcp_tool`
+calls. It does not cover shell commands, file writes, or other tools, so a
+report without skills or connector calls says nothing about them.
 
 `worker_activity.loaded_skills` lists each skill whose `SKILL.md` the worker
-read in a folder where, according to Antigravity's documentation, the CLI looks
-for skills: `.agents/skills/<name>/SKILL.md` or
-`.agents/plugins/<plugin>/skills/<name>/SKILL.md` in the working folder, in an
-added directory, or in a parent of one up to its repository root;
-`skills/<name>/SKILL.md` or `plugins/<plugin>/skills/<name>/SKILL.md` in
-`~/.gemini/config`; and `<name>/SKILL.md` in `~/.gemini/antigravity-cli/skills/`
-or `~/.gemini/skills/`. Each entry gives `skill`, the name of the skill's folder;
-`plugin`, the name of the plugin's folder or `null`; `found_in`, which is
-`workspace`, `repository` for a parent folder, `personal` for
-`~/.gemini/config`, `cli` for `~/.gemini/antigravity-cli/skills/`, or `gemini`
-for `~/.gemini/skills/`; and `path`, which is `null` unless the file lies in the
-working folder or an added directory. Two skills of one name differ in `path`,
-`plugin`, or `found_in`, except two in different parent folders of the same
-workspace folder, which appear as two identical entries. Antigravity names a
-plugin's skill `<plugin>:<skill>`, and the plugin's name may differ from its
-folder's. A skill that Antigravity only listed is not a loaded skill.
-`worker_activity.other_skill_files` lists each other `SKILL.md` that the worker
-read, such as one in an ordinary folder, one nested too deep, or one that a
-discovery manifest names, by its `path` on the same terms. These are file
-reads, not counted as skills.
+read to completion, by an absolute path, in a folder where, according to
+Antigravity's documentation, the CLI looks for skills:
+`.agents/skills/<name>/SKILL.md` or
+`.agents/plugins/<plugin>/skills/<name>/SKILL.md` in the working folder, in a
+directory that this request adds, or in a parent of one up to its repository
+root, the folder that holds `.git`; `skills/<name>/SKILL.md` or
+`plugins/<plugin>/skills/<name>/SKILL.md` in `~/.gemini/config`; and
+`<name>/SKILL.md` in `~/.gemini/antigravity-cli/skills/` or
+`~/.gemini/skills/`. A read that ended in an error is not a load. Each entry
+gives `skill`, the name of the skill's folder; `plugin`, the name of the
+plugin's folder or `null`; `found_in`, the role of the folder that holds it;
+and `path`, the file's path relative to that folder. `found_in` is `workspace`
+for the working folder; `added folder N` for the Nth directory in this
+request's `additional_directories`; `workspace repository` or
+`added folder N repository` for the repository root of that folder, when the
+skill lies in a parent of it; and `global skills` for `~/.gemini`.
+A place is kept only this way, never an absolute path or a path in the home
+folder, so two skills of one name differ in `found_in`, `path`, or `plugin`.
+They can match only where the names that tell them apart hold an email
+address and are withheld. Antigravity names a plugin's skill
+`<plugin>:<skill>`, and the plugin's name may differ from its folder's. A
+skill that Antigravity only listed is not a loaded skill.
 
-`worker_activity.connector_tool_calls` lists each connector (MCP) tool call as
-`server`, `tool`, and `ended`. `ended` is `error` when the CLI marked the call's
+`worker_activity.other_skill_files` lists each other file named `SKILL.md`
+that the worker read to completion by an absolute path, such as one in an
+ordinary folder or one nested too deep. These are file reads, not counted as
+skills. Each entry gives `found_in`, `workspace` or `added folder N` for the
+folder that holds the file, and `path`, relative to that folder; both are
+`null` for a file outside the working and added folders that this request
+names.
+
+`worker_activity.connector_tool_calls` lists each connector (MCP) tool call in
+this turn as `server`, `tool`, and `ended`, one entry for each call, so a call
+made twice appears twice. `ended` is `error` when the CLI marked the call's
 result as an error: the call was refused or failed, no success was seen, and it
 may still have reached the server. It is `done` when the CLI marked the result
 done; that a call which runs ends this way is assumed, not observed, because no
 observed run has completed one. The `statement` says all of this in words.
+When it finds no skill, it names only what it checked: completed `read_file`
+reads of a `SKILL.md` in the skill folders that the helper recognizes for this
+request's folders.
 
 The transcript is the CLI's internal format, not a stable interface. When it is
 missing, cannot be read in full within the helper's 64 MiB limit, or this turn
-does not have the form that the helper reads, the three lists are `null` and
-the statement says that the result cannot show whether the worker loaded a
-skill or called a connector tool; a result that read no transcript says so too.
-A damaged step in an earlier turn does not prevent the report, as long as the
+does not have the form that the helper reads or shows a `read_file` of a
+`SKILL.md` by a path that is not absolute, the three lists are `null` and the
+statement says that the result cannot show whether the worker loaded a skill or
+called a connector tool; a result that read no transcript says so too. A
+damaged step in an earlier turn does not prevent the report, as long as the
 turns that the helper finds match the CLI's count. Without a transcript of that
 form, the result never says that no skill was loaded or no connector tool was
 called; judge that from the worker's response and its effects. The helper keeps
 nothing else from the transcript, no task, response, tool output, or argument
-beyond a `SKILL.md` path, and it replaces any name that holds an email address
-with `<withheld>`. Only the log and the transcript are filtered: the worker's
-standard output and standard error, and the CLI's error text in `harness`, are
-kept and reported as the CLI wrote them.
+beyond a `SKILL.md` path kept as described above, and it replaces any name that
+holds an email address with `<withheld>`. Only the log and the transcript are
+filtered: the worker's standard output and standard error, and the CLI's error
+text in `harness`, are kept and reported as the CLI wrote them.
 
 A wait that ran out and a lost worker are not proof that the worker did
 nothing. The helper never resends a task on its own, and neither does the
@@ -271,9 +290,10 @@ other conversation. A continuation sends only its own payload and does not
 discharge the earlier task's obligations. It also passes only the directories
 that its own request names. Whether Antigravity keeps a directory added in an
 earlier turn is not established, so repeat the added directories in each
-continuation whose task needs their skills; the activity report keeps a path
-only within the directories that the continuation's own request names. It completes only when Antigravity
-reports more turns in the conversation than the earlier result recorded,
+continuation whose task needs their skills. A `SKILL.md` that the worker reads in
+a directory that only an earlier request added is listed in `other_skill_files`
+without its path, not as a skill. The continuation completes only when
+Antigravity reports more turns in the conversation than the earlier result recorded,
 whenever both results record a count; otherwise no new turn is shown, and the
 outcome is `lost`. The count is compared with the named operation's result, so
 name the conversation's latest operation that has a final result: a turn made
