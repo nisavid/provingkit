@@ -201,18 +201,25 @@ Whether `usage` also covers the whole conversation was not established, so do
 not subtract one result's token counts from another's.
 
 `worker_activity` reports what the CLI's own conversation transcript shows for
-only this operation's turn, which the helper takes to be the turn at the CLI's
-count for this run. An earlier turn, including one that another run made or
-that was stopped, is not in it. When the CLI's count shows no turn after the
-count that the earlier operation's result recorded, the transcript's last turn
-is not this operation's, and the result cannot show the activity. When the CLI
-answered in a different conversation, which has no earlier count to show which
-turn is this operation's, the result cannot show it either. When the count is
-more than one past the earlier count, another run made a turn since, and the
-`statement` says that this turn being this operation's is assumed, not shown.
-A count cannot show one case: when another run, such as a killed one, made a
-turn after the named operation and this run added none, that turn is reported
-as this operation's. The helper reads the transcript only of agy 1.5.28, the
+only this operation's turn. The helper takes the transcript's last turn as this
+operation's only when its opening step's time is at or after this run's worker
+start, to the second; otherwise the result cannot show the activity, including
+when the earlier result recorded no count. An earlier turn, including one that
+another run made or that was stopped, is not in it. When this run's CLI
+reports no conversation or no turn for this run, the helper reads no
+transcript. When the CLI's count shows no turn after the count that the earlier
+operation's result recorded, the transcript's last turn is not this
+operation's, and the result cannot show the activity. When the CLI answered in
+a different conversation, which has no earlier count to show which turn is
+this operation's, the result cannot show it either. When the transcript shows
+the last turn opening before this run's worker started, a run that would
+otherwise be `completed` is `lost` with reason `no_worker_turn`. When it does
+not show that the turn before the last opened before this run's worker started,
+more than one turn may have opened after this run's worker started, and the
+result cannot show the activity rather than pick one of them. When the count is
+more than one past the earlier count, the `statement` says that another run
+made at least that many turns since and that this turn opened after this run's
+worker started. The helper reads the transcript only of agy 1.5.28, the
 version it was written against, which `written_for_agy` names. For any other
 version, or when the version cannot be read, the result cannot show the
 activity. Within that version, the report looks only for completed
@@ -237,12 +244,14 @@ for the working folder; `added folder N` for the Nth directory in this
 request's `additional_directories`; `workspace repository` or
 `added folder N repository` for the repository root of that folder, when the
 skill lies in a parent of it; and `global skills` for `~/.gemini`.
-When that folder contains the home folder and the file lies in the home
-folder, the way from the folder into the home folder is kept as one withheld
-value, so the path reads as `<withheld N>/` followed by the file's path within
-the home folder. A place is kept only this way, never as an absolute path or by
-the names of the folders that lead to the home folder, so two skills of one
-name differ in `found_in`, `path`, or `plugin`. Antigravity names a plugin's skill
+`path` is the string `withheld` when that folder is `/` or holds a home
+folder, the run's own included, or when the file lies in another account's
+home folder; the entry then keeps only the folder's role, the skill's name, and
+the plugin's. A home folder is the run's own, from `HOME`, or one that the
+system's user database lists for an account; a listed `/` is not counted,
+since it would hold every path. A place is never kept as an absolute path, so
+two skills of one name differ in `found_in`, `path`, or `plugin`, except where
+their paths are withheld. Antigravity names a plugin's skill
 `<plugin>:<skill>`, and the plugin's name may differ from its folder's. A
 skill that Antigravity only listed is not a loaded skill.
 
@@ -260,8 +269,8 @@ this turn as `server`, `tool`, and `ended`, one entry for each call, so a call
 made twice appears twice. `ended` is `error` when the CLI marked the call's
 result as an error: the call was refused or failed, no success was seen, and it
 may still have reached the server. It is `done` when the CLI marked the result
-done; that a call which runs ends this way is assumed, not observed, because no
-observed run has completed one. The `statement` says all of this in words.
+done, as a call that ran was observed to end. The `statement` says all of this
+in words.
 When it finds no skill, it names only what it checked: completed `read_file`
 reads of a `SKILL.md` in the skill folders that the helper recognizes for this
 request's folders.
@@ -308,8 +317,15 @@ the repository root. The continuation completes only when
 Antigravity reports more turns in the conversation than the earlier result recorded,
 whenever both results record a count; otherwise no new turn is shown, and the
 outcome is `lost`. The count is compared with the named operation's result, so
-name the conversation's latest operation that has a final result: a turn made
-after that operation, including one made by a killed run, also counts as new.
+name the conversation's latest operation that has a final result. A turn that
+another run, such as a killed one, made after that operation counts as new
+only when the transcript cannot show when its last turn opened; when the
+transcript shows that turn opening before this run's worker started, the
+outcome is `lost` with reason `no_worker_turn`. Run the continuations of one
+conversation one at a time: start one only after the conversation's latest
+operation has a final result and no worker of it may still be running. The
+helper takes no lock for this, and two runs in one conversation at once are not
+told apart by their outcomes.
 If Antigravity answers in a different conversation, the outcome is `lost`, with
 `continuity` set to `different`. When the earlier outcome was uncertain, its
 mailbox attempt stays uncertain after a continuation; close it with the mailbox
@@ -414,14 +430,20 @@ changed CLI changes one place; the result reports the installed version.
   line, each a step with `step_index`, counted from 0, `type`, and `status`.
   Each turn opens with one `USER_INPUT` step; the other observed types are
   `PLANNER_RESPONSE`, `SYSTEM_MESSAGE`, and `GENERIC`, and the observed statuses
-  are `DONE` and `ERROR`. A `PLANNER_RESPONSE` step can carry `tool_calls`,
-  observed with one call each, as a `name` and `args` whose values are JSON
-  text, and the `GENERIC` step after it holds the call's status. A file read is
+  are `DONE` and `ERROR`. Each `USER_INPUT` step carried `created_at`, in
+  fresh-conversation turns and in a continuation's turn; its full form and the
+  clock it follows were not observed. The helper reads it as an ISO 8601 time
+  with an offset, at whole seconds in UTC; one that is missing, not text,
+  without an offset, or not such a time cannot be read. A `PLANNER_RESPONSE`
+  step can carry `tool_calls`, observed with one call each, as a `name` and
+  `args` whose values are JSON text, and the `GENERIC` step after it holds the
+  call's status. A file read is
   `read_file` with its `Path`, and a connector call is `call_mcp_tool` with
   `ServerName` and `ToolName`. A connector call that Antigravity refused ended
-  `ERROR`, with an error saying that the tool is not enabled for the server.
-  That a connector call which runs ends `DONE` is assumed, not observed: no
-  observed run has completed one.
+  `ERROR`, with an error saying that the tool is not enabled for the server. A
+  call that ran, to a connector configured directly rather than through a
+  plugin, ended `DONE`; the worker then read the CLI's saved output of that
+  step, a file read that is not a skill load.
 - Antigravity's documentation, not this procedure's observations, names the
   folders where the CLI looks for skills, one level deep, and says that it
   reads the `.agents` folder of each workspace folder and of each parent up to

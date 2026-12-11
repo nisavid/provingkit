@@ -78,23 +78,45 @@ def mcp_call(server, tool):
                      "ServerName": json.dumps(server), "ToolName": json.dumps(tool)}}
 
 
-def transcript(*turns):
-    """The steps of a conversation; each turn lists (tool call, its result's status)."""
+# When a turn opened: a fixed time before any run in these examples, or a time
+# that the stand-in stamps a whole number of seconds after the second in which
+# the helper started it, read from the helper's worker record.
+BEFORE_START = "2026-12-10T20:42:01Z"
+
+
+def since_start(seconds):
+    return {"since_start": seconds}
+
+
+MISSING = object()
+
+
+def transcript(*turns, opened=None):
+    """The steps of a conversation; each turn lists (tool call, its result's status).
+
+    opened gives each turn's opening time; by default every turn but the last
+    opened before the run started, and the last in the second it started.
+    MISSING leaves the time out.
+    """
+    if opened is None:
+        opened = [BEFORE_START] * (len(turns) - 1) + [since_start(0)]
     steps = []
 
-    def add(kind, **fields):
-        steps.append({"step_index": len(steps), "source": "MODEL", "type": kind,
-                      "status": "DONE", "created_at": "2026-12-10T20:42:01Z", **fields})
+    def add(kind, when, **fields):
+        step = {"step_index": len(steps), "source": "MODEL", "type": kind, "status": "DONE"}
+        if when is not MISSING:
+            step["created_at"] = when
+        steps.append({**step, **fields})
 
-    for calls in turns:
-        add("USER_INPUT", source="USER_EXPLICIT", truncated_fields=["content"],
+    for calls, when in zip(turns, opened):
+        add("USER_INPUT", when, source="USER_EXPLICIT", truncated_fields=["content"],
             content=f"<USER_REQUEST>\nReview the synthetic notes for {ACCOUNT}.\n</USER_REQUEST>")
         for call, status in calls:
-            add("PLANNER_RESPONSE", model="gemini-4-neon-xhigh",
+            add("PLANNER_RESPONSE", when, model="gemini-4-neon-xhigh",
                 thinking="Synthetic reasoning.", tool_calls=[call])
-            add("GENERIC", status=status, content="Synthetic tool output.",
+            add("GENERIC", when, status=status, content="Synthetic tool output.",
                 **({"error": "synthetic refusal"} if status == "ERROR" else {}))
-        add("PLANNER_RESPONSE", model="gemini-4-neon-xhigh", content="Synthetic answer.")
+        add("PLANNER_RESPONSE", when, model="gemini-4-neon-xhigh", content="Synthetic answer.")
     return steps
 
 
@@ -111,9 +133,37 @@ def numbered(steps):
 # scripts each answer, and every invocation is appended to a calls file with
 # the umask it ran under.
 STAND_IN = r'''
-import json, os, signal, sys, time
+import datetime, json, os, signal, sys, time
 
 scenario = json.load(open(os.environ["FAKE_AGY_SCENARIO"]))
+
+
+def run_start():
+    """When the helper started this worker, from its worker record."""
+    root, deadline = os.environ["FAKE_AGY_ROOT"], time.monotonic() + 20
+    while time.monotonic() < deadline:
+        for name in os.listdir(root):
+            try:
+                with open(os.path.join(root, name, "worker.json")) as handle:
+                    record = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            if record.get("process_group") == os.getpid():
+                return datetime.datetime.fromisoformat(record["started_at"])
+        time.sleep(0.02)
+    sys.exit(4)
+
+
+def stamped(step):
+    """A step whose opening time is given relative to the run start, stamped."""
+    when = step.get("created_at") if isinstance(step, dict) else None
+    if not (isinstance(when, dict) and "since_start" in when):
+        return step
+    moment = (run_start().replace(microsecond=0)
+              + datetime.timedelta(seconds=when["since_start"]))
+    return {**step, "created_at": moment.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
 argv = sys.argv[1:]
 mask = os.umask(0)
 os.umask(mask)
@@ -167,7 +217,7 @@ if "transcript" in turn:
                           conversation, ".system_generated", "logs")
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "transcript.jsonl"), "w") as steps:
-        for step in turn["transcript"]:
+        for step in map(stamped, turn["transcript"]):
             steps.write((step if isinstance(step, str) else json.dumps(step)) + "\n")
 if turn.get("sign_out"):
     open(os.environ["FAKE_AGY_CALLS"] + ".signed-out", "w").close()
@@ -254,7 +304,8 @@ class Caller(unittest.TestCase):
         self.calls_path = self.base / "calls.jsonl"
         self.env = {**os.environ, "PATH": f"{stand_in_dir}{os.pathsep}{os.environ['PATH']}",
                     "FAKE_AGY_SCENARIO": str(self.scenario_path),
-                    "FAKE_AGY_CALLS": str(self.calls_path), "TMPDIR": str(self.base / "tmp"),
+                    "FAKE_AGY_CALLS": str(self.calls_path), "FAKE_AGY_ROOT": str(self.root),
+                    "TMPDIR": str(self.base / "tmp"),
                     "HOME": str(self.home), "FAKE_AGY_OPERATOR_SETTING": "kept"}
         self.script(turn={"stdout": success("No factual errors found.")})
 
@@ -679,11 +730,11 @@ class ConsumerExamples(Caller):
                 ".agents/skills/release-notes-check/SKILL.md), style-guide (workspace: "
                 ".agents/skills/style-guide/SKILL.md), house-style (global skills: "
                 "antigravity-cli/skills/house-style/SKILL.md). It shows these call_mcp_tool "
-                "calls: docs_docs/search (marked done; that a call which runs ends this way is "
-                "assumed, not observed), context7_context7/resolve-library-id (refused or "
+                "calls: docs_docs/search (marked done, as an observed call that ran ended), "
+                "context7_context7/resolve-library-id (refused or "
                 "failed, with no success seen; it may still have reached the server), "
-                "<withheld 1>/read (marked done; that a call which runs ends this way is "
-                "assumed, not observed). The report covers only this turn, so an earlier turn, "
+                "<withheld 1>/read (marked done, as an observed call that ran ended). The "
+                "report covers only this turn, so an earlier turn, "
                 "including one that another run made or that was stopped, is not in it. It "
                 "covers only read_file reads of a SKILL.md and call_mcp_tool calls, not shell "
                 "commands, file writes, or other tools."),
@@ -794,7 +845,27 @@ class ConsumerExamples(Caller):
         self.assertEqual(activity["connector_tool_calls"], [done, done, error, error])
         self.assertEqual(activity["statement"].count("it may still have reached the server"), 2)
         self.assertEqual(activity["statement"].count(
-            "that a call which runs ends this way is assumed, not observed"), 2)
+            "marked done, as an observed call that ran ended"), 2)
+        self.assertNotIn("assumed", activity["statement"])
+
+    def test_a_connector_call_that_ran_and_the_read_of_its_saved_output(self):
+        # The shape a live run showed: a connector call that ran, marked done,
+        # then the worker reading the CLI's saved output of that step.
+        saved = (self.home / ".gemini/antigravity-cli/brain" / NEW_CONVERSATION
+                 / ".system_generated/steps/1/output.txt")
+        self.script(turn={"stdout": success("Requests"),
+                          "transcript": transcript([(mcp_call("docs_docs", "search"), "DONE"),
+                                                    (read_file(saved), "DONE")])})
+        result = self.run_helper(self.request())
+
+        self.assert_completed(result, response="Requests", conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        self.assertEqual(activity["connector_tool_calls"],
+                         [{"server": "docs_docs", "tool": "search", "ended": "done"}])
+        # Reading its own saved tool output is a file read, never a skill load.
+        self.assertEqual((activity["loaded_skills"], activity["other_skill_files"]), ([], []))
+        self.assertIn("It shows these call_mcp_tool calls: docs_docs/search (marked done, as "
+                      "an observed call that ran ended).", activity["statement"])
 
     def test_same_name_skills_in_parents_of_two_folders_are_two_entries(self):
         # The workspace and the added folder lie in two repositories, and a
@@ -858,14 +929,43 @@ class ConsumerExamples(Caller):
             with self.subTest(address=address):
                 self.assertNotIn(address, json.dumps(result))
 
-    def test_the_way_into_the_home_folder_is_withheld(self):
-        # An added folder that contains the home folder.
+    def test_a_path_from_the_root_folder_is_withheld(self):
+        skill = "/.agents/skills/root-notes/SKILL.md"
+        own = self.home / ".gemini/antigravity-cli/skills/house-style/SKILL.md"
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(skill), "DONE"),
+                                                    (read_file("/srv/notes/SKILL.md"), "DONE"),
+                                                    (read_file(own), "DONE")])})
+        result = self.run_helper(self.request(workspace="/"))
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        # The role and the skill's name stay; the path from "/" does not.
+        self.assertEqual(activity["loaded_skills"], [
+            {"skill": "root-notes", "plugin": None, "found_in": "workspace", "path": "withheld"},
+            {"skill": "house-style", "plugin": None, "found_in": "global skills",
+             "path": "antigravity-cli/skills/house-style/SKILL.md"}])
+        self.assertEqual(activity["other_skill_files"],
+                         [{"found_in": "workspace", "path": "withheld"}])
+        self.assertIn("root-notes (workspace: withheld)", activity["statement"])
+        self.assertNotIn("srv/notes", json.dumps(activity))
+
+    def test_a_path_from_a_folder_that_holds_a_home_folder_is_withheld(self):
+        # An added folder that holds the run's own home folder: a path from it
+        # is withheld whether or not it runs into the home folder.
+        team = self.base / ".agents/skills/team-notes/SKILL.md"
         notes = self.home / "notes/SKILL.md"
         self.script(turn={"stdout": success("No factual errors found."),
-                          "transcript": transcript([(read_file(notes), "DONE")])})
+                          "transcript": transcript([(read_file(team), "DONE"),
+                                                    (read_file(notes), "DONE")])})
         result = self.run_helper(self.request(additional_directories=[str(self.base)]))
-        self.assertEqual(result["worker_activity"]["other_skill_files"],
-                         [{"found_in": "added folder 1", "path": "<withheld 1>/notes/SKILL.md"}])
+        activity = result["worker_activity"]
+        self.assertEqual(activity["loaded_skills"], [
+            {"skill": "team-notes", "plugin": None, "found_in": "added folder 1",
+             "path": "withheld"}])
+        self.assertEqual(activity["other_skill_files"],
+                         [{"found_in": "added folder 1", "path": "withheld"}])
 
         # A repository above the home folder, with the workspace inside the
         # home folder and no repository of its own.
@@ -879,8 +979,36 @@ class ConsumerExamples(Caller):
                                               attempt_id="home-2", workspace=str(work)))
         self.assertEqual(result["worker_activity"]["loaded_skills"], [
             {"skill": "house-notes", "plugin": None, "found_in": "workspace repository",
-             "path": "<withheld 1>/.agents/skills/house-notes/SKILL.md"}])
+             "path": "withheld"}])
         self.assertNotIn(str(self.base), json.dumps(result["worker_activity"]))
+
+    def test_a_path_in_another_accounts_home_folder_is_withheld(self):
+        # The user database lists another account's home folder; the run's own
+        # home folder, and a listed "/", which would hold every path, are not
+        # another account's.
+        other = self.base / "people/other"
+        work = other / "work"
+        work.mkdir(parents=True)
+        accounts = types.SimpleNamespace(
+            getpwuid=lambda uid: types.SimpleNamespace(pw_dir=str(self.home)),
+            getpwall=lambda: [types.SimpleNamespace(pw_dir=path)
+                              for path in (str(self.home), str(other), "/", "relative")])
+        reads = [work / ".agents/skills/their-notes/SKILL.md", other / "notes/SKILL.md",
+                 self.home / "notes/SKILL.md"]
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(path), "DONE") for path in reads])})
+        result = self.in_process(self.request(workspace=str(work),
+                                              additional_directories=[str(other), str(self.home)]),
+                                 pwd=accounts)
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        activity = result["worker_activity"]
+        self.assertEqual(activity["loaded_skills"], [
+            {"skill": "their-notes", "plugin": None, "found_in": "workspace", "path": "withheld"}])
+        self.assertEqual(activity["other_skill_files"], [
+            {"found_in": "added folder 1", "path": "withheld"},
+            {"found_in": "added folder 2", "path": "notes/SKILL.md"}])
 
     def test_a_relative_read_that_ended_in_an_error_leaves_the_report(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
@@ -896,8 +1024,10 @@ class ConsumerExamples(Caller):
              "path": ".agents/skills/release-notes-check/SKILL.md"}])
 
     def test_a_continuation_places_reads_only_by_the_folders_it_names(self):
-        (self.base / ".git").mkdir()
-        nested, team = self.workspace / "drafts", self.base / "team"
+        # A repository that holds no home folder, so its paths are kept.
+        repository = self.base / "repository"
+        (repository / ".git").mkdir(parents=True)
+        nested, team = self.workspace / "drafts", repository / "team"
         work = team / "work"
         for folder in (nested, work):
             folder.mkdir(parents=True)
@@ -930,25 +1060,29 @@ class ConsumerExamples(Caller):
                 self.assertEqual(result["worker_activity"][listed], [entry])
 
     def test_a_skill_counts_only_where_the_cli_looks_for_skills(self):
-        # The workspace lies in a repository, so the CLI also reads the
-        # .agents folder at the repository root.
-        (self.base / ".git").mkdir()
+        # The workspace lies in a repository, which holds no home folder, so
+        # the CLI also reads the .agents folder at the repository root.
+        repository = self.base / "repository"
+        (repository / ".git").mkdir(parents=True)
+        work = repository / "work"
+        work.mkdir()
         added = self.base / "skills-a"
         added.mkdir()
         standalone = added / ".agents/skills/note-checker/SKILL.md"
         plugin = added / ".agents/plugins/quill/skills/note-checker/SKILL.md"
-        team = self.base / ".agents/skills/team-style/SKILL.md"
+        team = repository / ".agents/skills/team-style/SKILL.md"
         personal = self.home / ".gemini/config/plugins/proof/skills/note-checker/SKILL.md"
         cli_own = self.home / ".gemini/antigravity-cli/skills/house-style/SKILL.md"
         gemini_own = self.home / ".gemini/skills/house-style/SKILL.md"
-        ordinary = self.workspace / "docs/SKILL.md"
+        ordinary = work / "docs/SKILL.md"
         nested = added / ".agents/skills/group/deeper/SKILL.md"
         stray = self.base / "elsewhere/.agents/skills/stray/SKILL.md"
         reads = [standalone, plugin, team, personal, cli_own, gemini_own, ordinary, nested,
                  stray]
         self.script(turn={"stdout": success("No factual errors found."),
                           "transcript": transcript([(read_file(path), "DONE") for path in reads])})
-        result = self.run_helper(self.request(additional_directories=[str(added)]))
+        result = self.run_helper(self.request(workspace=str(work),
+                                              additional_directories=[str(added)]))
 
         self.assert_completed(result, response="No factual errors found.",
                               conversation_id=NEW_CONVERSATION)
@@ -999,10 +1133,11 @@ class ConsumerExamples(Caller):
         first = self.request()
         self.run_helper(first)
 
-        # A run that was stopped made the second turn; this operation makes the third.
+        # Runs that were stopped made the second and third turns, both opened
+        # before this run started; this operation makes the fourth.
         other_turn = [(mcp_call("docs_docs", "search"), "DONE"), (read_file(skill), "DONE")]
-        self.script(turn={"stdout": success("The correct date is 1969.", num_turns=3),
-                          "transcript": transcript(first_turn, other_turn, [])})
+        self.script(turn={"stdout": success("The correct date is 1969.", num_turns=4),
+                          "transcript": transcript(first_turn, other_turn, other_turn, [])})
         result = self.run_helper(self.request(
             operation_id="review-notes-2", message_id="review-notes-2",
             attempt_id="review-notes-2-attempt-1", payload="What is the correct date?",
@@ -1012,10 +1147,180 @@ class ConsumerExamples(Caller):
                               conversation_id=NEW_CONVERSATION)
         activity = result["worker_activity"]
         self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
-        self.assertIn("turn 3 of the conversation", activity["statement"])
+        self.assertIn("turn 4 of the conversation", activity["statement"])
         self.assertIn("The earlier operation's result recorded 1 turn, so another run made at "
-                      "least 1 turn since; that turn 3 is this operation's is assumed, not "
-                      "shown.", activity["statement"])
+                      "least 2 turns since; turn 4 opened after this run's worker started.",
+                      activity["statement"])
+        self.assertNotIn("assumed", activity["statement"])
+
+    def assert_unknown_activity(self, result, reason):
+        activity = result["worker_activity"]
+        self.assertIsNone(activity["loaded_skills"])
+        self.assertIsNone(activity["other_skill_files"])
+        self.assertIsNone(activity["connector_tool_calls"])
+        self.assertIn(reason, activity["statement"])
+        self.assertIn("cannot show whether the worker loaded a skill or called a connector tool",
+                      activity["statement"])
+
+    def continue_after(self, first, operation, stdout, steps, code=0):
+        self.script(turn={"stdout": stdout, "exit": code, "transcript": steps})
+        return self.run_helper(self.request(
+            previous_operation_id=first["operation_id"], operation_id=operation,
+            message_id=operation, attempt_id=operation))
+
+    def test_a_turn_that_opened_before_this_run_started_is_not_its_own(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        earlier = [[], [], [], [(read_file(skill), "DONE")]]
+        self.script(turn={"stdout": success("Line 3: the date is wrong.", num_turns=4),
+                          "transcript": transcript(*earlier)})
+        first = self.request()
+        self.assert_completed(self.run_helper(first), response="Line 3: the date is wrong.",
+                              conversation_id=NEW_CONVERSATION)
+
+        # The count is one past the earlier result's, but the last turn, with
+        # its connector call, opened a second before this run's worker started:
+        # another run made it, and this run added none.
+        steps = transcript(*earlier, [(mcp_call("docs_docs", "search"), "DONE")],
+                           opened=[BEFORE_START] * 4 + [since_start(-1)])
+        failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
+                   "error": "model request failed", "duration_seconds": 3.0, "num_turns": 5,
+                   "usage": USAGE, "finished_reason": "error"}
+        before = "shows its last turn opening before this run's worker started"
+        for case, stdout, code, outcome, reason in (
+                ("success", success("Answer.", num_turns=5), 0, "lost", "no_worker_turn"),
+                ("error", failure, 3, "failed", "harness_reported_failure")):
+            with self.subTest(case=case):
+                operation = f"before-{case}"
+                result = self.continue_after(first, operation, stdout, steps, code)
+                self.assertEqual((result["outcome"], result["reason"]), (outcome, reason), result)
+                self.assertEqual(result["task_sent"], "possibly")
+                self.assert_unknown_activity(result, before)
+                self.assertNotIn("docs_docs", result["worker_activity"]["statement"])
+                self.assertEqual(self.attempt(operation)["state"], "unknown")
+                self.assertNotIn("completed", self.observations(operation))
+
+    def test_an_earlier_result_without_a_count_binds_the_turn_by_its_opening_time(self):
+        self.script(turn={"stdout": success("Line 3: the date is wrong.", num_turns=None),
+                          "transcript": transcript([])})
+        first = self.request()
+        self.assertEqual(self.run_helper(first)["conversation_id"], NEW_CONVERSATION)
+
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        own = [(read_file(skill), "DONE")]
+        before = self.continue_after(
+            first, "no-count-before", success("Answer.", num_turns=2),
+            transcript([], own, opened=[BEFORE_START, since_start(-1)]))
+        self.assertEqual((before["outcome"], before["reason"]), ("lost", "no_worker_turn"))
+        self.assert_unknown_activity(
+            before, "shows its last turn opening before this run's worker started")
+
+        at = self.continue_after(first, "no-count-at", success("Answer.", num_turns=2),
+                                 transcript([], own))
+        self.assert_completed(at, response="Answer.", conversation_id=NEW_CONVERSATION)
+        self.assertEqual(at["worker_activity"]["loaded_skills"], [
+            {"skill": "release-notes-check", "plugin": None, "found_in": "workspace",
+             "path": ".agents/skills/release-notes-check/SKILL.md"}])
+        self.assertNotIn("earlier operation's result", at["worker_activity"]["statement"])
+
+    def test_a_new_conversation_whose_turn_opened_before_the_run_is_lost(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(skill), "DONE")],
+                                                   opened=[BEFORE_START])})
+        request = self.request()
+        result = self.run_helper(request)
+
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "no_worker_turn")
+        self.assert_unknown_activity(
+            result, "shows its last turn opening before this run's worker started")
+        self.assertNotIn("completed", self.observations(request["message_id"]))
+
+    def test_a_turn_whose_opening_time_cannot_be_read_reports_unknown(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        # A time without an offset is unreadable even when, read as UTC, it
+        # would fall after the start.
+        for case, when in (("missing", MISSING), ("not text", 1765399321),
+                           ("no offset", "2999-01-01T00:00:00"), ("not a time", "yesterday")):
+            with self.subTest(case=case):
+                self.script(turn={"stdout": success("No factual errors found."),
+                                  "transcript": transcript([(read_file(skill), "DONE")],
+                                                           opened=[when])})
+                operation = "opening-" + case.replace(" ", "-")
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation))
+                # The outcome is as the count gives it.
+                self.assert_completed(result, response="No factual errors found.",
+                                      conversation_id=NEW_CONVERSATION)
+                self.assert_unknown_activity(
+                    result, "does not show when its last turn opened, so it cannot show which "
+                            "turn is this operation's")
+
+    def test_the_opening_time_is_compared_to_the_second(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        started = "2026-12-10T20:42:02.905+00:00"
+        for case, when, reported in (
+                ("same second", "2026-12-10T20:42:02Z", True),
+                ("nine-digit fraction", "2026-12-10T20:42:02.123456789Z", True),
+                ("written offset", "2026-12-10T20:42:02+00:00", True),
+                ("another offset", "2026-12-10T21:42:02+01:00", True),
+                ("previous second", "2026-12-10T20:42:01.999999999Z", False)):
+            with self.subTest(case=case):
+                self.script(turn={"stdout": success("No factual errors found."),
+                                  "transcript": transcript([(read_file(skill), "DONE")],
+                                                           opened=[when])})
+                operation = "second-" + case.replace(" ", "-")
+                result = self.in_process(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation),
+                    now=lambda: started)
+                self.assertEqual(result["started_at"], started)
+                if reported:
+                    self.assert_completed(result, response="No factual errors found.",
+                                          conversation_id=NEW_CONVERSATION)
+                    self.assertEqual(len(result["worker_activity"]["loaded_skills"]), 1)
+                else:
+                    self.assertEqual((result["outcome"], result["reason"]),
+                                     ("lost", "no_worker_turn"))
+                    self.assert_unknown_activity(
+                        result, "shows its last turn opening before this run's worker started")
+
+    def test_more_than_one_turn_opened_since_the_run_started_reports_unknown(self):
+        first = self.request()
+        self.run_helper(first)
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        other = [(mcp_call("docs_docs", "search"), "DONE")]
+        own = [(read_file(skill), "DONE")]
+        # Another run in the same conversation opened a turn after this run's
+        # worker started, or the turn before the last does not show when it
+        # opened: neither turn is picked.
+        for case, opening in (("after the start", since_start(0)), ("unreadable", MISSING)):
+            with self.subTest(case=case):
+                operation = "crowded-" + case.replace(" ", "-")
+                result = self.continue_after(
+                    first, operation, success("Answer.", num_turns=3),
+                    transcript([], other, own, opened=[BEFORE_START, opening, since_start(0)]))
+                self.assert_completed(result, response="Answer.",
+                                      conversation_id=NEW_CONVERSATION)
+                self.assert_unknown_activity(
+                    result, "does not show that the turn before its last opened before this "
+                            "run's worker started")
+
+    def test_a_continuation_whose_report_names_no_conversation_reads_no_transcript(self):
+        first = self.request()
+        self.run_helper(first)
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        stdout = success("Answer.", num_turns=2)
+        del stdout["conversation_id"]
+        self.script(turn={"stdout": stdout, "transcript_conversation": NEW_CONVERSATION,
+                          "transcript": transcript([], [(read_file(skill), "DONE")])})
+        result = self.run_helper(self.request(
+            previous_operation_id=first["operation_id"], operation_id="unnamed",
+            message_id="unnamed", attempt_id="unnamed"))
+
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "no_worker_turn")
+        self.assertEqual(result["continuity"], "unobserved")
+        self.assert_unknown_activity(result, "read no conversation transcript")
 
     def test_a_continuation_that_shows_no_new_turn_reports_no_activity(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
@@ -1077,7 +1382,7 @@ class ConsumerExamples(Caller):
 
     def test_a_damaged_step_before_this_turn_leaves_its_report(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
-        earlier = transcript([(mcp_call("docs_docs", "search"), "DONE")])
+        earlier = transcript([(mcp_call("docs_docs", "search"), "DONE")], opened=[BEFORE_START])
         own = transcript([(read_file(skill), "DONE")])
         # An earlier turn holds a step type not observed, a call without its
         # result step, a line that is not JSON, and one nested too deeply to parse.
@@ -1206,11 +1511,11 @@ class ConsumerExamples(Caller):
             "shows completed read_file reads of a SKILL.md outside the skill folders that this "
             "helper recognizes, not counted as skills: docs/SKILL.md (added folder 1), 2 files "
             "outside the working and added folders that this request names. It shows these "
-            "call_mcp_tool calls: docs_docs/search (marked done; that a call which runs ends "
-            "this way is assumed, not observed), context7_context7/resolve-library-id (refused "
+            "call_mcp_tool calls: docs_docs/search (marked done, as an observed call that ran "
+            "ended), context7_context7/resolve-library-id (refused "
             "or failed, with no success seen; it may still have reached the server). "
             f"{closing} The earlier operation's result recorded 1 turn, so another run made at "
-            f"least 2 turns since; that turn 4 is this operation's is assumed, not shown. "
+            f"least 2 turns since; turn 4 opened after this run's worker started. "
             f"{scope}")
 
     def test_a_result_whose_worker_never_ran_reads_no_transcript(self):
@@ -1381,6 +1686,17 @@ class Controls(Caller):
         with mock.patch.object(helper, "OUTCOMES", without_refused):
             with self.assertRaises(ValueError):
                 helper.command_refusal("invalid_request", "the request is invalid")
+
+    def test_the_task_travels_first_as_one_print_argument(self):
+        request = self.request()
+        self.run_helper(request)
+        [turn] = self.turns()
+        # One argument, written with "=", carries the whole task, first after
+        # the program's name.
+        self.assertEqual(turn["argv"][0], "--print=" + request["payload"])
+        self.assertEqual([item for item in turn["argv"]
+                          if item == "--print" or item.startswith("--print=")],
+                         [turn["argv"][0]])
 
     def test_a_changed_cli_shape_changes_only_the_adapter_block(self):
         models = [(slug.replace("neon-", "neon@").replace("carbon-", "carbon@"), label)
@@ -1826,29 +2142,37 @@ class ProcedureBinding(unittest.TestCase):
             "`worker_activity.other_skill_files`", "`worker_activity.connector_tool_calls`",
             "`statement`", "`found_in`", "`ended`",
             "`.agents/skills/<name>/SKILL.md`", "conversation transcript",
-            "refused or failed", "no success was seen", "assumed, not observed",
+            "refused or failed", "no success was seen", "as a call that ran was observed to end",
             "never says that no skill was loaded or no connector tool was called",
             "agy 1.5.28", "any other version", "only this operation's turn",
             "shell commands", "repeat the added directories",
             "`workspace repository`", "`global skills`", "relative to",
-            "never as an absolute path or by the names of the folders that lead to the home "
-            "folder",
+            "never kept as an absolute path",
             "that this request names", "only an earlier request added",
             "by a path that is not absolute", "one entry for each call",
             "no turn after the count that the earlier operation's result recorded",
             "numbered within the result so that two different names stay different",
-            "the way from the folder into the home folder is kept as one withheld value",
             "a completed `read_file` of a `SKILL.md` by a path that is not absolute",
             "is placed only by the folders that this request names",
-            "the turn at the CLI's count for this run", "answered in a different conversation",
-            "is assumed, not shown",
+            "answered in a different conversation",
+            "only when its opening step's time is at or after this run's worker start, to "
+            "the second", "including when the earlier result recorded no count",
+            "reports no conversation or no turn for this run, the helper reads no transcript",
+            "more than one turn may have opened after this run's worker started",
+            "one at a time", "takes no lock",
+            "is the string `withheld`", "the run's own included",
+            "lies in another account's home folder", "the system's user database lists",
+            "`created_at`",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)
         for absent in ("attempted, not made", "discovery manifest", "two identical entries",
                        "can match only where", "has no count to compare",
                        "is listed in `other_skill_files` without its path",
-                       "No log line for a skill load or a connector tool call has been observed"):
+                       "No log line for a skill load or a connector tool call has been observed",
+                       "assumed, not observed", "assumed, not shown", "A count cannot show",
+                       "the way from the folder into the home folder", "`<withheld N>/`",
+                       "the turn at the CLI's count for this run"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)
 

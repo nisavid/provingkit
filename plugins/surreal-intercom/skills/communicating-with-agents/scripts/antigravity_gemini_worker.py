@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import selectors
 import shutil
@@ -90,13 +91,17 @@ WITHHELD = "<withheld {number}>"
 # argument values are JSON text, and the GENERIC step after it holds the call's
 # status. A line nested too deeply for the JSON parser reads as not of this
 # form. A skill counts as loaded when the worker read its SKILL.md in a skill
-# folder and that read was DONE. A connector call that ended ERROR was refused
-# or failed and may still have reached the server. That a connector call which
-# runs ends DONE is assumed, not observed: no run has yet completed one.
+# folder and that read was DONE. A connector call that ran, to a connector
+# configured directly, ended DONE; one that ended ERROR was refused or failed
+# and may still have reached the server.
+# Each USER_INPUT step carried created_at, in fresh-conversation turns and in a
+# continuation's turn; its full form and its clock are unobserved. It is read
+# as an ISO 8601 time with an offset, at whole seconds.
 CONVERSATION_SHAPE = re.compile(r"[A-Za-z0-9-]+\Z")
 TRANSCRIPT_PARTS = ("brain", "{conversation}", ".system_generated", "logs", "transcript.jsonl")
 STEP_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE", "GENERIC")
 TURN_STEP, CALL_STEP, CALL_RESULT_STEP = "USER_INPUT", "PLANNER_RESPONSE", "GENERIC"
+TURN_OPENED = "created_at"
 STEP_DONE, STEP_ERROR = "DONE", "ERROR"
 SKILL_READ = ("read_file", "Path")
 SKILL_FILE = "SKILL.md"
@@ -124,6 +129,20 @@ def parse_step(line):
     except (ValueError, RecursionError):
         return None
     return step if isinstance(step, dict) else None
+
+
+def utc_second(value):
+    """An ISO 8601 time with an offset, in UTC with its fraction of a second
+    dropped, or None when it is not text of that form."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            return None
+        return moment.astimezone(datetime.timezone.utc).replace(microsecond=0)
+    except (ValueError, OverflowError):
+        return None
 
 
 def customization_folders(named):
@@ -317,12 +336,12 @@ def transcript_path(app_data, conversation_id):
 def transcript_activity(data, turns):
     """The SKILL.md files read and the connector calls in a transcript's last turn.
 
-    Returns (paths, calls), each call a (server, tool, done) triple, or None
-    when the last turn cannot be bounded or does not have the observed form.
-    The last turn opens at the last step that reads as a USER_INPUT. The steps
-    before it are only counted, so a damaged one there does not matter: the
-    turns found must equal the CLI's own count, so a damaged step cannot hide
-    a turn's opening.
+    Returns (paths, calls, opened), each call a (server, tool, done) triple and
+    opened each turn's opening time from utc_second, or None when the last turn
+    cannot be bounded or does not have the observed form. The last turn opens
+    at the last step that reads as a USER_INPUT. The steps before it are only
+    counted, so a damaged one there does not matter: the turns found must equal
+    the CLI's own count, so a damaged step cannot hide a turn's opening.
     """
     def argument(arguments, name):
         try:
@@ -334,8 +353,11 @@ def transcript_activity(data, turns):
     # Each step is parsed and dropped in turn, so a long transcript is never
     # held as objects.
     lines = [line for line in data.split(b"\n") if line.strip()]
-    openings = [position for position, line in enumerate(lines)
-                if (step := parse_step(line)) is not None and step.get("type") == TURN_STEP]
+    openings, opened = [], []
+    for position, line in enumerate(lines):
+        if (step := parse_step(line)) is not None and step.get("type") == TURN_STEP:
+            openings.append(position)
+            opened.append(utc_second(step.get(TURN_OPENED)))
     if turns < 1 or len(openings) != turns:
         return None
     paths, calls, pending = [], [], None
@@ -362,7 +384,6 @@ def transcript_activity(data, turns):
                 server, tool = (argument(arguments, key) for key in CONNECTOR_CALL[1:])
                 if server is None or tool is None:
                     return None
-                # Unverified: no observed connector call has ended DONE.
                 calls.append((server, tool, step["status"] == STEP_DONE))
         if tool_calls is None:
             continue
@@ -376,7 +397,7 @@ def transcript_activity(data, turns):
         pending = call
     if pending is not None:
         return None
-    return paths, calls
+    return paths, calls, opened
 
 # End of adapter facts.
 
@@ -414,7 +435,7 @@ DETAILS = {
     "helper_interrupted": "The helper was interrupted; the worker was stopped if it had started.",
     "worker_ended_by_signal": "The worker ended by a signal without a result.",
     "result_unreadable": "The worker's result could not be read.",
-    "no_worker_turn": "Antigravity reported success without a new worker turn.",
+    "no_worker_turn": "Antigravity reported success, but no worker turn of this run was shown.",
     "conversation_changed": "Antigravity answered in a different conversation.",
     "unrecognized_finish": "Antigravity reported a finish this helper does not recognize.",
     "unrecognized_status": "Antigravity reported a status this helper does not recognize.",
@@ -931,8 +952,9 @@ def read_log(path):
 
 CANNOT_SHOW = "cannot show whether the worker loaded a skill or called a connector tool"
 WORKSPACE_ROLE, ADDED_ROLE = "workspace", "added folder {number}"
+WITHHELD_PATH = "withheld"
 CALL_ENDINGS = {
-    "done": "marked done; that a call which runs ends this way is assumed, not observed",
+    "done": "marked done, as an observed call that ran ended",
     "error": "refused or failed, with no success seen; it may still have reached the server",
 }
 
@@ -946,6 +968,12 @@ def activity(skills, others, calls, statement):
 def unknown_activity(statement):
     """A worker_activity that shows neither skill loads nor connector calls, and says why."""
     return activity(None, None, None, statement)
+
+
+def reported_turn(result):
+    """Whether this run's report named a conversation and at least one turn."""
+    turns = result["harness"]["num_turns"]
+    return result["continuity"] != "unobserved" and turns is not None and turns >= 1
 
 
 def no_new_turn(result, previous_turns):
@@ -964,9 +992,8 @@ def plural(count, noun):
 def activity_statement(skills, others, calls, turns, earlier):
     """The activity in words: what was looked for and found, and what it does not cover.
 
-    earlier is the earlier operation's turn count, or None. The turn at the
-    CLI's count for this run is taken as this operation's: a count cannot show
-    whether another run made it.
+    earlier is the earlier operation's turn count, or None. It is written only
+    for a last turn that opened after this run's worker started.
     """
     read, call = SKILL_READ[0], CONNECTOR_CALL[0]
     opening = (f"In this operation's turn, turn {turns} of the conversation, the CLI's "
@@ -996,7 +1023,7 @@ def activity_statement(skills, others, calls, turns, earlier):
     if earlier is not None and turns > earlier + 1:
         sentences.append(f"The earlier operation's result recorded {plural(earlier, 'turn')}, "
                          f"so another run made at least {plural(turns - earlier - 1, 'turn')} "
-                         f"since; that turn {turns} is this operation's is assumed, not shown.")
+                         f"since; turn {turns} opened after this run's worker started.")
     sentences.append(f"It covers only {read} reads of a {SKILL_FILE} and {call} calls, not "
                      "shell commands, file writes, or other tools.")
     return " ".join(sentences)
@@ -1005,6 +1032,24 @@ def activity_statement(skills, others, calls, turns, earlier):
 def within(path, folder):
     """Whether a normalized absolute path lies in a folder, judged by its name alone."""
     return os.path.commonpath([path, folder]) == folder
+
+
+def home_folders():
+    """The run's own home folders and every other account's, as two sets.
+
+    A home folder is the run's HOME or one that the system's user database
+    lists for an account; the run's own are HOME and its own account's. A
+    listed "/" is left out, since it would hold every path.
+    """
+    def folders(paths):
+        return {os.path.normpath(path) for path in paths if os.path.isabs(path)}
+
+    try:
+        account = [pwd.getpwuid(os.getuid()).pw_dir]
+    except KeyError:
+        account = []
+    own = folders([os.path.expanduser("~"), *account])
+    return own, folders(entry.pw_dir for entry in pwd.getpwall()) - own - {os.sep}
 
 
 class Withholding:
@@ -1022,50 +1067,81 @@ class Withholding:
         """value with each token that holds an email address withheld."""
         return ACCOUNT_SHAPE.sub(lambda match: self.whole(match.group(0)), value)
 
-    def path(self, path, root, home):
+    def path(self, path, root, homes):
         """A path in root as relative to it, with each name that holds an email
-        address withheld. Where root contains the home folder and the path lies
-        in it, the way from root into the home folder is one withheld value."""
-        parts = []
-        if os.path.isabs(home) and home != root and within(home, root) and within(path, home):
-            parts, root = [self.whole(os.path.relpath(home, root))], home
-        return "/".join(parts + [self(part) for part in os.path.relpath(path, root).split(os.sep)])
+        address withheld; or WITHHELD_PATH when root is "/" or holds a home
+        folder, or the path lies in another account's home folder."""
+        own, others = homes
+        if (root == os.sep or any(home != root and within(home, root) for home in own | others)
+                or any(within(path, home) for home in others)):
+            return WITHHELD_PATH
+        return "/".join(self(part) for part in os.path.relpath(path, root).split(os.sep))
+
+
+def turn_placement(opened, started_at):
+    """Where the transcript places its last turn against this run's worker start,
+    both read in UTC at whole seconds: "unreadable" when the turn's opening time
+    cannot be read, "before" when it opened before the start, "crowded" when
+    the turn before it is not shown to have opened before the start, and "own"."""
+    start = utc_second(started_at)
+    if opened[-1] is None:
+        return "unreadable"
+    if opened[-1] < start:
+        return "before"
+    if len(opened) > 1 and (opened[-2] is None or opened[-2] >= start):
+        return "crowded"
+    return "own"
+
+
+PLACEMENT_STATEMENTS = {
+    "unreadable": ("The CLI's conversation transcript does not show when its last turn opened, "
+                   "so it cannot show which turn is this operation's, and this result {}."),
+    "before": ("The CLI's conversation transcript shows its last turn opening before this "
+               "run's worker started, so that turn is not this operation's, and this result {}."),
+    "crowded": ("The CLI's conversation transcript does not show that the turn before its last "
+                "opened before this run's worker started, so more than one turn may have opened "
+                "since then, and it cannot show which is this operation's; this result {}."),
+}
 
 
 def read_activity(app_data, result, request, previous_turns=None):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
-    It reports unknown, never none, when the CLI answered in a different
-    conversation or its count shows no turn after the earlier operation's, the
-    CLI is not the version the adapter facts were observed with, or the
-    transcript is missing, unreadable, or not of the form they describe. Each
-    place is kept as a folder's role and a path relative to that folder, never
-    as a host or home path.
+    Returns (worker_activity, placement), where placement is turn_placement's
+    answer for a transcript of the observed form, or None. The activity is
+    unknown, never none, when this run's report names no conversation or turn,
+    the CLI answered in a different conversation or its count shows no turn
+    after the earlier operation's, the CLI is not the version the adapter facts
+    were observed with, the transcript is missing, unreadable, or not of the
+    form they describe, or its last turn is not shown to be this run's alone.
+    Each place is kept as a folder's role and a path relative to that folder,
+    or withheld, never as a host or home path.
     """
     hide = Withholding()
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
-    if conversation is None or turns is None or turns < 1:
+    if not reported_turn(result):
         return unknown_activity("The CLI reported no conversation or no turn for this run, "
-                                f"so this result read no conversation transcript and {CANNOT_SHOW}.")
+                                "so this result read no conversation transcript and "
+                                f"{CANNOT_SHOW}."), None
     if result["continuity"] == "different":
         return unknown_activity("The CLI answered in a different conversation, which has no "
                                 "earlier count to show which turn is this operation's, so this "
-                                f"result {CANNOT_SHOW}.")
+                                f"result {CANNOT_SHOW}."), None
     if no_new_turn(result, previous_turns):
         return unknown_activity(f"The earlier operation's result recorded "
                                 f"{plural(previous_turns, 'turn')} and this run's CLI reported "
                                 f"{turns}, so no turn after the earlier result's count was shown "
-                                f"and this result {CANNOT_SHOW}.")
+                                f"and this result {CANNOT_SHOW}."), None
     version = result["agy"]["version"]
     if version != AGY_OBSERVED_VERSION:
         found = f"reported version {hide(version)}" if version else "version could not be read"
         return unknown_activity(f"This run's CLI {found}, and this helper reads only the "
                                 f"conversation transcript of agy {AGY_OBSERVED_VERSION}, so this "
-                                f"result {CANNOT_SHOW}.")
+                                f"result {CANNOT_SHOW}."), None
     if not app_data:
         return unknown_activity("The part of the CLI's log that this helper read does not name "
                                 "its app data folder, so this result found no conversation "
-                                f"transcript and {CANNOT_SHOW}.")
+                                f"transcript and {CANNOT_SHOW}."), None
     path = transcript_path(app_data, conversation)
     data = None
     if path is not None:
@@ -1076,18 +1152,21 @@ def read_activity(app_data, result, request, previous_turns=None):
             pass
     if data is None or len(data) > TRANSCRIPT_READ_LIMIT:
         return unknown_activity("The CLI's conversation transcript could not be found or read "
-                                f"in full, so this result {CANNOT_SHOW}.")
+                                f"in full, so this result {CANNOT_SHOW}."), None
     found = transcript_activity(data, turns)
     if found is None:
         return unknown_activity("The CLI's conversation transcript does not have the form that "
                                 f"this helper reads, written against agy {AGY_OBSERVED_VERSION}, "
-                                f"so this result {CANNOT_SHOW}.")
-    paths, found_calls = found
+                                f"so this result {CANNOT_SHOW}."), None
+    paths, found_calls, opened = found
+    placement = turn_placement(opened, result["started_at"])
+    if placement != "own":
+        return unknown_activity(PLACEMENT_STATEMENTS[placement].format(CANNOT_SHOW)), placement
     if not all(os.path.isabs(path) for path in paths):
         return unknown_activity(f"The CLI's conversation transcript shows a completed "
                                 f"{SKILL_READ[0]} of a {SKILL_FILE} by a path that is not "
                                 "absolute, so this helper cannot tell which folder it came "
-                                f"from, and this result {CANNOT_SHOW}.")
+                                f"from, and this result {CANNOT_SHOW}."), placement
     named = [(role, os.path.normpath(folder)) for role, folder in (
         (WORKSPACE_ROLE, request["workspace"]),
         *((ADDED_ROLE.format(number=number), folder) for number, folder
@@ -1106,16 +1185,17 @@ def read_activity(app_data, result, request, previous_turns=None):
                                       if within(path, folder)), (None, path, None)))
         else:
             found_skills.append((path, *location))
+    homes = home_folders() if found_skills or found_others else None
     # Built in the result's order, so withheld values are numbered as they appear.
     skills = [{"skill": hide(name), "plugin": plugin and hide(plugin), "found_in": role,
-               "path": hide.path(path, root, home)}
+               "path": hide.path(path, root, homes)}
               for path, role, root, plugin, name in found_skills]
-    others = [{"found_in": role, "path": root and hide.path(path, root, home)}
+    others = [{"found_in": role, "path": root and hide.path(path, root, homes)}
               for role, path, root in found_others]
     calls = [{"server": hide(server), "tool": hide(tool), "ended": "done" if done else "error"}
              for server, tool, done in found_calls]
     return activity(skills, others, calls,
-                    activity_statement(skills, others, calls, turns, previous_turns))
+                    activity_statement(skills, others, calls, turns, previous_turns)), placement
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):
@@ -1153,8 +1233,7 @@ def classify(result, report, code, stopped_by, interrupted, previous):
     if finished not in (None, ERROR_FINISH):
         return "lost", "unrecognized_finish"
     if status == SUCCESS_STATUS and code == SUCCESS_EXIT and finished is None:
-        turns = harness["num_turns"]
-        if conversation is None or turns is None or turns < 1:
+        if not reported_turn(result):
             return "lost", "no_worker_turn"
         if result["continuity"] == "different":
             return "lost", "conversation_changed"
@@ -1370,15 +1449,19 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
             result["sign_in"]["after"] = status
             if status == "not_signed_in":
                 outcome, reason = "sign_in_required", "sign_in_lost_during_run"
-        conclude(result, outcome, reason)
-        result["task_sent"] = "yes" if outcome == "completed" else "possibly"
         facts = read_log(log_path)
         kept, labels, mode, app_data = (
             (facts["kept"], facts["labels"], facts["mode"], facts["app_data"]) if facts
             else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
-        result["worker_activity"] = read_activity(app_data, result, request,
-                                                  previous[1] if previous else None)
+        result["worker_activity"], placement = read_activity(
+            app_data, result, request, previous[1] if previous else None)
+        # A turn that the transcript shows opening before this worker started
+        # is not this run's, whatever the count says.
+        if outcome == "completed" and placement == "before":
+            outcome, reason = "lost", "no_worker_turn"
+        conclude(result, outcome, reason)
+        result["task_sent"] = "yes" if outcome == "completed" else "possibly"
         result["model_observed"].update(
             labels=labels,
             # A label naming another model settles the comparison; labels that all

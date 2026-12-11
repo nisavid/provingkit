@@ -62,20 +62,34 @@ folder that cannot be read, must report `task_sent` as `null`. No outcome that
 possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
-run's own; and `worker_activity` must report, for the turn at the CLI's count
-for this run only, each skill read in a documented skill folder, placed by its
+run's own; and the task must travel first, in one `--print=<task>` argument.
+`worker_activity` must report, only for the transcript's last turn and only
+when that turn's opening step's time is at or after this run's worker start,
+to the second, each skill read in a documented skill folder, placed by its
 folder's role and a path relative to that folder so that it is told apart from
-a skill of the same name, with no absolute path kept and the way into the home
-folder withheld, each other `SKILL.md` read as a file read, and each connector
-tool call as its own entry, with one that ended in an error as refused or
-failed, never as not made. It must say when another run made a turn since the
-earlier result and that this turn being this operation's is then assumed, say
-only what it looked for and what it does not cover, and report unknown, never
-none, when the CLI answered in a different conversation or its count shows no
-turn after the earlier result's, for a CLI other than agy 1.5.28, for a
-completed `read_file` of a `SKILL.md` by a path that is not absolute, and for a
-transcript whose turn is missing, unreadable, or not of the observed form,
-including one nested too deeply to parse. It must let a damaged step in an
+a skill of the same name, with no absolute path kept, each other `SKILL.md`
+read as a file read, never a read of the worker's own saved tool output, and
+each connector tool call as its own entry, with one that ended in an error as
+refused or failed, never as not made, and one marked done as a call that ran
+was observed to end. The path must be `withheld` when the folder is `/` or
+holds a home folder, the run's own included, or when the file lies in another
+account's home folder, with one example for each case; a home folder is the
+run's `HOME` or one that the system's user database lists, a listed `/` aside.
+A run whose transcript shows its last turn opening before its worker started,
+for a new conversation or a continuation, including one after an earlier
+result that recorded no count, must be `lost` with `no_worker_turn` when it
+would otherwise complete, and `failed` must stay `failed`. The report must say
+when another run made turns since the earlier result and that this turn opened
+after this run's worker started, say only what it looked for and what it does
+not cover, and report unknown, never none, when this run's report names no
+conversation, when the CLI answered in a different conversation or its count
+shows no turn after the earlier result's, for a CLI other than agy 1.5.28, when
+the last turn's opening time cannot be read or the turn before it is not shown
+to have opened before the start, for a completed `read_file` of a `SKILL.md`
+by a path that is not absolute, and for a transcript whose turn is missing,
+unreadable, or not of the observed form, including one nested too deeply to
+parse. The stand-in stamps each turn's opening relative to the run start it
+reads from the helper's worker record. It must let a damaged step in an
 earlier turn leave this turn's report, number each withheld value within the
 result so that two different names stay different, and keep no step content
 and no value that holds the signed-in account. A log longer than
@@ -88,10 +102,11 @@ stand-in establishes the helper's behavior, not the installed CLI's. A live run
 qualifies only the caller, CLI version, and selection it exercised; a Codex
 caller's part awaits ChatGPT access and has no coverage. The adapter block
 reads the transcript in the step shapes observed with agy 1.5.28, and the
-consumer examples' transcripts copy those shapes with synthetic text. That a
-connector call which runs ends `DONE` is assumed, not observed; when a live run
-completes one, confirm or correct that shape in the adapter block, the
-reference's adapter facts, and the examples together.
+consumer examples' transcripts copy those shapes with synthetic text, including
+a connector call that ran and ended `DONE`, followed by the worker's read of
+its saved output. The full form of a turn's `created_at` and its clock are
+unobserved; when a live run shows them, confirm or correct that reading in the
+adapter block, the reference's adapter facts, and the examples together.
 
 Synthetic coverage for this procedure must distinguish preparation, direct and
 pending creation binding, completed/pending/unknown bootstrap, setup receipt and
