@@ -89,13 +89,17 @@ def parent_descriptor(path, *, for_output=False):
         os.close(descriptor)
 
 
+def read_regular(parent, name):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("input evidence must be a regular file")
+        return stream.read()
+
+
 def regular_bytes(path):
     with parent_descriptor(path) as (parent, name):
-        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("input evidence must be a regular file")
-            return stream.read()
+        return read_regular(parent, name)
 
 
 def write_fresh(output, files):
@@ -112,11 +116,14 @@ def write_fresh(output, files):
             os.close(directory)
 
 
-def output_inventory(output):
-    with parent_descriptor(Path(output) / "unused", for_output=True) as (parent, _):
-        directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+@contextmanager
+def output_directory(output):
+    """Open the output once, so a replacement at its path cannot mix directories."""
+    with parent_descriptor(output, for_output=True) as (parent, name):
+        directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         try:
-            return set(os.listdir(directory))
+            check_output_directory(directory, immediate=True)
+            yield directory
         finally:
             os.close(directory)
 
@@ -379,21 +386,20 @@ def verify_zip(raw, selected):
 
 
 def verify(request, output, record_pin):
-    with parent_descriptor(output, for_output=True):
-        pass
-    raw, selected, root_mode = selected_parent(request)
-    name, expected_zip, expected_sidecar, expected_record = product(request, raw, selected, root_mode)
-    record = regular_bytes(output / "DERIVATIVE.json")
-    if not record_pin or record_pin != sha(record):
-        raise ValueError("derivative record digest differs or is missing")
-    if record != expected_record:
-        raise ValueError("derivative record differs from original parent selection or recipe")
-    archive = regular_bytes(output / name)
-    verify_zip(archive, selected)
-    if archive != expected_zip or regular_bytes(output / (name + ".sha256")) != expected_sidecar:
-        raise ValueError("ZIP digest or sidecar differs")
-    if output_inventory(output) != {name, name + ".sha256", "DERIVATIVE.json"}:
-        raise ValueError("derivative output inventory differs")
+    with output_directory(output) as directory:
+        raw, selected, root_mode = selected_parent(request)
+        name, expected_zip, expected_sidecar, expected_record = product(request, raw, selected, root_mode)
+        record = read_regular(directory, "DERIVATIVE.json")
+        if not record_pin or record_pin != sha(record):
+            raise ValueError("derivative record digest differs or is missing")
+        if record != expected_record:
+            raise ValueError("derivative record differs from original parent selection or recipe")
+        archive = read_regular(directory, name)
+        if archive != expected_zip or read_regular(directory, name + ".sha256") != expected_sidecar:
+            raise ValueError("ZIP digest or sidecar differs")
+        verify_zip(archive, selected)
+        if set(os.listdir(directory)) != {name, name + ".sha256", "DERIVATIVE.json"}:
+            raise ValueError("derivative output inventory differs")
     return {"status": "verified", "scope": "local-derivative-integrity", "record_sha256": sha(record),
             "issuer_exposure": decode(raw["issuer_result"], "issuer result")["exposure"]}
 

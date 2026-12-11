@@ -4,8 +4,10 @@ import hashlib
 import copy
 import io
 import json
+import lzma
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import stat
 import struct
 import subprocess
@@ -670,6 +672,93 @@ class MemberZipContract(unittest.TestCase):
                             if case == "comment":
                                 archive.comment = b"unexpected comment"
                 self.assert_rejected(self.invoke(parent, output, "verify", pin))
+
+    def test_verify_reads_one_output_directory_when_it_is_replaced_during_the_run(self):
+        parent = SyntheticParent(self.base / "parent")
+        output = self.base / "output"
+        result = self.invoke(parent, output)
+        self.assert_success(result)
+        pin = json.loads(result.stdout)["record_sha256"]
+        names = sorted(path.name for path in output.iterdir())
+        zip_name = next(name for name in names if name.endswith(".zip"))
+        replacement = self.base / "replacement"
+        shutil.copytree(output, replacement)
+        replacement.chmod(0o700)
+        with (output / zip_name).open("ab") as stream:
+            stream.write(b"trailing bytes")
+        record_path = replacement / "DERIVATIVE.json"
+        record = json.loads(record_path.read_bytes())
+        record["member_root"]["mode"] = "0777"
+        record_path.write_bytes(encoded(record))
+        for directory in (output, replacement):
+            with self.subTest(alone=directory.name):
+                self.assert_rejected(self.invoke(parent, directory, "verify", pin))
+        hooks = self.base / "hooks"
+        hooks.mkdir()
+        event = self.base / "contender.json"
+        displaced = self.base / "displaced"
+        (hooks / "sitecustomize.py").write_text(textwrap.dedent('''
+            import json
+            import os
+            original_open = os.open
+            names = set(json.loads(os.environ["MEMBER_ZIP_DERIVATIVE_NAMES"]))
+            def open_with_contender(path, flags, mode=0o777, *, dir_fd=None):
+                descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
+                if os.fspath(path) in names and not os.path.exists(os.environ["MEMBER_ZIP_CONTENDER_EVENT"]):
+                    os.rename(os.environ["MEMBER_ZIP_OUTPUT"], os.environ["MEMBER_ZIP_DISPLACED"])
+                    os.rename(os.environ["MEMBER_ZIP_REPLACEMENT"], os.environ["MEMBER_ZIP_OUTPUT"])
+                    with open(os.environ["MEMBER_ZIP_CONTENDER_EVENT"], "x") as stream:
+                        json.dump({"replaced_after_opening": os.fspath(path)}, stream)
+                return descriptor
+            os.open = open_with_contender
+            os.supports_dir_fd = (os.supports_dir_fd - {original_open}) | {open_with_contender}
+        '''))
+        result = subprocess.run([sys.executable, str(CLI), "verify", "--request", str(parent.request_path),
+                                 "--output", str(output), "--record-sha256", pin],
+                                capture_output=True, text=True, timeout=10,
+                                env={**os.environ, "PYTHONPATH": str(hooks), "PYTHONDONTWRITEBYTECODE": "1",
+                                     "MEMBER_ZIP_CONTENDER_EVENT": str(event),
+                                     "MEMBER_ZIP_DERIVATIVE_NAMES": json.dumps(names),
+                                     "MEMBER_ZIP_OUTPUT": str(output), "MEMBER_ZIP_DISPLACED": str(displaced),
+                                     "MEMBER_ZIP_REPLACEMENT": str(replacement)})
+        self.assertTrue(event.exists(), result.stdout + result.stderr)
+        self.assertFalse(replacement.exists())
+        self.assertEqual(sorted(path.name for path in displaced.iterdir()), names)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assert_rejected(result, "ZIP")
+
+    def test_verify_rejects_a_damaged_lzma_entry_as_json_and_still_accepts_the_canonical_zip(self):
+        parent = SyntheticParent(self.base / "parent")
+        output = self.base / "output"
+        result = self.invoke(parent, output)
+        self.assert_success(result)
+        pin = json.loads(result.stdout)["record_sha256"]
+        archive_path = next(output.glob("*.zip"))
+        canonical = archive_path.read_bytes()
+        with zipfile.ZipFile(io.BytesIO(canonical)) as archive:
+            expected_names = archive.namelist()
+            entries = [(copy.copy(entry), archive.read(entry)) for entry in archive.infolist()]
+        candidate = io.BytesIO()
+        with zipfile.ZipFile(candidate, "w") as archive:
+            for entry, data in entries:
+                if entry.filename == "README.md":
+                    entry.compress_type = zipfile.ZIP_LZMA
+                archive.writestr(entry, data, compress_type=entry.compress_type)
+        damaged = bytearray(candidate.getvalue())
+        with zipfile.ZipFile(io.BytesIO(bytes(damaged))) as archive:
+            offset = archive.getinfo("README.md").header_offset
+        filename_size, extra_size = struct.unpack_from("<HH", damaged, offset + 26)
+        damaged[offset + 30 + filename_size + extra_size + 4] = 0xFF
+        archive_path.write_bytes(damaged)
+        with zipfile.ZipFile(archive_path) as archive:
+            self.assertEqual(archive.namelist(), expected_names)
+            with self.assertRaises(lzma.LZMAError):
+                archive.read("README.md")
+        result = self.invoke(parent, output, "verify", pin)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assert_rejected(result, "ZIP")
+        archive_path.write_bytes(canonical)
+        self.assert_success(self.invoke(parent, output, "verify", pin))
 
     def test_supported_snapshot_anchors_and_preserved_nondefault_inputs_remain_eligible(self):
         for index, version in enumerate(("0.2.0-0.snapshot.1", "0.1.0-beta.1.snapshot.27",
