@@ -90,9 +90,11 @@ by a path that is not absolute, and for a transcript whose turn is missing,
 unreadable, or not of the observed form, including one nested too deeply to
 parse. The stand-in stamps each turn's opening relative to the run start it
 reads from the helper's worker record. It must let a damaged step in an
-earlier turn leave this turn's report, number each withheld value within the
-result so that two different names stay different, and keep no step content
-and no value that holds the signed-in account. A log longer than
+earlier turn leave this turn's report, unless the damage makes the opening
+time of the turn just before the last unreadable, in which case the activity is
+unknown; it must number each withheld value within the result so that two
+different names stay different, and keep no step content and no value that
+holds the signed-in account. A log longer than
 the helper reads must leave `model_observed.matches_selection` unsettled. The
 worker's output and the CLI's error text are kept as the CLI wrote them.
 

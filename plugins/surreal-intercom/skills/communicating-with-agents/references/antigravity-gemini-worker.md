@@ -282,9 +282,12 @@ of a `SKILL.md` by a path that is not absolute, the three lists are `null` and t
 statement says that the result cannot show whether the worker loaded a skill or
 called a connector tool; a result that read no transcript says so too. A
 damaged step in an earlier turn does not prevent the report, as long as the
-turns that the helper finds match the CLI's count. Without a transcript of that
-form, the result never says that no skill was loaded or no connector tool was
-called; judge that from the worker's response and its effects. The helper keeps
+turns that the helper finds match the CLI's count and the turn just before the
+last shows that it opened before this run's worker started; when that turn's
+opening time cannot be read, the result cannot show the activity. Without a
+transcript of that form, the result never says that no skill was loaded or no
+connector tool was called; judge that from the worker's response and its
+effects. The helper keeps
 nothing else from the transcript, no task, response, tool output, or argument
 beyond a `SKILL.md` path kept as described above, and it replaces each name, or
 part of a name, that holds an email address with `<withheld N>`, numbered

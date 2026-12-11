@@ -2163,6 +2163,8 @@ class ProcedureBinding(unittest.TestCase):
             "is the string `withheld`", "the run's own included",
             "lies in another account's home folder", "the system's user database lists",
             "`created_at`",
+            "and the turn just before the last shows that it opened before this run's "
+            "worker started",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)
@@ -2172,7 +2174,8 @@ class ProcedureBinding(unittest.TestCase):
                        "No log line for a skill load or a connector tool call has been observed",
                        "assumed, not observed", "assumed, not shown", "A count cannot show",
                        "the way from the folder into the home folder", "`<withheld N>/`",
-                       "the turn at the CLI's count for this run"):
+                       "the turn at the CLI's count for this run",
+                       "as long as the turns that the helper finds match the CLI's count."):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)
 
