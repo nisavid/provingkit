@@ -803,7 +803,7 @@ class MemberZipContract(unittest.TestCase):
                 self.assert_rejected(result, "usage")
                 self.assertFalse(output.exists())
 
-    def test_parent_archive_must_be_one_complete_gzip_stream_with_nothing_after_its_entries(self):
+    def test_parent_archive_must_be_one_complete_gzip_stream_with_only_zero_fill_after_its_entries(self):
         def recompressed(payload):
             return gzip.compress(payload, compresslevel=1, mtime=0)
 
@@ -836,6 +836,41 @@ class MemberZipContract(unittest.TestCase):
                     self.assert_success(result)
                     continue
                 self.assert_rejected(result, "parent archive")
+                self.assertFalse(output.exists())
+
+    def test_pinned_parent_with_crafted_tar_headers_gets_the_json_rejection_without_a_traceback(self):
+        def sparse_header_promising_a_missing_extension(name):
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.GNUTYPE_SPARSE
+            encoded_header = bytearray(info.tobuf(tarfile.GNU_FORMAT))
+            header = encoded_header[-tarfile.BLOCKSIZE:]
+            header[482] = 1  # GNU "isextended": an extension block follows, but the stream ends here.
+            header[148:156] = b" " * 8
+            header[148:156] = b"%06o\0 " % sum(header)
+            return bytes(encoded_header[:-tarfile.BLOCKSIZE] + header)
+
+        def regular_member_claiming_two_to_the_seventieth_bytes(name):
+            info = tarfile.TarInfo(name)
+            info.size = 2 ** 70  # GNU base-256 size field
+            return info.tobuf(tarfile.GNU_FORMAT) + b"\0" * (2 * tarfile.BLOCKSIZE)
+
+        cases = {"sparse-extension-missing": sparse_header_promising_a_missing_extension,
+                 "size-two-to-the-seventieth": regular_member_claiming_two_to_the_seventieth_bytes}
+        for case, crafted in cases.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case)
+                payload = gzip.decompress(parent.archive_path.read_bytes())
+                with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                    for _ in archive:
+                        pass
+                    end = archive.offset
+                member = crafted(parent.root_name + "/plugins/mergecraft/crafted")
+                parent.archive_path.write_bytes(gzip.compress(payload[:end] + member, mtime=0))
+                parent.repin("archive")
+                output = self.base / (case + "-out")
+                result = self.invoke(parent, output)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assert_rejected(result)
                 self.assertFalse(output.exists())
 
     def test_preview_label_may_abbreviate_the_source_commit_to_twelve_or_more_digits(self):

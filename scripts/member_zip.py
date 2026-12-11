@@ -431,7 +431,7 @@ def main():
         check_request(request)
         result = (derive(request, Path(args.output)) if args.operation == "derive" else
                   verify(request, Path(args.output), args.record_sha256))
-    except (ValueError, OSError, KeyError, csv.Error, tarfile.TarError,
+    except (ValueError, OSError, KeyError, IndexError, OverflowError, csv.Error, tarfile.TarError,
             zlib.error, RuntimeError, EOFError) as error:
         print(json.dumps({"status": "rejected", "reason": str(error)}))
         return 1
