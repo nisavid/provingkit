@@ -312,8 +312,10 @@ def selected_parent(request):
     expected_root = (f"provingkit-ad-hoc-{request['identity']['source_commit']}-"
                      f"{request['identity']['version']}-{request['target']}")
     payload = gzip_payload(raw["archive"])
+    end = 0
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for entry in archive:
+            end = archive.offset  # where the header after this entry's padded data would start
             name = entry.name.removesuffix("/") if entry.isdir() else entry.name
             if (not safe_relative(name) or name.split("/", 1)[0] != expected_root
                     or not (entry.isdir() or entry.type in (tarfile.REGTYPE, tarfile.AREGTYPE))
@@ -327,8 +329,8 @@ def selected_parent(request):
             data = b"" if entry.isdir() else archive.extractfile(entry).read()
             mode = (stat.S_IFDIR if entry.isdir() else stat.S_IFREG) | entry.mode
             entries[relative] = (mode, data, kind)
-        # The reader stops at the first zero or unreadable header; what follows must be zero fill.
-        if payload[archive.offset:].strip(b"\0"):
+        # However the reader stopped, everything after the last entry's data must be zero fill.
+        if payload[end:].strip(b"\0"):
             raise ValueError("parent archive has content after its last entry")
     for relative in entries:
         if relative:
@@ -350,7 +352,10 @@ def zip_bytes(selected):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, (mode, data, kind) in sorted(selected.items()):
-            info = zipfile.ZipInfo(name + ("/" if kind == "directory" else ""), EPOCH)
+            entry_name = name + ("/" if kind == "directory" else "")
+            if len(entry_name.encode()) > 0xFFFF:
+                raise ValueError("member path exceeds the 65535-byte ZIP entry name limit")
+            info = zipfile.ZipInfo(entry_name, EPOCH)
             info.create_system = 3
             info.external_attr = (mode << 16) | (0x10 if kind == "directory" else 0)
             archive.writestr(info, data, compress_type=zipfile.ZIP_STORED if kind == "directory"

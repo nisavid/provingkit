@@ -815,6 +815,15 @@ class MemberZipContract(unittest.TestCase):
             block = b"hidden content after the last entry".ljust(tarfile.BLOCKSIZE, b"x")
             return recompressed(payload[:end] + block + payload[end + tarfile.BLOCKSIZE:])
 
+        def pax_header_with_invalid_size_after_entries(payload):
+            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                for _ in archive:
+                    pass
+                end = archive.offset
+            hidden = tarfile.TarInfo("hidden")
+            hidden.pax_headers = {"size": "-1", "comment": "hidden content after the last entry"}
+            return recompressed(payload[:end] + hidden.tobuf(tarfile.PAX_FORMAT) + payload[end:])
+
         cases = {
             "recompressed-control": lambda raw: recompressed(gzip.decompress(raw)),
             "trailing-bytes": lambda raw: raw + b"trailing bytes",
@@ -823,6 +832,9 @@ class MemberZipContract(unittest.TestCase):
             "length": lambda raw: raw[:-4] + bytes([raw[-4] ^ 1]) + raw[-3:],
             "truncated": lambda raw: raw[:-8],
             "content-after-entries": lambda raw: content_after_entries(gzip.decompress(raw)),
+            "pax-header-with-invalid-size-after-entries":
+                lambda raw: pax_header_with_invalid_size_after_entries(gzip.decompress(raw)),
+            "no-entries": lambda raw: recompressed(b"\0" * (2 * tarfile.BLOCKSIZE)),
         }
         for case, change in cases.items():
             with self.subTest(case=case):
@@ -871,6 +883,25 @@ class MemberZipContract(unittest.TestCase):
                 result = self.invoke(parent, output)
                 self.assertNotIn("Traceback", result.stderr)
                 self.assert_rejected(result)
+                self.assertFalse(output.exists())
+
+    def test_member_path_beyond_the_zip_entry_name_limit_gets_the_json_rejection(self):
+        for case, length in {"limit": 0xFFFF, "over-limit": 0x10000}.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case)
+                name = "plugins/mergecraft/" + "x" * length
+                parent.files[name] = b"long entry name\n"
+                parent.modes[name] = 0o644
+                parent.refresh()
+                output = self.base / (case + "-out")
+                result = self.invoke(parent, output)
+                self.assertNotIn("Traceback", result.stderr)
+                if case == "limit":
+                    self.assert_success(result)
+                    with zipfile.ZipFile(next(output.glob("*.zip"))) as archive:
+                        self.assertIn("x" * length, archive.namelist())
+                    continue
+                self.assert_rejected(result, "ZIP entry name limit")
                 self.assertFalse(output.exists())
 
     def test_preview_label_may_abbreviate_the_source_commit_to_twelve_or_more_digits(self):
