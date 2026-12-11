@@ -7,22 +7,28 @@ Cursor Agent CLI run of an installed Provingkit member.
 ``read-stream TRANSCRIPT --installed-root ROOT --skill NAME --client EXECUTABLE``
     Reads one ``cursor-agent -p --output-format stream-json`` transcript.
     Reports the start event's fields, the result, every ``SKILL.md`` the run
-    read and which copy it came from, which files of the installed Skill it
-    read and whether those bytes match the installed copy, the tools the run
-    used, and its shell commands. Cursor's start event lists no Skills,
-    plugins, or tools, so reads and tool use come only from tool-call events.
+    read with the read tool and which copy it came from, which files of the
+    installed Skill it read with the read tool and whether those bytes match
+    the installed copy, the tools the run used, and its shell commands, which
+    are listed, not analyzed. Cursor's start event lists no Skills, plugins,
+    or tools, so reads and tool use come only from tool-call events.
 
 ``check-shadowing --skill NAME --plugin NAME --installed-root ROOT [--home DIR] [--workspace DIR ...]``
     Lists every copy of the Skill and every folder of the member under the
     path families Cursor recognizes, at user level and anywhere in each
     workspace, with its version and whether its bytes equal the installed
-    copy. Symbolic links are followed only after they are reported.
+    copy. Symbolic links are followed only after they are reported. Each real
+    folder is walked once, by the first root that reaches it, so a copy takes
+    that root's family and kind, and a copy past that route's depth limit
+    shows only as a depth cut-off; the output's notes say how to read this.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
     Compares the member folder Cursor reads with the candidate that a
     ``member_zip.py`` record describes: each file's SHA-256 digest, each
-    file's and folder's full mode, and missing, extra, linked, and
-    unreadable entries.
+    file's and subfolder's full mode, and missing, extra, linked, and
+    unreadable entries. Of the member folder itself only the kind is
+    compared; its mode and the record's member root mode are reported
+    beside the comparison, since the installer, not the candidate, sets it.
 
 Exit status: 0 when the observation was made (for ``check-installed``, when
 the folders match); 3 when ``check-installed`` finds a difference; 1 when an
@@ -39,6 +45,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -66,6 +73,13 @@ FAMILY_SCAN = {
 }
 FAMILIES = tuple(FAMILY_SCAN)
 CURSOR_SKIPPED_NAMES = {"node_modules", "__pycache__", "dist", "build"}
+# The folders Cursor 2026.12.02 leaves out when it searches a workspace for
+# .cursor, .agents, and other family folders (its excludeGlobs list), matched
+# without regard to case, as its walker's --iglob matches them.
+WORKSPACE_EXCLUDED_NAMES = {
+    "node_modules", ".git", ".turbo", ".next", ".cache", ".pnpm", ".yarn", "dist", "build",
+    "out", "target", ".vscode", ".idea", "venv", "__pycache__", "logs", "tmp", "temp",
+}
 PLUGIN_SKIPPED_NAMES = {".git", "node_modules", "__pycache__"}
 SKILL_DEPTH = 10
 PLUGIN_DEPTH = 12
@@ -78,10 +92,17 @@ STREAM_NOTES = (
     "copies Cursor could see.",
     "read_from_installed and installed_body_read are null when the run made no "
     "complete read of the installed SKILL.md: not observed, not absent.",
+    "Only read-tool calls are analyzed. Shell, grep, and other tools can also read "
+    "Skill files; shell_commands and path_evidence list those calls without analyzing "
+    "them. A file in files_not_read_by_read_tool had no delivered read-tool read in "
+    "the transcript, which is why read_from_installed is null rather than false when "
+    "SKILL.md is in that list: the file may still have reached the model another way.",
     "Delivered bytes are compared with the installed copy as it is at grading time; "
     "check-installed, run in the same grading pass, binds that copy to the candidate.",
     "The transcript does not name the client that wrote it; client records the "
-    "executable the grader named, its resolved path, and its SHA-256.",
+    "executable the grader named, its resolved path, and its SHA-256. The launcher's "
+    "bytes are the same across Cursor builds, so its digest does not name the build; "
+    "the folder holding the resolved executable does.",
     "The tool inventory lists only tools the run called; Cursor's start event lists "
     "no tools, Skills, or plugins.",
     "Paths are compared as written in the transcript, after resolving relative paths "
@@ -266,9 +287,11 @@ def parse_events(path):
 def merge_tool_calls(events):
     """Join each call's started and completed events; one call_id names one call.
 
-    The tool is the one key ending in ``ToolCall`` (the protobuf oneof); any
-    other key that is not known metadata is collected, not allowed to hide
-    the call.
+    The tool is the one key ending in ``ToolCall`` (the protobuf oneof); a
+    call with two such keys is refused, and one with none is kept as
+    ``unknown``. Any other key that is not known metadata is collected, not
+    allowed to hide the call. A second, different result for one call_id is
+    refused.
     """
     calls, unrecognized = {}, []
     for number, event in enumerate(events, start=1):
@@ -281,7 +304,9 @@ def merge_tool_calls(events):
         if not isinstance(tool_call, dict):
             raise Refusal(f"tool call {call_id!r} carries no tool")
         kinds = [key for key in tool_call if key.endswith("ToolCall")]
-        kind = kinds[0] if len(kinds) == 1 else "unknown"
+        if len(kinds) > 1:
+            raise Refusal(f"call_id {call_id!r} names more than one tool: {', '.join(sorted(kinds))}")
+        kind = kinds[0] if kinds else "unknown"
         for key in tool_call:
             if (key not in TOOL_CALL_METADATA and not key.endswith("ToolCall")
                     and key not in unrecognized):
@@ -300,8 +325,18 @@ def merge_tool_calls(events):
                 raise Refusal(f"call_id {call_id!r} changes its {key} argument")
             call["args"] = args
         if isinstance(body.get("result"), dict):
+            if call["result"] is not None and call["result"] != body["result"]:
+                raise Refusal(f"call_id {call_id!r} has two different results")
             call["result"] = body["result"]
     return calls, sorted(unrecognized)
+
+
+def skill_key(name):
+    """A Skill name as Cursor 2026.12.02 compares it: trimmed, lowercased,
+    each run of whitespace as "-", and characters outside [a-z0-9.-] removed."""
+    if not isinstance(name, str):
+        return None
+    return re.sub(r"[^a-z0-9.-]", "", re.sub(r"\s+", "-", name.strip().lower()))
 
 
 def frontmatter_name_in(text):
@@ -425,7 +460,8 @@ def read_stream(arguments):
     skill_directories = [os.path.join(root, "skills", skill) for root in roots]
     other_copies = []
     for load in skill_reads:
-        if (skill in (load["skill"], load["frontmatter_name"]) and load["provider"] == "other"
+        if (skill_key(skill) in (skill_key(load["skill"]), skill_key(load["frontmatter_name"]))
+                and load["provider"] == "other"
                 and load["status"] == "delivered" and load["path"] not in other_copies):
             other_copies.append(load["path"])
     files_read = []
@@ -484,9 +520,9 @@ def read_stream(arguments):
         "installed_skill": {
             "read_from_installed": True if installed_reads else None,
             "installed_body_read": body,
-            "other_copies_read": other_copies,
+            "other_copies_read_by_read_tool": other_copies,
             "files_read": files_read,
-            "files_not_read": files_not_read,
+            "files_not_read_by_read_tool": files_not_read,
         },
         "skill_reads": skill_reads,
         "path_evidence": evidence,
@@ -501,6 +537,14 @@ def read_stream(arguments):
 
 
 # check-shadowing
+
+SHADOW_NOTES = (
+    "Each real folder is walked once, by the first root that reaches it. A copy takes "
+    "that root's family and kind, and other routes to it are listed in also_reached_via. "
+    "A copy past that route's depth limit shows only as a depth cut-off, even when Cursor "
+    "reaches it from its own root, so any entry in depth_cutoffs marks a scan to inspect.",
+)
+
 
 def plugin_table(installed_plugins):
     """installed_plugins.json's plugins object, or {} when the file has none."""
@@ -517,13 +561,21 @@ def frontmatter_name(path):
     return frontmatter_name_in(head)
 
 
+def unseen(relative, unreadable):
+    """Whether a path could not be seen: it, or a folder holding it, was unreadable.
+
+    walk_tree records an unreadable top folder as "./", which holds every path.
+    """
+    return any(relative == item["path"] or item["path"] == "./"
+               or (item["path"].endswith("/") and relative.startswith(item["path"]))
+               for item in unreadable)
+
+
 def compare_trees(observed, installed, unreadable=()):
     """File differences from the installed copy, leaving out paths that could not be read."""
-    blind = [item["path"] for item in unreadable]
     differences = []
     for relative in sorted(set(observed) | set(installed)):
-        if any(relative == path or (path.endswith("/") and relative.startswith(path))
-               for path in blind):
+        if unseen(relative, unreadable):
             continue
         if relative not in observed:
             differences.append({"path": relative, "kind": "missing"})
@@ -663,10 +715,17 @@ class ShadowScan:
         return name == "SKILL.md"
 
     def alias(self, scope, family, path, chain, real):
-        copy = self.copy_by_real.get(real)
-        if copy is not None and path != copy["skill_dir"]:
+        """Record a route reaching an already walked folder on every copy at or under it."""
+        for copy_real, copy in self.copy_by_real.items():
+            if not within(copy_real, real):
+                continue
+            remainder = os.path.relpath(copy_real, real)
+            route = path if remainder == "." else os.path.join(path, remainder)
+            if route == copy["skill_dir"] or any(item["path"] == route
+                                                  for item in copy["also_reached_via"]):
+                continue
             copy["also_reached_via"].append(
-                {"path": path, "family": family, "scope": scope, "via_symlinks": chain})
+                {"path": route, "family": family, "scope": scope, "via_symlinks": chain})
 
     def consider_folder(self, scope, family, path, chain):
         name = os.path.basename(path)
@@ -701,7 +760,9 @@ class ShadowScan:
     def consider(self, scope, family, skill_dir, chain, root_path, cloud=False):
         skill_file = skill_dir if cloud else os.path.join(skill_dir, "SKILL.md")
         declared = frontmatter_name(skill_file)
-        if not cloud and os.path.basename(skill_dir) != self.skill and declared != self.skill:
+        key = skill_key(self.skill)
+        if (not cloud and skill_key(os.path.basename(skill_dir)) != key
+                and skill_key(declared) != key):
             return
         real = os.path.realpath(skill_dir)
         if real in self.copy_by_real:
@@ -769,7 +830,7 @@ class ShadowScan:
                     found.append((family, family_path))
             children = []
             for entry in self.entries(directory):
-                if skipped(entry.name, "skills"):
+                if entry.name.lower() in WORKSPACE_EXCLUDED_NAMES:
                     continue
                 if entry.is_symlink():
                     if os.path.isdir(entry.path):
@@ -873,6 +934,7 @@ class ShadowScan:
             "symlinks": self.symlinks,
             "depth_cutoffs": self.depth_cutoffs,
             "unreadable": self.unreadable,
+            "notes": list(SHADOW_NOTES),
         }
 
 
@@ -955,6 +1017,8 @@ def check_installed(arguments):
         elif have is not None and have["kind"] == "special":
             entries["special"].append({"path": path})
         if have is None:
+            if unseen(path, unreadable):
+                continue
             entries["missing"].append({"path": path, "kind": want["kind"],
                                        "candidate_sha256": want["sha256"]})
             continue
@@ -971,7 +1035,7 @@ def check_installed(arguments):
             entries["changed"].append({"path": path, "installed_sha256": have["sha256"],
                                        "candidate_sha256": want["sha256"]})
             same = False
-        if have["mode"] != want["mode"]:
+        if path != ROOT_ENTRY and have["mode"] != want["mode"]:
             entries["mode_changed"].append({"path": path, "installed_mode": f"{have['mode']:04o}",
                                             "candidate_mode": f"{want['mode']:04o}"})
             same = False
@@ -985,6 +1049,10 @@ def check_installed(arguments):
                       "manifest": manifest_of(installed) if kind == "directory" else None},
         "candidate": summary,
         "equal": equal,
+        "root_mode": {
+            "installed": f"{found[ROOT_ENTRY]['mode']:04o}" if ROOT_ENTRY in found else None,
+            "candidate": f"{expected[ROOT_ENTRY]['mode']:04o}",
+        },
         "problems": problems,
         "entries": entries,
     }

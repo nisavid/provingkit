@@ -3,7 +3,7 @@
 Consumer: the grader of one fresh Cursor Agent CLI run in installed-member
 acceptance. From the run's recorded ``--output-format stream-json`` transcript
 and the host's folders, the grader must be able to tell which copy of a Skill
-the run loaded, which of the installed copy's files it was given, what
+the run read, which of the installed copy's files it was given, what
 tools it used, how it ended, and which other copies of the member and Skill
 Cursor could have reached.
 
@@ -207,17 +207,17 @@ class StreamReaderTests(unittest.TestCase):
         loaded = observed["installed_skill"]
         self.assertIs(loaded["read_from_installed"], True)
         self.assertIs(loaded["installed_body_read"], True)
-        self.assertEqual(loaded["other_copies_read"], [])
+        self.assertEqual(loaded["other_copies_read_by_read_tool"], [])
         self.assertEqual(
             [(item["relative"], item["status"], item["content_matches_installed"])
              for item in loaded["files_read"]],
             [("SKILL.md", "delivered", True), ("references/rulesets.md", "delivered", True)])
-        self.assertEqual(loaded["files_not_read"], [])
+        self.assertEqual(loaded["files_not_read_by_read_tool"], [])
         self.assertEqual(observed["tool_inventory"]["counts"], {"readToolCall": 2})
         self.assertEqual(observed["transcript_sha256"], sha(path.read_bytes()))
         self.assertEqual(observed["contract"], "cursor-member-stream-observation-v1")
 
-    def test_a_wrong_expected_skill_is_not_reported_as_loaded(self):
+    def test_a_wrong_expected_skill_is_not_reported_as_read(self):
         path = transcript(self.root / "run.jsonl", init(self.workspace),
                           read(self.skill_dir / "SKILL.md", "c1", content=SKILL_BODY), result())
 
@@ -225,7 +225,7 @@ class StreamReaderTests(unittest.TestCase):
 
         self.assertIsNone(observed["installed_skill"]["read_from_installed"])
         self.assertIsNone(observed["installed_skill"]["installed_body_read"])
-        self.assertEqual(observed["installed_skill"]["files_not_read"], ["SKILL.md"])
+        self.assertEqual(observed["installed_skill"]["files_not_read_by_read_tool"], ["SKILL.md"])
 
     def test_a_same_named_skill_from_another_copy_is_attributed_to_that_copy(self):
         other = make_member(self.root / "home/.claude/plugins/synced/a/mergecraft")
@@ -237,10 +237,35 @@ class StreamReaderTests(unittest.TestCase):
 
         self.assertIsNone(observed["installed_skill"]["read_from_installed"])
         self.assertIsNone(observed["installed_skill"]["installed_body_read"])
-        self.assertEqual(observed["installed_skill"]["other_copies_read"], [str(other_skill)])
+        self.assertEqual(observed["installed_skill"]["other_copies_read_by_read_tool"], [str(other_skill)])
         self.assertEqual(
             [(load["skill"], load["provider"], load["status"]) for load in observed["skill_reads"]],
             [(SKILL, "other", "delivered")])
+
+    def test_a_cloud_skill_read_is_attributed_to_another_copy(self):
+        cloud = self.root / "home/.cursor/cloud-skills" / f"{SKILL}.md"
+        write(cloud, SKILL_BODY)
+        path = transcript(self.root / "run.jsonl", init(self.workspace),
+                          read(cloud, "c1", content=SKILL_BODY), result())
+
+        observed = self.read_stream(path)
+
+        self.assertEqual(observed["installed_skill"]["other_copies_read_by_read_tool"], [str(cloud)])
+        self.assertEqual(
+            [(load["path"], load["skill"], load["provider"], load["status"])
+             for load in observed["skill_reads"]],
+            [(str(cloud), SKILL, "other", "delivered")])
+
+    def test_another_copy_is_matched_by_cursors_normalized_skill_name(self):
+        renamed = self.root / "home/.codex/skills/Repo Config/SKILL.md"
+        body = "---\nname: Configuring Repositories\n---\nold body\n"
+        write(renamed, body)
+        path = transcript(self.root / "run.jsonl", init(self.workspace),
+                          read(renamed, "c1", content=body), result())
+
+        observed = self.read_stream(path)
+
+        self.assertEqual(observed["installed_skill"]["other_copies_read_by_read_tool"], [str(renamed)])
 
     def test_a_renamed_copy_is_known_by_the_name_in_the_content_it_delivered(self):
         renamed = self.root / "home/.codex/skills/repo-config/SKILL.md"
@@ -251,7 +276,7 @@ class StreamReaderTests(unittest.TestCase):
 
         observed = self.read_stream(path)
 
-        self.assertEqual(observed["installed_skill"]["other_copies_read"], [str(renamed)])
+        self.assertEqual(observed["installed_skill"]["other_copies_read_by_read_tool"], [str(renamed)])
         self.assertEqual([(load["skill"], load["frontmatter_name"]) for load in observed["skill_reads"]],
                          [("repo-config", SKILL)])
 
@@ -269,7 +294,7 @@ class StreamReaderTests(unittest.TestCase):
             [(item["relative"], item["status"]) for item in observed["installed_skill"]["files_read"]],
             [("SKILL.md", "error"), ("references/rulesets.md", "unfinished")])
         self.assertEqual(observed["skill_reads"][0]["error"], "File not found")
-        self.assertEqual(observed["installed_skill"]["files_not_read"],
+        self.assertEqual(observed["installed_skill"]["files_not_read_by_read_tool"],
                          ["SKILL.md", "references/rulesets.md"])
 
     def test_sibling_prefixes_and_parent_traversal_are_not_the_installed_copy(self):
@@ -380,6 +405,11 @@ class StreamReaderTests(unittest.TestCase):
         self.assertIn({"tool": "lsToolCall", "path": str(self.installed / "skills"),
                        "provider": "installed", "call_id": "l1"}, observed["path_evidence"])
         self.assertEqual(observed["unrecognized_events"], ["future_event"])
+        note = next((note for note in observed["notes"] if "Only read-tool calls" in note), None)
+        self.assertIsNotNone(note, observed["notes"])
+        for phrase in ("shell_commands", "path_evidence", "files_not_read_by_read_tool",
+                       "read_from_installed"):
+            self.assertIn(phrase, note)
 
     def test_a_run_without_a_result_is_incomplete(self):
         path = transcript(self.root / "run.jsonl", init(self.workspace),
@@ -425,11 +455,16 @@ class StreamReaderTests(unittest.TestCase):
 
     def test_refuses_a_call_id_reused_for_another_path_or_tool(self):
         other = make_member(self.root / "home/.claude/plugins/synced/a/mergecraft")
+        two_tools = tool("readToolCall", {"path": str(self.skill_dir / "SKILL.md")}, "c1")
+        two_tools["tool_call"]["lsToolCall"] = {"args": {"path": str(self.skill_dir)}}
         cases = {
             "path": [read(other / "skills" / SKILL / "SKILL.md", "c1", content=SKILL_BODY),
                      read(self.skill_dir / "SKILL.md", "c1")],
             "tool": [read(self.skill_dir / "SKILL.md", "c1", content=SKILL_BODY),
                      tool("lsToolCall", {"path": str(self.skill_dir / "SKILL.md")}, "c1")],
+            "two tools": [two_tools],
+            "two results": [read(self.skill_dir / "SKILL.md", "c1", content=SKILL_BODY),
+                            read(self.skill_dir / "SKILL.md", "c1", content="other body\n")],
         }
         for label, events in cases.items():
             with self.subTest(label):
@@ -451,8 +486,10 @@ class StreamReaderTests(unittest.TestCase):
         self.assertEqual(observed["client"], {
             "path": str(link), "resolved": str(self.client), "sha256": sha(CLIENT_BODY)})
         self.assertFalse((self.root / "bin/client-ran").exists())
-        self.assertTrue(any("does not name" in note for note in observed["notes"]),
-                        observed["notes"])
+        note = next((note for note in observed["notes"] if "does not name" in note), None)
+        self.assertIsNotNone(note, observed["notes"])
+        for phrase in ("same across Cursor builds", "folder holding the resolved executable"):
+            self.assertIn(phrase, note)
 
     def test_omitting_the_client_is_a_usage_error(self):
         path = transcript(self.root / "run.jsonl", init(self.workspace), result())
@@ -542,10 +579,12 @@ class ShadowingTests(unittest.TestCase):
                 path.chmod(0o755 if path.is_dir() else 0o644)
         self.directory.cleanup()
 
-    def shadowing(self, timeout=60):
+    def shadowing(self, timeout=60, workspaces=None):
+        folders = [argument for folder in workspaces or [self.workspace]
+                   for argument in ("--workspace", str(folder))]
         completed = run("check-shadowing", "--skill", SKILL, "--plugin", "mergecraft",
                         "--installed-root", str(self.installed), "--home", str(self.home),
-                        "--workspace", str(self.workspace), timeout=timeout)
+                        *folders, timeout=timeout)
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         return json.loads(completed.stdout)
 
@@ -578,6 +617,24 @@ class ShadowingTests(unittest.TestCase):
         dirs = [copy["skill_dir"] for copy in observed["copies"]]
         self.assertNotIn(str(hidden), dirs)
         self.assertNotIn(str(vendored), dirs)
+
+    def test_walks_workspaces_with_cursors_workspace_exclusions(self):
+        included = [self.workspace / ".devcontainer/.cursor/skills" / SKILL,
+                    self.workspace / ".claude/worktrees/y/.agents/skills" / SKILL,
+                    self.workspace / "packages/app/.config/.agents/skills" / SKILL]
+        excluded = [self.workspace / "pkg/.cursor/skills/.archive" / SKILL,
+                    self.workspace / "node_modules/x/.cursor/skills" / SKILL,
+                    self.workspace / "Build/y/.agents/skills" / SKILL]
+        for folder in included + excluded:
+            write(folder / "SKILL.md", SKILL_BODY)
+
+        observed = self.shadowing()
+
+        for folder in included:
+            self.assertEqual(self.copy_for(observed, folder)["scope"], "workspace")
+        dirs = [copy["skill_dir"] for copy in observed["copies"]]
+        for folder in excluded:
+            self.assertNotIn(str(folder), dirs)
 
     def test_follows_and_records_linked_workspace_subfolders(self):
         shared = self.root / "shared/pkg"
@@ -708,6 +765,53 @@ class ShadowingTests(unittest.TestCase):
         copy = self.copy_for(observed, self.home / ".claude/skills" / SKILL)
         self.assertEqual(copy["via_symlinks"][-1]["link"], str(self.home / ".claude"))
 
+    def test_a_family_folder_linked_to_another_records_both_routes(self):
+        write(self.home / ".agents/skills" / SKILL / "SKILL.md", "stale\n")
+        (self.home / ".claude").mkdir(parents=True)
+        (self.home / ".claude/skills").symlink_to(self.home / ".agents/skills")
+
+        observed = self.shadowing()
+
+        copy, _ = self.route_for(observed, self.home / ".claude/skills" / SKILL)
+        other, route = self.route_for(observed, self.home / ".agents/skills" / SKILL)
+        self.assertIs(copy, other)
+        self.assertEqual(copy["family"], ".claude/skills")
+        self.assertEqual((route["family"], route["scope"]), (".agents/skills", "user"))
+        note = next((note for note in observed["notes"] if "walked once" in note), None)
+        self.assertIsNotNone(note, observed["notes"])
+        for phrase in ("first root", "family and kind", "depth_cutoffs"):
+            self.assertIn(phrase, note)
+
+    def test_a_route_reached_again_is_recorded_once(self):
+        app = self.workspace / "packages/app"
+        write(app / ".cursor/skills" / SKILL / "SKILL.md", "stale\n")
+        (app / ".agents").mkdir(parents=True)
+        (app / ".agents/skills").symlink_to(app / ".cursor/skills")
+
+        observed = self.shadowing(workspaces=[self.workspace, app])
+
+        copies = [copy for copy in observed["copies"] if not copy["is_installed"]]
+        self.assertEqual(len(copies), 1, [copy["skill_dir"] for copy in copies])
+        routes = [copies[0]["skill_dir"]] + [item["path"] for item in copies[0]["also_reached_via"]]
+        self.assertEqual(sorted(routes), sorted([str(app / ".agents/skills" / SKILL),
+                                                 str(app / ".cursor/skills" / SKILL)]))
+
+    def test_two_links_to_one_shared_folder_record_both_routes(self):
+        shared = self.root / "shared/pack"
+        write(shared / SKILL / "SKILL.md", "stale\n")
+        for family in (".claude/skills", ".agents/skills"):
+            (self.home / family).mkdir(parents=True)
+            (self.home / family / "pack").symlink_to(shared)
+
+        observed = self.shadowing()
+
+        copy, _ = self.route_for(observed, self.home / ".claude/skills/pack" / SKILL)
+        other, route = self.route_for(observed, self.home / ".agents/skills/pack" / SKILL)
+        self.assertIs(copy, other)
+        self.assertEqual(route["family"], ".agents/skills")
+        self.assertEqual(len([item for item in observed["copies"]
+                              if not item["is_installed"]]), 1)
+
     def test_reports_member_folders_that_lack_the_skill_and_claude_install_records(self):
         bare = self.home / ".claude/plugins/cache/market/mergecraft/0.0.9"
         write(bare / ".claude-plugin/plugin.json", json.dumps({"name": "mergecraft", "version": "0.0.9"}))
@@ -726,6 +830,29 @@ class ShadowingTests(unittest.TestCase):
         self.assertTrue(folders[str(listed)]["has_skill"])
         self.assertTrue(self.copy_for(observed, listed / "skills" / SKILL)
                         ["listed_in_claude_installed_plugins"])
+
+    def test_matches_skill_names_as_cursor_normalizes_them(self):
+        copy_dir = self.home / ".agents/skills/Configuring-Repositories"
+        write(copy_dir / "SKILL.md", "---\nname: Configuring Repositories\n---\nbody\n")
+
+        observed = self.shadowing()
+
+        copy = self.copy_for(observed, copy_dir)
+        self.assertEqual(copy["frontmatter_name"], "Configuring Repositories")
+
+    def test_lists_a_cloud_skill_file_named_for_the_skill(self):
+        cloud = self.home / ".cursor/cloud-skills" / f"{SKILL}.md"
+        write(cloud, SKILL_BODY)
+        write(self.home / ".cursor/cloud-skills/getting-prs-merged.md", "other\n")
+
+        observed = self.shadowing()
+
+        copy = self.copy_for(observed, cloud)
+        self.assertEqual((copy["kind"], copy["family"], copy["scope"]),
+                         ("cloud-skill", ".cursor/cloud-skills", "user"))
+        self.assertIs(copy["skill_md_equal"], True)
+        self.assertNotIn(str(self.home / ".cursor/cloud-skills/getting-prs-merged.md"),
+                         [item["skill_dir"] for item in observed["copies"]])
 
     @unittest.skipIf(os.geteuid() == 0, "root reads files whatever their mode")
     def test_unreadable_entries_in_another_copy_are_reported_on_that_copy(self):
@@ -749,17 +876,33 @@ class ShadowingTests(unittest.TestCase):
                 self.assertEqual([item["path"] for item in copy["unreadable"]], [unreadable])
                 self.assertIsNone(copy["skill_tree_equal"])
         self.assertIsNone(self.copy_for(observed, body_copy)["skill_md_equal"])
+        self.assertEqual([item for item in self.copy_for(observed, folder_copy)["differences"]
+                          if item["kind"] == "missing"], [])
         self.assertEqual(self.copy_for(observed, self.installed / "skills" / SKILL)["unreadable"], [])
 
-    @unittest.skipIf(os.geteuid() == 0, "root reads files whatever their mode")
-    def test_refuses_an_installed_skill_that_is_not_fully_readable(self):
-        (self.installed / "skills" / SKILL / "references").chmod(0)
+    def test_refuses_an_installed_skill_it_cannot_compare(self):
+        references = self.installed / "skills" / SKILL / "references"
 
-        completed = run("check-shadowing", "--skill", SKILL, "--plugin", "mergecraft",
-                        "--installed-root", str(self.installed), "--home", str(self.home))
+        def refused():
+            return run("check-shadowing", "--skill", SKILL, "--plugin", "mergecraft",
+                       "--installed-root", str(self.installed), "--home", str(self.home))
 
-        self.assertEqual(completed.returncode, 1, completed.stdout)
-        self.assertIn("installed Skill", json.loads(completed.stdout)["reason"])
+        with self.subTest("symlink"):
+            link = references / "link.md"
+            link.symlink_to("rulesets.md")
+            completed = refused()
+            link.unlink()
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertIn("installed Skill contains symbolic links",
+                          json.loads(completed.stdout)["reason"])
+        with self.subTest("not fully readable"):
+            if os.geteuid() == 0:
+                self.skipTest("root reads files whatever their mode")
+            references.chmod(0)
+            completed = refused()
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertIn("installed Skill is not fully readable",
+                          json.loads(completed.stdout)["reason"])
 
     def test_malformed_claude_plugin_records_do_not_stop_the_scan(self):
         write(self.home / ".claude/plugins/installed_plugins.json",
@@ -932,6 +1075,20 @@ class InstalledMemberTests(unittest.TestCase):
             {"path": "skills/", "installed_mode": "0700",
              "candidate_mode": f"{stat.S_IMODE(self.source.joinpath('skills').stat().st_mode):04o}"}])
 
+    def test_the_member_folders_own_mode_is_reported_beside_the_comparison(self):
+        self.install_copy()
+        candidate_mode = f"{stat.S_IMODE(self.source.stat().st_mode):04o}"
+        installed_mode = "0750" if candidate_mode != "0750" else "0700"
+        self.installed.chmod(int(installed_mode, 8))
+
+        observed = self.check(expect=0)
+
+        self.assertTrue(observed["equal"])
+        self.assertEqual(observed["entries"]["mode_changed"], [])
+        self.assertEqual(observed["entries"]["matching"], 12)
+        self.assertEqual(observed["root_mode"],
+                         {"installed": installed_mode, "candidate": candidate_mode})
+
     def test_installed_bytes_that_differ_from_the_candidate_can_match_what_the_run_read(self):
         self.install_copy()
         stale = "---\nname: configuring-repositories\n---\nstale installed body\n"
@@ -998,7 +1155,10 @@ class InstalledMemberTests(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "root reads files whatever their mode")
     def test_unreadable_installed_entries_are_differences_not_refusals(self):
-        for label, target in (("file", "scripts/run.py"), ("folder", f"skills/{SKILL}/references")):
+        for label, target, recorded in (
+                ("file", "scripts/run.py", "scripts/run.py"),
+                ("folder", f"skills/{SKILL}/references", f"skills/{SKILL}/references/"),
+                ("member folder", ".", "./")):
             with self.subTest(label):
                 if self.installed.exists():
                     for path in self.installed.rglob("*"):
@@ -1006,11 +1166,14 @@ class InstalledMemberTests(unittest.TestCase):
                     shutil.rmtree(self.installed)
                 self.install_copy()
                 (self.installed / target).chmod(0)
-
-                observed = self.check(expect=3)
+                try:
+                    observed = self.check(expect=3)
+                finally:
+                    (self.installed / target).chmod(0o755)
 
                 self.assertEqual([item["path"] for item in observed["entries"]["unreadable"]],
-                                 [target + ("/" if label == "folder" else "")])
+                                 [recorded])
+                self.assertEqual(observed["entries"]["missing"], [])
 
     def test_refuses_a_candidate_that_is_not_a_derivative_record(self):
         self.install_copy()
