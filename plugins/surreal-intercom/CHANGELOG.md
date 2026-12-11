@@ -17,10 +17,10 @@
   looks for skills, each placed by its folder's role and a relative path, its
   other `SKILL.md` reads, and each of its connector tool calls, as the CLI's
   conversation transcript shows them, with a call that ended in an error as
-  refused or failed. When the CLI shows no new turn, for a CLI version other
-  than the one the helper was written against, or for a transcript that is
-  missing or not of the form the helper reads, the result says that it cannot
-  show them. No value kept from the log or the transcript holds the signed-in
+  refused or failed. When the CLI answers in another conversation or shows no
+  new turn, for a CLI version other than the one the helper was written
+  against, or for a transcript that is missing or not of the form the helper
+  reads, the result says that it cannot show them. No value kept from the log or the transcript holds the signed-in
   account.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing

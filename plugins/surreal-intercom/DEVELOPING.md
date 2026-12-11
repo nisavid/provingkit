@@ -62,21 +62,23 @@ folder that cannot be read, must report `task_sent` as `null`. No outcome that
 possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
-run's own; and `worker_activity` must report, for this operation's turn of the
-CLI's conversation transcript only, each skill read in a documented skill
-folder, placed by its folder's role and a path relative to that folder so that
-it is told apart from a skill of the same name with no absolute or home-folder
-path kept, each other `SKILL.md` read as a file read, and each connector tool
-call as its own entry, with one that ended in an error as refused or failed,
-never as not made. It must name turns that another run made between the
-earlier result and this turn, compare turn counts only for a conversation not
-seen to change, say only what it looked for and what it does not cover, and
-report unknown, never none, when the CLI's count shows no turn after the
-earlier result's, for a CLI other than agy 1.5.28, for a `SKILL.md` read by a
-path that is not absolute, and for a transcript whose turn is missing,
-unreadable, or not of the observed form, including one nested too deeply to
-parse. It must let a damaged step in an earlier turn leave this turn's report,
-and keep no step content and no value that holds the signed-in account. A log longer than
+run's own; and `worker_activity` must report, for the turn at the CLI's count
+for this run only, each skill read in a documented skill folder, placed by its
+folder's role and a path relative to that folder so that it is told apart from
+a skill of the same name, with no absolute path kept and the way into the home
+folder withheld, each other `SKILL.md` read as a file read, and each connector
+tool call as its own entry, with one that ended in an error as refused or
+failed, never as not made. It must say when another run made a turn since the
+earlier result and that this turn being this operation's is then assumed, say
+only what it looked for and what it does not cover, and report unknown, never
+none, when the CLI answered in a different conversation or its count shows no
+turn after the earlier result's, for a CLI other than agy 1.5.28, for a
+completed `read_file` of a `SKILL.md` by a path that is not absolute, and for a
+transcript whose turn is missing, unreadable, or not of the observed form,
+including one nested too deeply to parse. It must let a damaged step in an
+earlier turn leave this turn's report, number each withheld value within the
+result so that two different names stay different, and keep no step content
+and no value that holds the signed-in account. A log longer than
 the helper reads must leave `model_observed.matches_selection` unsettled. The
 worker's output and the CLI's error text are kept as the CLI wrote them.
 

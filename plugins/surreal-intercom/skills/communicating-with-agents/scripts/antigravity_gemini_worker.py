@@ -83,7 +83,7 @@ APP_DATA_LINE = re.compile(r"CLI app data directory: (/.*)$")
 # kept from the log, and no value read from it or from a transcript, holds a
 # token of that shape.
 ACCOUNT_SHAPE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
-WITHHELD = "<withheld>"
+WITHHELD = "<withheld {number}>"
 # The transcript is the CLI's internal format, read as observed with agy
 # 1.5.28 only: one JSON step per line, numbered from 0, each turn opening with
 # one USER_INPUT step. A PLANNER_RESPONSE step can carry one tool call, whose
@@ -948,17 +948,13 @@ def unknown_activity(statement):
     return activity(None, None, None, statement)
 
 
-def earlier_turns(result, previous_turns):
-    """The earlier operation's turn count where it counts this result's
-    conversation: counts compare across operations only when the conversation
-    was not seen to change."""
-    return None if result["continuity"] == "different" else previous_turns
-
-
 def no_new_turn(result, previous_turns):
-    """Whether the CLI's count shows no turn after the earlier operation's."""
-    turns, earlier = result["harness"]["num_turns"], earlier_turns(result, previous_turns)
-    return earlier is not None and turns is not None and turns <= earlier
+    """Whether the CLI's count shows no turn after the earlier operation's, in a
+    conversation not seen to change: another conversation's count is not
+    compared with it."""
+    turns = result["harness"]["num_turns"]
+    return (previous_turns is not None and result["continuity"] != "different"
+            and turns is not None and turns <= previous_turns)
 
 
 def plural(count, noun):
@@ -968,8 +964,9 @@ def plural(count, noun):
 def activity_statement(skills, others, calls, turns, earlier):
     """The activity in words: what was looked for and found, and what it does not cover.
 
-    earlier is the earlier operation's turn count where it counts this
-    conversation, or None.
+    earlier is the earlier operation's turn count, or None. The turn at the
+    CLI's count for this run is taken as this operation's: a count cannot show
+    whether another run made it.
     """
     read, call = SKILL_READ[0], CONNECTOR_CALL[0]
     opening = (f"In this operation's turn, turn {turns} of the conversation, the CLI's "
@@ -994,20 +991,15 @@ def activity_statement(skills, others, calls, turns, earlier):
             for entry in calls) + ".")
     else:
         sentences.append(f"It shows no {call} call.")
-    sentences.append("The report covers only this turn, so a turn made by another run, "
-                     "including one that was stopped, is not in it.")
+    sentences.append("The report covers only this turn, so an earlier turn, including one "
+                     "that another run made or that was stopped, is not in it.")
     if earlier is not None and turns > earlier + 1:
-        missed = (f"turn {earlier + 1} was" if turns == earlier + 2
-                  else f"turns {earlier + 1} to {turns - 1} were")
         sentences.append(f"The earlier operation's result recorded {plural(earlier, 'turn')}, "
-                         f"so {missed} made by another run.")
+                         f"so another run made at least {plural(turns - earlier - 1, 'turn')} "
+                         f"since; that turn {turns} is this operation's is assumed, not shown.")
     sentences.append(f"It covers only {read} reads of a {SKILL_FILE} and {call} calls, not "
                      "shell commands, file writes, or other tools.")
     return " ".join(sentences)
-
-
-def withheld(value):
-    return ACCOUNT_SHAPE.sub(WITHHELD, value)
 
 
 def within(path, folder):
@@ -1015,24 +1007,50 @@ def within(path, folder):
     return os.path.commonpath([path, folder]) == folder
 
 
-def relative(path, root):
-    """A path in root as relative to it, with each name that holds an email address withheld."""
-    return "/".join(withheld(part) for part in os.path.relpath(path, root).split(os.sep))
+class Withholding:
+    """Withheld values within one result, each distinct value numbered from 1 in
+    order of first appearance, so that two different names stay different."""
+
+    def __init__(self):
+        self.numbers = {}
+
+    def whole(self, value):
+        """value as one withheld value."""
+        return WITHHELD.format(number=self.numbers.setdefault(value, len(self.numbers) + 1))
+
+    def __call__(self, value):
+        """value with each token that holds an email address withheld."""
+        return ACCOUNT_SHAPE.sub(lambda match: self.whole(match.group(0)), value)
+
+    def path(self, path, root, home):
+        """A path in root as relative to it, with each name that holds an email
+        address withheld. Where root contains the home folder and the path lies
+        in it, the way from root into the home folder is one withheld value."""
+        parts = []
+        if os.path.isabs(home) and home != root and within(home, root) and within(path, home):
+            parts, root = [self.whole(os.path.relpath(home, root))], home
+        return "/".join(parts + [self(part) for part in os.path.relpath(path, root).split(os.sep)])
 
 
 def read_activity(app_data, result, request, previous_turns=None):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
-    It reports unknown, never none, when the CLI's count shows no turn after
-    the earlier operation's, the CLI is not the version the adapter facts were
-    observed with, or the transcript is missing, unreadable, or not of the form
-    they describe. Each place is kept as a folder's role and a path relative
-    to that folder, never as a host or home path.
+    It reports unknown, never none, when the CLI answered in a different
+    conversation or its count shows no turn after the earlier operation's, the
+    CLI is not the version the adapter facts were observed with, or the
+    transcript is missing, unreadable, or not of the form they describe. Each
+    place is kept as a folder's role and a path relative to that folder, never
+    as a host or home path.
     """
+    hide = Withholding()
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
     if conversation is None or turns is None or turns < 1:
         return unknown_activity("The CLI reported no conversation or no turn for this run, "
                                 f"so this result read no conversation transcript and {CANNOT_SHOW}.")
+    if result["continuity"] == "different":
+        return unknown_activity("The CLI answered in a different conversation, which has no "
+                                "earlier count to show which turn is this operation's, so this "
+                                f"result {CANNOT_SHOW}.")
     if no_new_turn(result, previous_turns):
         return unknown_activity(f"The earlier operation's result recorded "
                                 f"{plural(previous_turns, 'turn')} and this run's CLI reported "
@@ -1040,7 +1058,7 @@ def read_activity(app_data, result, request, previous_turns=None):
                                 f"and this result {CANNOT_SHOW}.")
     version = result["agy"]["version"]
     if version != AGY_OBSERVED_VERSION:
-        found = f"reported version {withheld(version)}" if version else "version could not be read"
+        found = f"reported version {hide(version)}" if version else "version could not be read"
         return unknown_activity(f"This run's CLI {found}, and this helper reads only the "
                                 f"conversation transcript of agy {AGY_OBSERVED_VERSION}, so this "
                                 f"result {CANNOT_SHOW}.")
@@ -1066,17 +1084,17 @@ def read_activity(app_data, result, request, previous_turns=None):
                                 f"so this result {CANNOT_SHOW}.")
     paths, found_calls = found
     if not all(os.path.isabs(path) for path in paths):
-        return unknown_activity(f"The CLI's conversation transcript shows a {SKILL_READ[0]} of a "
-                                f"{SKILL_FILE} by a path that is not absolute, so this helper "
-                                f"cannot tell which folder it came from, and this result "
-                                f"{CANNOT_SHOW}.")
+        return unknown_activity(f"The CLI's conversation transcript shows a completed "
+                                f"{SKILL_READ[0]} of a {SKILL_FILE} by a path that is not "
+                                "absolute, so this helper cannot tell which folder it came "
+                                f"from, and this result {CANNOT_SHOW}.")
     named = [(role, os.path.normpath(folder)) for role, folder in (
         (WORKSPACE_ROLE, request["workspace"]),
         *((ADDED_ROLE.format(number=number), folder) for number, folder
           in enumerate(request.get("additional_directories", []), 1)))]
     places = customization_folders(named)
     home = os.path.normpath(os.path.expanduser("~"))
-    skills, others, seen = [], [], set()
+    found_skills, found_others, seen = [], [], set()
     # One entry per file read, so two skills of one name stay two entries.
     for path in map(os.path.normpath, paths):
         if path in seen:
@@ -1084,17 +1102,20 @@ def read_activity(app_data, result, request, previous_turns=None):
         seen.add(path)
         location = skill_location(path, places, home)
         if location is None:
-            role, root = next(((role, folder) for role, folder in named
-                               if within(path, folder)), (None, None))
-            others.append({"found_in": role, "path": root and relative(path, root)})
-            continue
-        role, root, plugin, name = location
-        skills.append({"skill": withheld(name), "plugin": plugin and withheld(plugin),
-                       "found_in": role, "path": relative(path, root)})
-    calls = [{"server": withheld(server), "tool": withheld(tool),
-              "ended": "done" if done else "error"} for server, tool, done in found_calls]
-    return activity(skills, others, calls, activity_statement(
-        skills, others, calls, turns, earlier_turns(result, previous_turns)))
+            found_others.append(next(((role, path, folder) for role, folder in named
+                                      if within(path, folder)), (None, path, None)))
+        else:
+            found_skills.append((path, *location))
+    # Built in the result's order, so withheld values are numbered as they appear.
+    skills = [{"skill": hide(name), "plugin": plugin and hide(plugin), "found_in": role,
+               "path": hide.path(path, root, home)}
+              for path, role, root, plugin, name in found_skills]
+    others = [{"found_in": role, "path": root and hide.path(path, root, home)}
+              for role, path, root in found_others]
+    calls = [{"server": hide(server), "tool": hide(tool), "ended": "done" if done else "error"}
+             for server, tool, done in found_calls]
+    return activity(skills, others, calls,
+                    activity_statement(skills, others, calls, turns, previous_turns))
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):

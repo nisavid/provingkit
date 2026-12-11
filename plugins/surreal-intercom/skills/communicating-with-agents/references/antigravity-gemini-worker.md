@@ -201,19 +201,24 @@ Whether `usage` also covers the whole conversation was not established, so do
 not subtract one result's token counts from another's.
 
 `worker_activity` reports what the CLI's own conversation transcript shows for
-only this operation's turn. A turn made by another run, including one that was
-stopped, is not in it. When the CLI's count shows no turn after the count that
-the earlier operation's result recorded, in a conversation not seen to change,
-the transcript's last turn is not this operation's, and the result cannot show
-the activity. When turns came between that count and this turn, the
-`statement` names them as made by another run; a continuation answered in a
-different conversation has no count to compare. The helper reads the
-transcript only of agy 1.5.28, the version it was written against, which
-`written_for_agy` names. For any other version, or when the version cannot be
-read, the result cannot show the activity. Within that version, the report
-looks only for completed `read_file` reads of a `SKILL.md` and `call_mcp_tool`
-calls. It does not cover shell commands, file writes, or other tools, so a
-report without skills or connector calls says nothing about them.
+only this operation's turn, which the helper takes to be the turn at the CLI's
+count for this run. An earlier turn, including one that another run made or
+that was stopped, is not in it. When the CLI's count shows no turn after the
+count that the earlier operation's result recorded, the transcript's last turn
+is not this operation's, and the result cannot show the activity. When the CLI
+answered in a different conversation, which has no earlier count to show which
+turn is this operation's, the result cannot show it either. When the count is
+more than one past the earlier count, another run made a turn since, and the
+`statement` says that this turn being this operation's is assumed, not shown.
+A count cannot show one case: when another run, such as a killed one, made a
+turn after the named operation and this run added none, that turn is reported
+as this operation's. The helper reads the transcript only of agy 1.5.28, the
+version it was written against, which `written_for_agy` names. For any other
+version, or when the version cannot be read, the result cannot show the
+activity. Within that version, the report looks only for completed
+`read_file` reads of a `SKILL.md` and `call_mcp_tool` calls. It does not cover
+shell commands, file writes, or other tools, so a report without skills or
+connector calls says nothing about them.
 
 `worker_activity.loaded_skills` lists each skill whose `SKILL.md` the worker
 read to completion, by an absolute path, in a folder where, according to
@@ -232,10 +237,12 @@ for the working folder; `added folder N` for the Nth directory in this
 request's `additional_directories`; `workspace repository` or
 `added folder N repository` for the repository root of that folder, when the
 skill lies in a parent of it; and `global skills` for `~/.gemini`.
-A place is kept only this way, never an absolute path or a path in the home
-folder, so two skills of one name differ in `found_in`, `path`, or `plugin`.
-They can match only where the names that tell them apart hold an email
-address and are withheld. Antigravity names a plugin's skill
+When that folder contains the home folder and the file lies in the home
+folder, the way from the folder into the home folder is kept as one withheld
+value, so the path reads as `<withheld N>/` followed by the file's path within
+the home folder. A place is kept only this way, never as an absolute path or by
+the names of the folders that lead to the home folder, so two skills of one
+name differ in `found_in`, `path`, or `plugin`. Antigravity names a plugin's skill
 `<plugin>:<skill>`, and the plugin's name may differ from its folder's. A
 skill that Antigravity only listed is not a loaded skill.
 
@@ -243,7 +250,8 @@ skill that Antigravity only listed is not a loaded skill.
 that the worker read to completion by an absolute path, such as one in an
 ordinary folder or one nested too deep. These are file reads, not counted as
 skills. Each entry gives `found_in`, `workspace` or `added folder N` for the
-folder that holds the file, and `path`, relative to that folder; both are
+folder that holds the file, and `path`, relative to that folder on the same
+terms; both are
 `null` for a file outside the working and added folders that this request
 names.
 
@@ -260,8 +268,8 @@ request's folders.
 
 The transcript is the CLI's internal format, not a stable interface. When it is
 missing, cannot be read in full within the helper's 64 MiB limit, or this turn
-does not have the form that the helper reads or shows a `read_file` of a
-`SKILL.md` by a path that is not absolute, the three lists are `null` and the
+does not have the form that the helper reads or shows a completed `read_file`
+of a `SKILL.md` by a path that is not absolute, the three lists are `null` and the
 statement says that the result cannot show whether the worker loaded a skill or
 called a connector tool; a result that read no transcript says so too. A
 damaged step in an earlier turn does not prevent the report, as long as the
@@ -269,8 +277,10 @@ turns that the helper finds match the CLI's count. Without a transcript of that
 form, the result never says that no skill was loaded or no connector tool was
 called; judge that from the worker's response and its effects. The helper keeps
 nothing else from the transcript, no task, response, tool output, or argument
-beyond a `SKILL.md` path kept as described above, and it replaces any name that
-holds an email address with `<withheld>`. Only the log and the transcript are
+beyond a `SKILL.md` path kept as described above, and it replaces each name, or
+part of a name, that holds an email address with `<withheld N>`, numbered
+within the result so that two different names stay different and one address
+keeps one number. Only the log and the transcript are
 filtered: the worker's standard output and standard error, and the CLI's error
 text in `harness`, are kept and reported as the CLI wrote them.
 
@@ -291,8 +301,10 @@ discharge the earlier task's obligations. It also passes only the directories
 that its own request names. Whether Antigravity keeps a directory added in an
 earlier turn is not established, so repeat the added directories in each
 continuation whose task needs their skills. A `SKILL.md` that the worker reads in
-a directory that only an earlier request added is listed in `other_skill_files`
-without its path, not as a skill. The continuation completes only when
+a directory that only an earlier request added is placed only by the folders
+that this request names: it keeps a path only within them, and counts as a
+skill only in their skill folders, which include those of their parents up to
+the repository root. The continuation completes only when
 Antigravity reports more turns in the conversation than the earlier result recorded,
 whenever both results record a count; otherwise no new turn is shown, and the
 outcome is `lost`. The count is compared with the named operation's result, so
