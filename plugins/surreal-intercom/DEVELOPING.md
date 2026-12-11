@@ -63,8 +63,10 @@ possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
 run's own; and `worker_activity` must report loaded skills and connector tool
-calls from the log, say plainly when it shows neither or cannot show them, and
-keep no line or value that holds the signed-in account.
+calls from the log, say plainly when it shows neither or cannot show them,
+including when the log was longer than the helper reads, and keep no line or
+value from the log that holds the signed-in account. The worker's output and the
+CLI's error text are kept as the CLI wrote them.
 
 Keep the helper's adapter block and the reference's adapter facts in step,
 including every CLI command, flag, and result field that the helper uses. The

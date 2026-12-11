@@ -12,10 +12,11 @@
   caller's part awaits ChatGPT access.
 - Let a caller add folders to the worker's workspace, where Antigravity's
   documentation says skills trigger from their descriptions, while the worker
-  keeps the operator's ordinary configuration. Each result records the folders
-  and reports the skills loaded and connector tools called as far as the CLI's
-  log shows them, saying plainly when it shows neither, without keeping the
-  signed-in account.
+  keeps the operator's ordinary configuration. Each result records the folders.
+  Results will report the skills loaded and connector tools called from the
+  CLI's log once its lines for them are known; until then each result says that
+  the helper cannot show them. No line kept from the log names the signed-in
+  account.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing
   identity in both bounded samples.

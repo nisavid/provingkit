@@ -617,6 +617,29 @@ class ConsumerExamples(Caller):
                          "The CLI's log shows no connector tool call."})
         log = (self.records(request["operation_id"]) / "worker-log.txt").read_text()
         self.assertNotIn(ACCOUNT, log)
+        self.assertIs(result["log_complete"], True)
+
+    def test_a_log_longer_than_the_helper_reads_cannot_show_what_is_absent(self):
+        filler = [f"I1210 15:42:01.{n:06d} 1 noise.go:1] unrelated line {n}" for n in range(200)]
+        beyond = [
+            'I1210 15:42:09.000000 1 skills.go:88] Skill body loaded: name="release-notes-check"',
+            'I1210 15:42:09.100000 1 mcp.go:51] MCP tool call: server="docs" tool="search"',
+            'I1210 15:42:09.200000 1 model_config_manager.go:379] Propagating selected '
+            'model override to backend: label="Gemini 4 Carbon (High)"',
+        ]
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "log": NEON_XHIGH_LOG + filler + beyond})
+        result = self.in_process(self.request(), SKILL_LOAD_LINE=SKILL_LOAD_PATTERN,
+                                 CONNECTOR_TOOL_LINE=CONNECTOR_TOOL_PATTERN, LOG_READ_LIMIT=4096)
+
+        self.assertIs(result["log_complete"], False)
+        # The part read names only the selected model, but the rest may name another.
+        self.assertEqual(result["model_observed"]["labels"], ["Gemini 4 Neon (XHigh)"])
+        self.assertIsNone(result["model_observed"]["matches_selection"])
+        activity = result["worker_activity"]
+        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
+        self.assertNotIn("The CLI's log shows no", activity["statement"])
+        self.assertEqual(activity["statement"].count("cannot show that none happened"), 2)
 
     def test_a_log_format_the_helper_does_not_know_shows_nothing_either_way(self):
         # No skill-load or connector-call line format is established for the
@@ -1005,6 +1028,33 @@ class Interruption(Caller):
         self.assert_gone(worker)
         self.assertEqual(self.show(request["operation_id"])["reason"], "helper_interrupted")
 
+    def test_a_killed_helpers_log_folder_is_found_through_the_record_the_procedure_names(self):
+        self.script(turn={"sleep": 30, "honor_print_timeout": False})
+        request = self.request()
+        helper = self.start_helper(request)
+        worker = self.wait_for_turn()
+        helper.kill()
+        helper.communicate(timeout=10)
+        try:
+            result = self.show(request["operation_id"])
+            # The procedure's killed-helper paragraph names the record by its refs key.
+            paragraph = reference_prose().split(
+                "The helper's private log folder can also remain.", 1)[1]
+            paragraph = paragraph.split("delete that folder", 1)[0]
+            key = re.search(r"`refs\.([a-z_]+)`", paragraph).group(1)
+            self.assertIn(key, result["refs"], result["refs"])
+            claim_path = Path(result["refs"][key])
+            self.assertEqual(claim_path.name, "claim.json")
+            arguments = json.loads(claim_path.read_text())["arguments_without_task"]
+            folder = Path(arguments[arguments.index("--log-file") + 1]).parent
+            self.assertTrue(folder.is_dir())
+            self.assertEqual(folder.parent, self.base / "tmp")
+            self.assertTrue(folder.name.startswith("antigravity-worker-"))
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(worker, signal.SIGKILL)
+        self.assert_gone(worker)
+
     def test_a_killed_helper_reports_lost_and_whether_its_worker_still_runs(self):
         self.script(turn={"sleep": 30, "honor_print_timeout": False})
         request = self.request()
@@ -1125,7 +1175,7 @@ class ProcedureBinding(unittest.TestCase):
                 self.assertTrue("if `task_sent` is `no`" in sentence.lower()
                                 or "do not start a new operation" in sentence, sentence)
 
-    def test_no_result_detail_carries_a_next_step_the_table_owns(self):
+    def test_no_result_detail_mentions_resending(self):
         helper = load_helper(self)
         for reason, detail in helper.DETAILS.items():
             with self.subTest(reason=reason):
