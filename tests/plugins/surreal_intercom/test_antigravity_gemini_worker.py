@@ -55,6 +55,7 @@ NEON_XHIGH_LOG = [
     'I1210 15:42:01.444214 1 model_config_manager.go:379] Propagating selected '
     'model override to backend: label="Gemini 4 Neon (XHigh)"',
 ]
+SUPPORTED_VERSIONS = ["1.5.28", "1.5.29"]
 ACCOUNT = "someone@example.invalid"
 ACCOUNT_LINE = f"I1210 15:42:01.471042 1 printmode.go:442] Print mode: authenticated as {ACCOUNT}"
 # Conversation transcripts in the shapes observed with agy 1.5.28: one step per
@@ -174,7 +175,9 @@ os.umask(mask)
 with open(os.environ["FAKE_AGY_CALLS"], "a") as calls:
     calls.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "pid": os.getpid(),
                             "umask": mask, "home": os.environ.get("HOME"),
-                            "setting": os.environ.get("FAKE_AGY_OPERATOR_SETTING")}) + "\n")
+                            "setting": os.environ.get("FAKE_AGY_OPERATOR_SETTING"),
+                            "auto_update": os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE")})
+                + "\n")
 signed_out = os.path.exists(os.environ["FAKE_AGY_CALLS"] + ".signed-out")
 if argv == ["--version"]:
     print(scenario.get("version", "1.5.28"))
@@ -188,6 +191,14 @@ if argv == ["login", "--status"]:
 if argv[:1] == ["login"]:
     sys.exit(97)
 if argv == ["models"]:
+    if scenario.get("replaced_during_check"):
+        # An update replaces the program with a new file, as one replaced agy
+        # seconds after another program started it.
+        program = os.path.realpath(sys.argv[0])
+        with open(program, "rb") as source, open(program + ".new", "wb") as target:
+            target.write(source.read())
+        os.chmod(program + ".new", 0o755)
+        os.replace(program + ".new", program)
     time.sleep(scenario.get("models_sleep", 0))
     print("Fetching available models...", file=sys.stderr)
     for slug, label in scenario["models"]:
@@ -313,10 +324,12 @@ class Caller(unittest.TestCase):
                     "HOME": str(self.home), "FAKE_AGY_OPERATOR_SETTING": "kept"}
         self.script(turn={"stdout": success("No factual errors found.")})
 
-    def script(self, *, turn, signed_in=True, models=MODELS, models_sleep=0, version="1.5.28"):
+    def script(self, *, turn, signed_in=True, models=MODELS, models_sleep=0, version="1.5.28",
+               replaced=False):
         self.scenario_path.write_text(json.dumps(
             {"signed_in": signed_in, "models": models, "turn": turn,
-             "models_sleep": models_sleep, "version": version}), encoding="utf-8")
+             "models_sleep": models_sleep, "version": version,
+             "replaced_during_check": replaced}), encoding="utf-8")
 
     def request(self, **changes):
         value = reference_request()
@@ -568,6 +581,81 @@ class ConsumerExamples(Caller):
         self.assertEqual(after["attempt_id"], request["attempt_id"])
         self.assertEqual(len(self.turns()), 1)
 
+    def test_an_unsupported_cli_version_is_refused_before_anything_is_sent(self):
+        # agy updates itself, so the version a caller finds can be one that the
+        # helper has not been checked against, or one it cannot read.
+        for version, reported in (("1.6.0", "1.6.0"), ("1.5.27", "1.5.27"), ("", None)):
+            with self.subTest(version=version):
+                self.calls_path.unlink(missing_ok=True)
+                self.script(turn={"stdout": success("unused")}, version=version)
+                operation = "version-" + (version or "unreadable")
+                request = self.request(operation_id=operation, message_id=operation,
+                                       attempt_id=operation)
+                result = self.run_helper(request)
+
+                self.assert_not_sent(result, "refused")
+                self.assertEqual(result["reason"], "cli_version_unsupported")
+                self.assertEqual(result["agy"]["version"], reported)
+                self.assertEqual(result["agy"]["supported_versions"], SUPPORTED_VERSIONS)
+                self.assertIn("1.5.28 and 1.5.29", result["detail"])
+                self.assertIn("Nothing was sent", result["detail"])
+                # Only the version was read: no sign-in check, model listing,
+                # mailbox entry, or worker.
+                self.assertEqual([call["argv"] for call in self.calls()], [["--version"]])
+                self.assertIsNone(self.attempt(request["message_id"]))
+                self.assertEqual(self.show(operation)["reason"], "cli_version_unsupported")
+
+        # Once a supported version is installed, a new operation sends the task
+        # once, and the same message and attempt identities serve, because
+        # nothing was planned or claimed.
+        self.script(turn={"stdout": success("Line 3: the date is wrong.")}, version="1.5.29")
+        after = self.run_helper(self.request(operation_id="version-supported",
+                                             message_id="version-1.6.0",
+                                             attempt_id="version-1.6.0"))
+        self.assert_completed(after, response="Line 3: the date is wrong.",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertEqual(len(self.turns()), 1)
+
+    def test_a_cli_replaced_during_the_check_is_refused_before_anything_is_sent(self):
+        # An update that another program started can replace agy between the
+        # helper's version check and its worker start, and the worker would then
+        # run a version that nobody checked.
+        self.script(turn={"stdout": success("unused")}, version="1.5.29", replaced=True)
+        request = self.request(operation_id="replaced", message_id="replaced",
+                               attempt_id="replaced")
+        result = self.run_helper(request)
+
+        self.assert_not_sent(result, "refused")
+        self.assertEqual(result["reason"], "cli_changed_during_check")
+        self.assertIn("Nothing was sent", result["detail"])
+        self.assertEqual([call["argv"] for call in self.calls()],
+                         [["--version"], ["login", "--status"], ["models"]])
+        self.assertIsNone(self.attempt(request["message_id"]))
+
+    def test_each_supported_cli_version_reports_the_workers_activity(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        for version in SUPPORTED_VERSIONS:
+            with self.subTest(version=version):
+                shutil.rmtree(self.home / ".gemini", ignore_errors=True)
+                self.script(version=version, turn={
+                    "stdout": success("Line 3: the date is wrong."),
+                    "transcript": transcript([(read_file(skill), "DONE"),
+                                              (mcp_call("docs_docs", "search"), "DONE")])})
+                operation = "supported-" + version
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation))
+
+                self.assert_completed(result, response="Line 3: the date is wrong.",
+                                      conversation_id=NEW_CONVERSATION)
+                self.assertEqual(result["agy"]["version"], version)
+                activity = result["worker_activity"]
+                self.assertEqual(activity["written_for_agy"], SUPPORTED_VERSIONS)
+                self.assertEqual(activity["loaded_skills"], [
+                    {"skill": "release-notes-check", "plugin": None, "found_in": "workspace",
+                     "path": ".agents/skills/release-notes-check/SKILL.md"}])
+                self.assertEqual(activity["connector_tool_calls"],
+                                 [{"server": "docs_docs", "tool": "search", "ended": "done"}])
+
     def test_sign_in_lost_during_the_run_is_continued_after_the_operator_signs_in(self):
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
                    "error": "You are not logged into Antigravity.", "duration_seconds": 0.5,
@@ -707,7 +795,7 @@ class ConsumerExamples(Caller):
         self.assert_completed(result, response="Line 3: the date is wrong.",
                               conversation_id=NEW_CONVERSATION)
         self.assertEqual(result["worker_activity"], {
-            "source": "cli-transcript", "written_for_agy": "1.5.28",
+            "source": "cli-transcript", "written_for_agy": SUPPORTED_VERSIONS,
             # Each skill is placed by the role of the folder it was found in and
             # its path relative to that folder, never by a host or home path.
             "loaded_skills": [
@@ -1484,16 +1572,12 @@ class ConsumerExamples(Caller):
         # turns found no longer match the CLI's count.
         hidden = numbered(["{not json", *steps[1:], *steps])
         read = "could not be found or read"
-        unfamiliar = "does not have the form that this helper reads, written against agy 1.5.28"
+        unfamiliar = ("does not have the form that this helper reads, as observed with agy "
+                      "1.5.28 and 1.5.29")
         for case, scenario, reason in (
             ("missing", {}, read),
             ("a log that names no app data folder",
              {"transcript": steps, "app_data_line": False}, "does not name its app data folder"),
-            ("a CLI of another version", {"transcript": steps, "version": "1.6.0"},
-             "This run's CLI reported version 1.6.0, and this helper reads only the "
-             "conversation transcript of agy 1.5.28"),
-            ("a CLI whose version cannot be read", {"transcript": steps, "version": ""},
-             "This run's CLI version could not be read"),
             ("not json", {"transcript": ["{not json"]}, unfamiliar),
             ("an unreadable step in this turn",
              {"transcript": numbered([steps[0], "{not json", *steps[1:]])}, unfamiliar),
@@ -1514,10 +1598,7 @@ class ConsumerExamples(Caller):
               "stdout": success("No factual errors found.", num_turns=2)}, unfamiliar),
         ):
             with self.subTest(case=case):
-                scenario = dict(scenario)
-                version = scenario.pop("version", "1.5.28")
-                self.script(turn={"stdout": success("No factual errors found."), **scenario},
-                            version=version)
+                self.script(turn={"stdout": success("No factual errors found."), **scenario})
                 shutil.rmtree(self.home / ".gemini", ignore_errors=True)
                 operation = "unknown-" + case.replace(" ", "-")
                 result = self.run_helper(self.request(
@@ -1533,7 +1614,7 @@ class ConsumerExamples(Caller):
                 self.assertIn("cannot show whether the worker loaded a skill or called a "
                               "connector tool", activity["statement"])
                 self.assertNotIn("shows no", activity["statement"])
-                self.assertEqual(activity["written_for_agy"], "1.5.28")
+                self.assertEqual(activity["written_for_agy"], SUPPORTED_VERSIONS)
 
     def test_a_log_longer_than_the_helper_reads_does_not_settle_the_model(self):
         filler = [f"I1210 15:42:01.{n:06d} 1 noise.go:1] unrelated line {n}" for n in range(200)]
@@ -1726,6 +1807,34 @@ class Controls(Caller):
         self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
         for name in ("request.json", "claim.json", "result.json"):
             self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600, name)
+
+    def test_every_cli_start_turns_off_the_clis_own_updater(self):
+        # agy can replace itself with a newer version when it starts. No start
+        # that the helper makes may do so, its version check included, whatever
+        # the caller's environment says; a failed turn adds the sign-in recheck.
+        failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
+                   "error": "model request failed", "duration_seconds": 1.0, "num_turns": 1,
+                   "usage": USAGE, "finished_reason": "error"}
+        self.script(turn={"stdout": failure, "exit": 3})
+        for caller_setting in (None, "0", "1"):
+            with self.subTest(caller_setting=caller_setting):
+                self.calls_path.unlink(missing_ok=True)
+                self.env.pop("AGY_CLI_DISABLE_AUTO_UPDATE", None)
+                if caller_setting is not None:
+                    self.env["AGY_CLI_DISABLE_AUTO_UPDATE"] = caller_setting
+                operation = f"updater-{caller_setting}"
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation))
+
+                self.assertEqual(result["outcome"], "failed", result)
+                calls = self.calls()
+                self.assertEqual([call["argv"][0] for call in calls],
+                                 ["--version", "login", "models",
+                                  "--print=" + reference_request()["payload"], "login"])
+                self.assertEqual([call["auto_update"] for call in calls], ["1"] * len(calls))
+                # Nothing else in the caller's environment changes.
+                self.assertEqual({call["setting"] for call in calls}, {"kept"})
+                self.assertEqual({call["home"] for call in calls}, {self.env["HOME"]})
 
     def test_an_interruption_just_before_the_worker_starts_sends_nothing(self):
         helper = load_helper(self)
@@ -2084,8 +2193,10 @@ class ProcedureBinding(unittest.TestCase):
                 continue
             if start <= node.lineno <= end or own_flags.lineno <= node.lineno <= own_flags.end_lineno:
                 continue
+            # The CLI's flags, listing separator, task argument, and environment
+            # variables, such as the one that turns off its updater.
             if (node.value.startswith("--") or "\t" in node.value or "print=" in node.value
-                    or "AGY_ERROR" in node.value):
+                    or node.value.startswith("AGY_")):
                 found.append((node.lineno, node.value))
         self.assertEqual(found, [])
         # Text grammars, such as the slug's effort token, also live in the block.
@@ -2210,7 +2321,8 @@ class ProcedureBinding(unittest.TestCase):
             "`.agents/skills/<name>/SKILL.md`", "conversation transcript",
             "refused or failed", "no success was seen", "as a call that ran was observed to end",
             "never says that no skill was loaded or no connector tool was called",
-            "agy 1.5.28", "any other version", "only this operation's turn",
+            "the `agy` versions that it supports, which `written_for_agy` lists",
+            "only this operation's turn",
             "shell commands", "repeat the added directories",
             "`workspace repository`", "`global skills`", "relative to",
             "never kept as an absolute path",
@@ -2247,6 +2359,47 @@ class ProcedureBinding(unittest.TestCase):
                        "observed with one call each"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)
+
+    def test_the_procedure_gives_the_version_check_before_a_run(self):
+        helper = load_helper(self)
+        self.assertEqual(list(helper.AGY_SUPPORTED_VERSIONS), SUPPORTED_VERSIONS)
+        prose = reference_prose()
+        check = prose.split("## Check The CLI Version", 1)[1].split("## ", 1)[0]
+        for required in (
+            "AGY_CLI_DISABLE_AUTO_UPDATE=1 agy --version", "`agy.supported_versions`",
+            "updates itself", "on purpose", "`cli_version_unsupported`",
+            "needs a revision of the helper", "not a rollback",
+            "every `agy` start that the helper makes",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, check)
+        facts = prose.split("## Adapter Facts", 1)[1]
+        for version in SUPPORTED_VERSIONS:
+            with self.subTest(version=version):
+                self.assertIn(f"`agy` {version}", facts)
+        [(_outcome, _established, _sent, next_step)] = [
+            row for row in reference_rows() if row[0] == "refused"]
+        self.assertIn("`cli_version_unsupported`", next_step)
+        self.assertIn("(#check-the-cli-version)", next_step)
+        entry = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("`agy` updates itself", entry)
+
+    def test_the_procedure_answers_a_new_callers_setup_questions(self):
+        prose = reference_prose()
+        for required in (
+            # Where the helper is, without guessing a plugin folder.
+            "base directory", "the folder that holds the skill's `SKILL.md`",
+            # Which part of the mailbox procedure applies.
+            "uses only the `init` step",
+            # What a test skill's frontmatter holds.
+            "name: release-notes-check", "description: Use when",
+            # What a real caller puts in the authority and hold fields.
+            "`authority_ref` points to the grant", "each hold that applies",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, prose)
+        entry = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("base directory", entry)
 
     def test_the_entry_point_names_the_workers_reply_route_and_activity(self):
         prose = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())

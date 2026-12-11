@@ -96,7 +96,9 @@ revision before execution:
   CLI with its selected model and effort, or a follow-up in a conversation it
   started there. Its result's `worker_activity` says which skills the worker
   read and which connector tools it called in that turn, where the CLI's
-  transcript can show them. Verified for Claude Code callers only.
+  transcript can show them. `agy` updates itself, so the helper refuses a
+  version whose transcript it has not been checked against. Verified for
+  Claude Code callers only.
 - [Codex owner admission](references/codex-owner-admission.md): one message to the
   exact existing local Codex recipient through its discovered owner, consuming
   the guarded nomination when the ordinary-entry procedure produced it.
@@ -105,10 +107,11 @@ revision before execution:
 - [Mailbox and reconciliation](references/native-codex-mailbox.md): immutable
   messages, attempts, observations, and replacement intake.
 
-Resolve scripts relative to this installed skill. Keep stores and private captures
-outside the plugin. Preserve the selected existing store and original records.
-Claim before effects, follow the original invocation to its result, and retain
-partial outcomes and actual owned closure.
+Resolve scripts relative to this installed skill's folder, which Claude Code
+names as the skill's base directory when it loads the skill. Keep stores and
+private captures outside the plugin. Preserve the selected existing store and
+original records. Claim before effects, follow the original invocation to its
+result, and retain partial outcomes and actual owned closure.
 
 ## Consume The Result
 

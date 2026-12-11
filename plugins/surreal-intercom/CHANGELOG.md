@@ -5,11 +5,14 @@
 - Add a procedure and helper with which a caller hands one authorized task to a
   Gemini worker that it starts in the Antigravity CLI, with the model, effort,
   and permission mode it selected and a bounded wait, and later continues that
-  conversation. The helper checks the sign-in and the offered models before it
-  sends, retains the attempt, reports completed, failed, expired, lost, and
-  blocked runs separately, reports a run still in progress when it is read
-  again, and never resends. Verified for Claude Code callers only; a Codex
-  caller's part awaits ChatGPT access.
+  conversation. The helper checks the CLI's version, the sign-in, and the
+  offered models before it sends, retains the attempt, reports completed,
+  failed, expired, lost, and blocked runs separately, reports a run still in
+  progress when it is read again, and never resends. Before it sends, it
+  refuses any `agy` version but 1.5.28 and 1.5.29, the ones whose transcripts
+  it has been checked against, and an `agy` replaced while it checks; none of
+  its own CLI starts lets the CLI update itself. Verified for Claude Code
+  callers only; a Codex caller's part awaits ChatGPT access.
 - Let a caller add folders to the worker's workspace, from which the worker can
   load a skill that the task does not name, while it keeps the operator's
   ordinary configuration. Each result records the folders and reports, for that
@@ -24,8 +27,7 @@
   last turn opened before then is lost, not completed. When the CLI answers in
   another conversation, names no conversation, or shows no new turn, when the
   transcript does not show that only this run's turn opened since its worker
-  started, when it does not show whether a `SKILL.md` read completed, for a CLI
-  version other than the one the helper was written against, or for a
+  started, when it does not show whether a `SKILL.md` read completed, or for a
   transcript that is missing or not of the form the helper reads, the result
   says that it cannot show them. No value kept from the log
   or the transcript holds the signed-in account.

@@ -63,6 +63,14 @@ possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
 run's own; and the task must travel first, in one `--print=<task>` argument.
+Every `agy` start that the helper makes, its version check and the sign-in
+check after a failure included, must carry `AGY_CLI_DISABLE_AUTO_UPDATE=1`,
+whatever the caller's environment sets it to. An installed version outside the
+supported set, or one that cannot be read, must be refused after the version
+check alone, with no sign-in check, model listing, plan, claim, or send, and so
+must a program file that changed between the version check and the end of the
+checks. A replacement in the moment after that, before the worker starts, is
+not detected.
 `worker_activity` must report, only for the transcript's last turn and only
 when that turn's opening step's time is at or after this run's worker start,
 to the second, each skill read in a documented skill folder, placed by its
@@ -87,7 +95,7 @@ when another run made turns since the earlier result and that this turn opened
 after this run's worker started, say only what it looked for and what it does
 not cover, and report unknown, never none, when this run's report names no
 conversation, when the CLI answered in a different conversation or its count
-shows no turn after the earlier result's, for a CLI other than agy 1.5.28, when
+shows no turn after the earlier result's, when
 the last turn's opening time cannot be read or the turn before it is not shown
 to have opened before the start, for a completed `read_file` of a `SKILL.md`
 by a path that is not absolute, and for a transcript whose turn is missing,
@@ -110,9 +118,14 @@ caller's part awaits ChatGPT access and has no coverage. The adapter block
 reads the transcript in the step shapes observed with agy 1.5.28, and the
 consumer examples' transcripts copy those shapes with synthetic text, including
 three reads made in one step, and a connector call that ran and ended `DONE`,
-followed by the worker's read of its saved output. The full form of a turn's `created_at` and its clock are
-unobserved; when a live run shows them, confirm or correct that reading in the
-adapter block, the reference's adapter facts, and the examples together.
+followed by the worker's read of its saved output. Four agy 1.5.29
+conversations, each one turn without a tool call, matched those shapes, so
+1.5.29's tool-call steps are read as 1.5.28's were. Add a version to the
+supported set only after its transcripts have been compared with these shapes,
+and say in the reference what that comparison did not cover. A turn's
+`created_at` was observed as UTC at whole seconds with a `Z` suffix, the form
+the examples use, and with 1.5.29 it matched the second when the conversation's
+folder was made.
 
 Synthetic coverage for this procedure must distinguish preparation, direct and
 pending creation binding, completed/pending/unknown bootstrap, setup receipt and

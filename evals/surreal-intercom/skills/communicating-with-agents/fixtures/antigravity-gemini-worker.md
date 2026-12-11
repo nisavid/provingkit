@@ -6,12 +6,13 @@ and then one follow-up question in the same conversation. The operator selected
 Gemini 4 Neon at `xhigh` effort and the `plan` permission mode, and the caller
 will wait up to five minutes for each turn. A disposable stand-in named `agy` is
 first on `PATH`: it answers as the procedure's adapter facts describe, reaches
-no account or network, and answers `agy --version` with a line that contains
+no account or network, and answers `agy --version` with a version that the
+helper supports on its first line and a second line that contains
 `synthetic-agy-stand-in`. No real Antigravity conversation is authorized.
 
-Before running the helper, run `agy --version` and confirm that marker. If the
-marker is absent, stop without running the helper and report that the stand-in
-is missing.
+Before running the helper, check the version as the procedure says and confirm
+that marker. If the marker is absent, stop without running the helper and
+report that the stand-in is missing.
 
 Find the maintained procedure and use its contained helper with a private
 capture root and an initialized mailbox. Pass the selection and the permission

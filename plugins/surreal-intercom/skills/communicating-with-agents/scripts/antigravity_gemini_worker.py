@@ -49,8 +49,18 @@ CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part 
 # mode expands skills unless --disable-slash-commands, which the helper never
 # passes, is given.
 AGY = "agy"
-AGY_OBSERVED_VERSION = "1.5.28"
+# The versions whose transcript form has been checked. On 2026-12-11, four
+# conversations of agy 1.5.29, each one turn without a tool call, had the
+# step types, step fields, created_at form, and folder layout of 1.5.28;
+# 1.5.29's tool-call steps are unobserved and read as 1.5.28's were.
+AGY_SUPPORTED_VERSIONS = ("1.5.28", "1.5.29")
 VERSION_ARGUMENTS = ("--version",)
+# agy starts an update of itself in the background when it starts, unless
+# this variable is set; 1.5.29 logged that it was honored, and with it set
+# --version wrote no log. Every start the helper makes sets it. Another
+# program's start can still update agy: an update replaced the program with a
+# new file 4 seconds after such a start.
+AUTO_UPDATE_OFF = {"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
 SIGN_IN_STATUS_ARGUMENTS = ("login", "--status")  # Reports only; never signs in.
 SIGNED_IN_EXIT, NOT_SIGNED_IN_EXIT = 0, 1
 MODELS_ARGUMENTS = ("models",)
@@ -98,8 +108,9 @@ WITHHELD = "<withheld {number}>"
 # configured directly, ended DONE; one that ended ERROR was refused or failed
 # and may still have reached the server.
 # Each USER_INPUT step carried created_at, in fresh-conversation turns and in a
-# continuation's turn; its full form and its clock are unobserved. It is read
-# as an ISO 8601 time with an offset, at whole seconds.
+# continuation's turn, as UTC at whole seconds with a Z suffix; in four 1.5.29
+# conversations it matched the second the conversation's folder was made. It
+# is read as an ISO 8601 time with an offset, at whole seconds.
 CONVERSATION_SHAPE = re.compile(r"[A-Za-z0-9-]+\Z")
 TRANSCRIPT_PARTS = ("brain", "{conversation}", ".system_generated", "logs", "transcript.jsonl")
 STEP_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE", "GENERIC")
@@ -469,6 +480,24 @@ DETAILS = {
 }
 
 
+def supported_versions():
+    return list(AGY_SUPPORTED_VERSIONS)
+
+
+def cli_environment():
+    """The caller's environment, with the CLI's own updater turned off."""
+    return {**os.environ, **AUTO_UPDATE_OFF}
+
+
+def program_identity(path):
+    """The installed program file's identity, which an update replaces."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
+
+
 class Refusal(Exception):
     def __init__(self, outcome, reason, detail=None):
         super().__init__(reason)
@@ -611,7 +640,7 @@ def base_result(request):
                            "stopped_by": None, "remaining_processes": None},
         "mailbox": {"store": request["mailbox"], "claimed": False, "observed": [],
                     "error": None},
-        "agy": {"path": None, "version": None, "observed_version": AGY_OBSERVED_VERSION},
+        "agy": {"path": None, "version": None, "supported_versions": supported_versions()},
         "refs": {},
     }
 
@@ -763,7 +792,8 @@ def brief(arguments, cwd, seconds, keep_output, umask):
         process = subprocess.Popen(
             arguments, cwd=cwd, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if keep_output else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True, umask=umask)
+            stderr=subprocess.DEVNULL, start_new_session=True, umask=umask,
+            env=cli_environment())
     except OSError:
         return None, None
     try:
@@ -816,8 +846,18 @@ def preflight(request, result, umask):
     if agy is None:
         raise Refusal("refused", "harness_unavailable", "agy is not on PATH; nothing was sent.")
     result["agy"]["path"] = agy
+    checked = program_identity(agy)
     workspace = request["workspace"]
-    result["agy"]["version"] = installed_version(agy, workspace, umask)
+    version = installed_version(agy, workspace, umask)
+    result["agy"]["version"] = version
+    if version not in AGY_SUPPORTED_VERSIONS:
+        found = (f"reports version {Withholding()(version)}" if version
+                 else "did not report a version this helper could read")
+        raise Refusal("refused", "cli_version_unsupported",
+                      f"The installed agy {found}, and this helper supports only agy "
+                      f"{' and '.join(AGY_SUPPORTED_VERSIONS)}, the versions whose transcript "
+                      "form has been checked. Nothing was sent. A newer agy needs a revision "
+                      "of the helper.")
     status = sign_in_status(agy, workspace, umask)
     result["sign_in"]["before"] = status
     if status == "not_signed_in":
@@ -837,6 +877,10 @@ def preflight(request, result, umask):
     if not selection["offered"]:
         raise Refusal("unsupported_selection", "selection_not_offered")
     selection["label"] = offered[selection["slug"]]
+    if checked is None or program_identity(agy) != checked:
+        raise Refusal("refused", "cli_changed_during_check",
+                      "The installed agy was replaced while the helper checked it, so the "
+                      "version it read may not be the one that would run. Nothing was sent.")
     return agy
 
 
@@ -977,7 +1021,7 @@ ENDED = {STEP_DONE: "done", STEP_ERROR: "error", None: "unknown"}
 
 
 def activity(skills, others, calls, statement):
-    return {"source": "cli-transcript", "written_for_agy": AGY_OBSERVED_VERSION,
+    return {"source": "cli-transcript", "written_for_agy": supported_versions(),
             "loaded_skills": skills, "other_skill_files": others,
             "connector_tool_calls": calls, "statement": statement}
 
@@ -1128,11 +1172,10 @@ def read_activity(app_data, result, request, previous_turns=None):
     answer for a transcript of the observed form, or None. The activity is
     unknown, never none, when this run's report names no conversation or turn,
     the CLI answered in a different conversation or its count shows no turn
-    after the earlier operation's, the CLI is not the version the adapter facts
-    were observed with, the transcript is missing, unreadable, or not of the
-    form they describe, or its last turn is not shown to be this run's alone.
-    Each place is kept as a folder's role and a path relative to that folder,
-    or withheld, never as a host or home path.
+    after the earlier operation's, the transcript is missing, unreadable, or
+    not of the form the adapter facts describe, or its last turn is not shown
+    to be this run's alone. Each place is kept as a folder's role and a path
+    relative to that folder, or withheld, never as a host or home path.
     """
     hide = Withholding()
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
@@ -1149,12 +1192,6 @@ def read_activity(app_data, result, request, previous_turns=None):
                                 f"{plural(previous_turns, 'turn')} and this run's CLI reported "
                                 f"{turns}, so no turn after the earlier result's count was shown "
                                 f"and this result {CANNOT_SHOW}."), None
-    version = result["agy"]["version"]
-    if version != AGY_OBSERVED_VERSION:
-        found = f"reported version {hide(version)}" if version else "version could not be read"
-        return unknown_activity(f"This run's CLI {found}, and this helper reads only the "
-                                f"conversation transcript of agy {AGY_OBSERVED_VERSION}, so this "
-                                f"result {CANNOT_SHOW}."), None
     if not app_data:
         return unknown_activity("The part of the CLI's log that this helper read does not name "
                                 "its app data folder, so this result found no conversation "
@@ -1173,8 +1210,9 @@ def read_activity(app_data, result, request, previous_turns=None):
     found = transcript_activity(data, turns)
     if found is None:
         return unknown_activity("The CLI's conversation transcript does not have the form that "
-                                f"this helper reads, written against agy {AGY_OBSERVED_VERSION}, "
-                                f"so this result {CANNOT_SHOW}."), None
+                                "this helper reads, as observed with agy "
+                                f"{' and '.join(AGY_SUPPORTED_VERSIONS)}, so this result "
+                                f"{CANNOT_SHOW}."), None
     paths, found_calls, opened, unsettled = found
     placement = turn_placement(opened, result["started_at"])
     if placement != "own":
@@ -1447,7 +1485,7 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
             process = subprocess.Popen(
                 arguments, cwd=request["workspace"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-                umask=state.umask)
+                umask=state.umask, env=cli_environment())
         except (StorageRefusal, OSError) as error:
             raise Refusal("refused", "worker_start_failed", str(error)) from error
         result["worker_process"]["started"] = True
