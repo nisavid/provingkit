@@ -10,13 +10,14 @@
   blocked runs separately, reports a run still in progress when it is read
   again, and never resends. Verified for Claude Code callers only; a Codex
   caller's part awaits ChatGPT access.
-- Let a caller add folders to the worker's workspace, where Antigravity's
-  documentation says skills trigger from their descriptions, while the worker
-  keeps the operator's ordinary configuration. Each result records the folders.
-  Results will report the skills loaded and connector tools called from the
-  CLI's log once its lines for them are known; until then each result says that
-  the helper cannot show them. No line kept from the log names the signed-in
-  account.
+- Let a caller add folders to the worker's workspace, from which the worker can
+  load a skill that the task does not name, while it keeps the operator's
+  ordinary configuration. Each result records the folders and reports the skills
+  loaded and the connector tools called in that turn, as the CLI's conversation
+  transcript shows them, with a refused call as attempted, not made. When the
+  transcript is missing or not of the form the helper reads, the result says
+  that it cannot show them. No value kept from the log or the transcript holds
+  the signed-in account.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing
   identity in both bounded samples.

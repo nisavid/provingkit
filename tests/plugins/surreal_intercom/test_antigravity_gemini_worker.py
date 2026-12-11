@@ -57,19 +57,45 @@ NEON_XHIGH_LOG = [
 ]
 ACCOUNT = "someone@example.invalid"
 ACCOUNT_LINE = f"I1210 15:42:01.471042 1 printmode.go:442] Print mode: authenticated as {ACCOUNT}"
-# No log format for a skill load or a connector tool call is established. These
-# invented lines and patterns stand for one, and the tests that use them replace
-# the helper's adapter patterns, as a CLI that records them would.
-SKILL_LOAD_PATTERN = re.compile(r'Skill body loaded: name="(?P<skill>[^"]+)"')
-CONNECTOR_TOOL_PATTERN = re.compile(
-    r'MCP tool call: server="(?P<server>[^"]+)" tool="(?P<tool>[^"]+)"')
-ACTIVITY_LOG = NEON_XHIGH_LOG + [
-    ACCOUNT_LINE,
-    'I1210 15:42:02.100000 1 skills.go:88] Skill body loaded: name="release-notes-check"',
-    'I1210 15:42:03.200000 1 mcp.go:51] MCP tool call: server="docs" tool="search"',
-    'I1210 15:42:03.900000 1 mcp.go:51] MCP tool call: server="docs" tool="search"',
-    f'I1210 15:42:04.000000 1 mcp.go:51] MCP tool call: server="mail" tool="read" for {ACCOUNT}',
-]
+# Conversation transcripts in the shapes observed with agy 1.5.28: one step per
+# line, each turn opening with a USER_INPUT step, each tool call in a
+# PLANNER_RESPONSE step and its status in the GENERIC step after it, and each
+# argument value JSON-encoded text. The text in them is synthetic.
+
+
+def read_file(path):
+    return {"name": "read_file", "args": {"Path": json.dumps(str(path))}}
+
+
+def run_command(line):
+    return {"name": "run_command",
+            "args": {"CommandLine": json.dumps(line), "WaitMsBeforeAsync": "5000"}}
+
+
+def mcp_call(server, tool):
+    return {"name": "call_mcp_tool",
+            "args": {"Arguments": json.dumps({"query": "synthetic"}),
+                     "ServerName": json.dumps(server), "ToolName": json.dumps(tool)}}
+
+
+def transcript(*turns):
+    """The steps of a conversation; each turn lists (tool call, its result's status)."""
+    steps = []
+
+    def add(kind, **fields):
+        steps.append({"step_index": len(steps), "source": "MODEL", "type": kind,
+                      "status": "DONE", "created_at": "2026-12-10T20:42:01Z", **fields})
+
+    for calls in turns:
+        add("USER_INPUT", source="USER_EXPLICIT", truncated_fields=["content"],
+            content=f"<USER_REQUEST>\nReview the synthetic notes for {ACCOUNT}.\n</USER_REQUEST>")
+        for call, status in calls:
+            add("PLANNER_RESPONSE", model="gemini-4-neon-xhigh",
+                thinking="Synthetic reasoning.", tool_calls=[call])
+            add("GENERIC", status=status, content="Synthetic tool output.",
+                **({"error": "synthetic refusal"} if status == "ERROR" else {}))
+        add("PLANNER_RESPONSE", model="gemini-4-neon-xhigh", content="Synthetic answer.")
+    return steps
 
 # The stand-in follows the adapter facts the reference lists. A scenario file
 # scripts each answer, and every invocation is appended to a calls file with
@@ -118,10 +144,21 @@ while index < len(argv):
     index += 2
 turn = scenario["turn"]
 with open(options["--log-file"][0], "a") as log:
+    if turn.get("app_data_line", True):
+        log.write("I1210 15:42:00.100000 1 common.go:217] CLI app data directory: "
+                  + os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli") + "\n")
     for line in turn.get("log", []):
         log.write(line + "\n")
 with open(os.environ["FAKE_AGY_CALLS"] + ".pid", "w") as marker:
     marker.write(str(os.getpid()))
+if "transcript" in turn:
+    conversation = turn.get("transcript_conversation") or turn["stdout"]["conversation_id"]
+    folder = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain",
+                          conversation, ".system_generated", "logs")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "transcript.jsonl"), "w") as steps:
+        for step in turn["transcript"]:
+            steps.write((step if isinstance(step, str) else json.dumps(step)) + "\n")
 if turn.get("sign_out"):
     open(os.environ["FAKE_AGY_CALLS"] + ".signed-out", "w").close()
 if turn.get("ignore_term"):
@@ -200,12 +237,15 @@ class Caller(unittest.TestCase):
         # The helper's private log folder lands under the test root, so a helper
         # that a test kills outright leaves nothing behind.
         (self.base / "tmp").mkdir()
+        # The caller's home, where the stand-in keeps its conversation transcripts.
+        self.home = self.base / "home"
+        self.home.mkdir()
         self.scenario_path = self.base / "scenario.json"
         self.calls_path = self.base / "calls.jsonl"
         self.env = {**os.environ, "PATH": f"{stand_in_dir}{os.pathsep}{os.environ['PATH']}",
                     "FAKE_AGY_SCENARIO": str(self.scenario_path),
                     "FAKE_AGY_CALLS": str(self.calls_path), "TMPDIR": str(self.base / "tmp"),
-                    "FAKE_AGY_OPERATOR_SETTING": "kept"}
+                    "HOME": str(self.home), "FAKE_AGY_OPERATOR_SETTING": "kept"}
         self.script(turn={"stdout": success("No factual errors found.")})
 
     def script(self, *, turn, signed_in=True, models=MODELS, models_sleep=0):
@@ -566,7 +606,7 @@ class ConsumerExamples(Caller):
         [turn] = self.turns()
         # The worker inherits the caller's environment, its home included, so
         # the operator's ordinary Antigravity configuration applies.
-        self.assertEqual(turn["home"], os.environ.get("HOME"))
+        self.assertEqual(turn["home"], self.env["HOME"])
         self.assertEqual(turn["setting"], "kept")
         # The entry adds nothing beyond the run's own settings and the named
         # folder: no settings override, sandbox, agent, project, or permission
@@ -575,94 +615,156 @@ class ConsumerExamples(Caller):
         self.assertEqual(flags, sorted(["--print", "--output-format", "--model", "--mode",
                                         "--print-timeout", "--log-file", "--add-dir"]))
 
-    def test_a_result_reports_the_skills_and_connector_tools_the_log_shows(self):
-        self.script(turn={"stdout": success("Line 3: the date is wrong."), "log": ACTIVITY_LOG})
-        request = self.request()
-        result = self.in_process(request, SKILL_LOAD_LINE=SKILL_LOAD_PATTERN,
-                                 CONNECTOR_TOOL_LINE=CONNECTOR_TOOL_PATTERN)
+    def test_a_result_reports_the_skills_and_connector_calls_its_transcript_shows(self):
+        added = self.base / "skills-a"
+        added.mkdir()
+        skill = added / ".agents/skills/release-notes-check/SKILL.md"
+        workspace_skill = self.workspace / ".agents/skills/style-guide/SKILL.md"
+        own_skill = self.home / ".gemini/antigravity-cli/skills/house-style/SKILL.md"
+        self.script(turn={
+            "stdout": success("Line 3: the date is wrong."),
+            "log": NEON_XHIGH_LOG + [ACCOUNT_LINE],
+            "transcript": transcript([
+                (read_file(skill), "DONE"),
+                (read_file(self.workspace / "draft-outline.txt"), "DONE"),
+                (read_file(workspace_skill), "DONE"),
+                (read_file(added / ".agents/skills/missing/SKILL.md"), "ERROR"),
+                (read_file(own_skill), "DONE"),
+                (read_file(skill), "DONE"),
+                (run_command("ls -la"), "DONE"),
+                (mcp_call("docs_docs", "search"), "DONE"),
+                (mcp_call("context7_context7", "resolve-library-id"), "ERROR"),
+                (mcp_call(f"mail_{ACCOUNT}", "read"), "DONE"),
+            ])})
+        request = self.request(additional_directories=[str(added)])
+        result = self.run_helper(request)
 
         self.assert_completed(result, response="Line 3: the date is wrong.",
                               conversation_id=NEW_CONVERSATION)
-        activity = result["worker_activity"]
-        self.assertEqual(activity["source"], "cli-log")
-        self.assertEqual(activity["loaded_skills"], ["release-notes-check"])
-        self.assertEqual(activity["connector_tool_calls"],
-                         [{"server": "docs", "tool": "search"}, {"server": "mail", "tool": "read"}])
-        self.assertEqual(activity["statement"],
-                         "The CLI's log shows these skills loaded: release-notes-check. "
-                         "The CLI's log shows these connector tool calls: docs/search, mail/read.")
-        # The log is read without keeping the signed-in account, even from a
-        # line whose call the result reports.
+        self.assertEqual(result["worker_activity"], {
+            "source": "cli-transcript", "written_for_agy": "1.5.28",
+            "loaded_skills": [
+                {"skill": "release-notes-check", "path": str(skill)},
+                {"skill": "style-guide", "path": str(workspace_skill)},
+                # A skill outside the workspace and the added folders is named
+                # without its path.
+                {"skill": "house-style", "path": None},
+            ],
+            "connector_tool_calls": [
+                {"server": "docs_docs", "tool": "search", "made": True},
+                # A call that the CLI refused was attempted, not made.
+                {"server": "context7_context7", "tool": "resolve-library-id", "made": False},
+                # A name holding an email address is withheld, not dropped.
+                {"server": "<withheld>", "tool": "read", "made": True},
+            ],
+            "statement": (
+                "The CLI's conversation transcript shows these skills loaded in this turn: "
+                "release-notes-check, style-guide, house-style. It shows these connector "
+                "tool calls in this turn: docs_docs/search (made), "
+                "context7_context7/resolve-library-id (attempted, not made), "
+                "<withheld>/read (made)."),
+        })
+        # Neither the signed-in account nor any of the transcript's text is kept
+        # or reported, and the log is read without keeping the account either.
         directory = self.records(request["operation_id"])
-        log = (directory / "worker-log.txt").read_text(encoding="utf-8")
-        self.assertIn('Skill body loaded: name="release-notes-check"', log)
-        self.assertIn('MCP tool call: server="docs" tool="search"', log)
         retained = "".join(path.read_text(encoding="utf-8", errors="replace")
                            for path in directory.iterdir() if path.is_file())
-        self.assertNotIn(ACCOUNT, retained)
-        self.assertNotIn(ACCOUNT, json.dumps(result))
+        for text in (ACCOUNT, "synthetic notes", "Synthetic tool output", "Synthetic reasoning",
+                     "Synthetic answer", "synthetic refusal", "draft-outline", "ls -la"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, retained)
+                self.assertNotIn(text, json.dumps(result))
 
-    def test_a_result_whose_log_shows_neither_says_so_plainly(self):
-        self.script(turn={"stdout": success("No factual errors found."),
-                          "log": NEON_XHIGH_LOG + [ACCOUNT_LINE]})
-        request = self.request()
-        result = self.in_process(request, SKILL_LOAD_LINE=SKILL_LOAD_PATTERN,
-                                 CONNECTOR_TOOL_LINE=CONNECTOR_TOOL_PATTERN)
+    def test_a_continuation_reports_only_its_own_turn(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        first_turn = [(read_file(skill), "DONE"), (mcp_call("docs_docs", "search"), "DONE")]
+        self.script(turn={"stdout": success("Line 3: the date is wrong."),
+                          "transcript": transcript(first_turn)})
+        first = self.request()
+        earlier = self.run_helper(first)
+        self.assertEqual([entry["skill"] for entry in earlier["worker_activity"]["loaded_skills"]],
+                         ["release-notes-check"])
 
-        self.assert_completed(result, response="No factual errors found.",
+        self.script(turn={"stdout": success("The correct date is 1969.", num_turns=2),
+                          "transcript": transcript(first_turn, [])})
+        result = self.run_helper(self.request(
+            operation_id="review-notes-2", message_id="review-notes-2",
+            attempt_id="review-notes-2-attempt-1", payload="What is the correct date?",
+            previous_operation_id=first["operation_id"]))
+
+        self.assert_completed(result, response="The correct date is 1969.",
                               conversation_id=NEW_CONVERSATION)
-        self.assertEqual(result["worker_activity"], {
-            "source": "cli-log", "loaded_skills": [], "connector_tool_calls": [],
-            "statement": "The CLI's log shows no skill load. "
-                         "The CLI's log shows no connector tool call."})
-        log = (self.records(request["operation_id"]) / "worker-log.txt").read_text()
-        self.assertNotIn(ACCOUNT, log)
-        self.assertIs(result["log_complete"], True)
+        activity = result["worker_activity"]
+        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
+        self.assertEqual(activity["statement"],
+                         "The CLI's conversation transcript shows no skill loaded in this turn. "
+                         "It shows no connector tool call in this turn.")
 
-    def test_a_log_longer_than_the_helper_reads_cannot_show_what_is_absent(self):
+    def test_a_missing_or_unfamiliar_transcript_is_reported_as_unknown(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        steps = transcript([(read_file(skill), "DONE")])
+        two_calls = [dict(step) for step in steps]
+        two_calls[1]["tool_calls"] = [read_file(skill), mcp_call("docs_docs", "search")]
+        raw_path = [dict(step) for step in steps]
+        raw_path[1]["tool_calls"] = [{"name": "read_file", "args": {"Path": str(skill)}}]
+        unfinished = steps[:2]
+        running = [dict(step) for step in steps]
+        running[2]["status"] = "RUNNING"
+        untyped = [dict(step) for step in steps]
+        del untyped[1]["type"]
+        read = "could not be found or read"
+        unfamiliar = "does not have the form that this helper reads, written against agy 1.5.28"
+        for case, scenario, reason in (
+            ("missing", {}, read),
+            ("a log that names no app data folder",
+             {"transcript": steps, "app_data_line": False}, read),
+            ("not json", {"transcript": ["{not json"]}, unfamiliar),
+            ("a step without a type", {"transcript": untyped}, unfamiliar),
+            ("two calls in one step", {"transcript": two_calls}, unfamiliar),
+            ("an argument that is not JSON text", {"transcript": raw_path}, unfamiliar),
+            ("a call with no result step", {"transcript": unfinished}, unfamiliar),
+            ("a result status not observed", {"transcript": running}, unfamiliar),
+            ("more turns than the CLI reported", {"transcript": transcript([], [])}, unfamiliar),
+        ):
+            with self.subTest(case=case):
+                self.script(turn={"stdout": success("No factual errors found."), **scenario})
+                shutil.rmtree(self.home / ".gemini", ignore_errors=True)
+                operation = "unknown-" + case.replace(" ", "-")
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation))
+                self.assert_completed(result, response="No factual errors found.",
+                                      conversation_id=NEW_CONVERSATION)
+                activity = result["worker_activity"]
+                # Unknown, never "no skill loaded".
+                self.assertIsNone(activity["loaded_skills"])
+                self.assertIsNone(activity["connector_tool_calls"])
+                self.assertIn(reason, activity["statement"])
+                self.assertIn("cannot show whether the worker loaded a skill or called a "
+                              "connector tool", activity["statement"])
+                self.assertNotIn("shows no", activity["statement"])
+                self.assertEqual(activity["written_for_agy"], "1.5.28")
+
+    def test_a_log_longer_than_the_helper_reads_does_not_settle_the_model(self):
         filler = [f"I1210 15:42:01.{n:06d} 1 noise.go:1] unrelated line {n}" for n in range(200)]
-        beyond = [
-            'I1210 15:42:09.000000 1 skills.go:88] Skill body loaded: name="release-notes-check"',
-            'I1210 15:42:09.100000 1 mcp.go:51] MCP tool call: server="docs" tool="search"',
-            'I1210 15:42:09.200000 1 model_config_manager.go:379] Propagating selected '
-            'model override to backend: label="Gemini 4 Carbon (High)"',
-        ]
+        beyond = ['I1210 15:42:09.200000 1 model_config_manager.go:379] Propagating selected '
+                  'model override to backend: label="Gemini 4 Carbon (High)"']
         self.script(turn={"stdout": success("No factual errors found."),
                           "log": NEON_XHIGH_LOG + filler + beyond})
-        result = self.in_process(self.request(), SKILL_LOAD_LINE=SKILL_LOAD_PATTERN,
-                                 CONNECTOR_TOOL_LINE=CONNECTOR_TOOL_PATTERN, LOG_READ_LIMIT=4096)
+        result = self.in_process(self.request(), LOG_READ_LIMIT=4096)
 
         self.assertIs(result["log_complete"], False)
         # The part read names only the selected model, but the rest may name another.
         self.assertEqual(result["model_observed"]["labels"], ["Gemini 4 Neon (XHigh)"])
         self.assertIsNone(result["model_observed"]["matches_selection"])
-        activity = result["worker_activity"]
-        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
-        self.assertNotIn("The CLI's log shows no", activity["statement"])
-        self.assertEqual(activity["statement"].count("cannot show that none happened"), 2)
 
-    def test_a_log_format_the_helper_does_not_know_shows_nothing_either_way(self):
-        # No skill-load or connector-call line format is established for the
-        # installed CLI, so the shipped helper says what its log cannot show.
-        self.script(turn={"stdout": success("No factual errors found."), "log": ACTIVITY_LOG})
-        request = self.request()
-        result = self.run_helper(request)
-
-        activity = result["worker_activity"]
-        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
-        self.assertIn("cannot show whether the worker loaded a skill", activity["statement"])
-        self.assertIn("cannot show whether the worker called a connector tool",
-                      activity["statement"])
-        log = (self.records(request["operation_id"]) / "worker-log.txt").read_text()
-        self.assertNotIn(ACCOUNT, log)
-        self.assertNotIn("Skill body loaded", log)
-
-    def test_a_result_whose_worker_never_ran_reads_no_log(self):
+    def test_a_result_whose_worker_never_ran_reads_no_transcript(self):
         result = self.run_helper(self.request(effort="max"))
         self.assert_not_sent(result, "unsupported_selection")
         activity = result["worker_activity"]
-        self.assertEqual((activity["loaded_skills"], activity["connector_tool_calls"]), ([], []))
-        self.assertIn("read no worker log", activity["statement"])
+        self.assertIsNone(activity["loaded_skills"])
+        self.assertIsNone(activity["connector_tool_calls"])
+        self.assertIn("read no conversation transcript", activity["statement"])
+        self.assertIn("cannot show whether the worker loaded a skill", activity["statement"])
 
 
 class Controls(Caller):
@@ -801,8 +903,8 @@ class Controls(Caller):
         helper = load_helper(self)
         original = helper.mailbox_observe
 
-        def interrupted_while_recording(mailbox, request, result, observations):
-            recorded = original(mailbox, request, result, observations)
+        def interrupted_while_recording(mailbox, request, result, observations, **options):
+            recorded = original(mailbox, request, result, observations, **options)
             if observations[0][0] == "unknown" and not result["worker_process"]["started"]:
                 os.kill(os.getpid(), signal.SIGTERM)
             return recorded
@@ -1069,6 +1171,12 @@ class Interruption(Caller):
             self.assertTrue(result["mailbox"]["claimed"])
             self.assertIs(result["worker_process"]["running"], True)
             self.assertIn("may still be running", result["detail"])
+            # The mailbox's evidence for the worker's start is the claim record,
+            # which exists, not a final result that a killed helper never wrote.
+            observations = self.attempt(request["message_id"])["attempts"][-1]["observations"]
+            [started] = [entry for entry in observations if entry["kind"] == "unknown"]
+            self.assertEqual(started["evidence_ref"], result["refs"]["claim"])
+            self.assertTrue(Path(started["evidence_ref"]).is_file())
             again = self.run_helper(request)
             self.assertEqual(again["reason"], "no_terminal_record")
             self.assertEqual(len(self.turns()), 1)
@@ -1237,6 +1345,7 @@ class ProcedureBinding(unittest.TestCase):
             "Once the original invocation has recorded the operation",
             "the one that does not start the worker reports it",
             "delete that folder once `worker_process.running` is `false`",
+            "when it is `null`, once the worker's own time limit has passed",
         ):
             self.assertIn(required, prose)
 
@@ -1258,11 +1367,33 @@ class ProcedureBinding(unittest.TestCase):
         for required in (
             "`worker_activity`", "`worker_activity.loaded_skills`",
             "`worker_activity.connector_tool_calls`", "`statement`",
-            "`.agents/skills/<name>/SKILL.md`",
-            "documented, not observed",
-            "No log line for a skill load or a connector tool call has been observed",
+            "`.agents/skills/<name>/SKILL.md`", "conversation transcript",
+            "attempted, not made", "assumed, not observed",
+            "never says that no skill was loaded or no connector tool was called",
+            "agy 1.5.28",
         ):
-            self.assertIn(required, prose)
+            with self.subTest(required=required):
+                self.assertIn(required, prose)
+        self.assertNotIn("No log line for a skill load or a connector tool call has been observed",
+                         prose)
+
+    def test_the_procedure_never_presents_plan_mode_as_a_barrier_to_tools(self):
+        prose = reference_prose()
+        self.assertIn("does not keep the worker from using tools", prose)
+        self.assertNotIn("before it edits", prose)
+
+    def test_the_procedure_states_the_reviewed_follow_ups(self):
+        prose = reference_prose()
+        for required in (
+            "(native-codex-mailbox.md#capture-claim-and-observe)",
+            "choose another model with the operator, or from those `agy models` lists",
+            "name the conversation's latest operation that has a final result",
+            "In that shorter result, `mailbox` carries only `claimed`",
+            "`output_truncated`",
+            "`log_complete`, which is `true` when the whole log was read",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, prose)
 
 
 if __name__ == "__main__":

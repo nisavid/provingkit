@@ -76,17 +76,29 @@ LOG_LINES = {
     "mode": re.compile(r"Print mode: applying agent mode (\S+)"),
     "label": re.compile(r'Propagating selected model override to backend: label="([^"]*)"'),
 }
-# No log line for a skill load or a connector (MCP) tool call has been
-# observed, so neither pattern is known yet. A skill-load pattern matches only
-# a record that a skill's body was read, never a listing of available skills,
-# and names the skill in its "skill" group. A connector-call pattern names the
-# tool in its "tool" group and, where the line gives it, the server in a
-# "server" group.
-SKILL_LOAD_LINE = None
-CONNECTOR_TOOL_LINE = None
+# The log names the CLI's app data folder, which keeps each conversation's
+# transcript. The log is read for this line but never keeps it.
+APP_DATA_LINE = re.compile(r"CLI app data directory: (/.*)$")
 # The signed-in account can appear in the log as an email address, so no line
-# kept from the log, and no value read from it, holds a token of that shape.
+# kept from the log, and no value read from it or from a transcript, holds a
+# token of that shape.
 ACCOUNT_SHAPE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+WITHHELD = "<withheld>"
+# The transcript is the CLI's internal format, read as observed: one JSON step
+# per line, numbered from 0, each turn opening with one USER_INPUT step. A
+# PLANNER_RESPONSE step can carry one tool call, whose argument values are JSON
+# text, and the GENERIC step after it holds the call's status. A skill counts as
+# loaded when the worker read its SKILL.md and that read was DONE. A connector
+# call refused with ERROR was attempted, not made. That a connector call which
+# runs ends DONE is assumed, not observed: no run has yet completed one.
+CONVERSATION_SHAPE = re.compile(r"[A-Za-z0-9-]+\Z")
+TRANSCRIPT_PARTS = ("brain", "{conversation}", ".system_generated", "logs", "transcript.jsonl")
+STEP_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE", "GENERIC")
+TURN_STEP, CALL_STEP, CALL_RESULT_STEP = "USER_INPUT", "PLANNER_RESPONSE", "GENERIC"
+STEP_DONE, STEP_ERROR = "DONE", "ERROR"
+SKILL_READ = ("read_file", "Path")
+SKILL_FILE = "SKILL.md"
+CONNECTOR_CALL = ("call_mcp_tool", "ServerName", "ToolName")
 COMMAND_PREFIX = "/"  # A task starting with it runs as a harness command.
 MAX_TASK_BYTES = 98304  # Linux limits one argument to 128 KiB.
 
@@ -185,45 +197,103 @@ def reported_error(data):
 
 
 def log_facts(text):
-    """The allowlisted log lines and what they name.
+    """The allowlisted log lines, the model labels and agent mode they name, and
+    the app data folder.
 
-    That is the model labels, the agent mode, the loaded skills, and the
-    connector tool calls. A line that holds an email address is read but never
-    kept, and no value that holds one is reported.
+    A line that holds an email address is read but never kept, and no value
+    that holds one is reported.
     """
     def public(value):
-        return value is not None and ACCOUNT_SHAPE.search(value) is None
+        return ACCOUNT_SHAPE.search(value) is None
 
-    patterns = list(LOG_LINES.items()) + [
-        (kind, pattern) for kind, pattern in (("skill", SKILL_LOAD_LINE),
-                                              ("tool", CONNECTOR_TOOL_LINE))
-        if pattern is not None]
-    facts = {"kept": [], "labels": [], "mode": None, "skills": [], "tools": []}
-    lists = {"label": "labels", "skill": "skills", "tool": "tools"}
+    facts = {"kept": [], "labels": [], "mode": None, "app_data": None}
     for line in text.splitlines():
-        matched = False
-        for kind, pattern in patterns:
+        if facts["app_data"] is None and (match := APP_DATA_LINE.search(line)):
+            facts["app_data"] = match.group(1)
+        for kind, pattern in LOG_LINES.items():
             match = pattern.search(line)
             if match is None:
                 continue
-            matched = True
-            if kind == "start":
-                continue
-            if kind == "tool":
-                found = {"server": match.groupdict().get("server"), "tool": match.group("tool")}
-                shown = [found["tool"]] + ([found["server"]] if found["server"] is not None else [])
-            else:
-                found = match.group("skill") if kind == "skill" else match.group(1)
-                shown = [found]
-            if not all(public(value) for value in shown):
-                continue
-            if kind == "mode":
-                facts["mode"] = found
-            elif found not in facts[lists[kind]]:
-                facts[lists[kind]].append(found)
-        if matched and public(line):
-            facts["kept"].append(line)
+            if public(line):
+                facts["kept"].append(line)
+            if kind == "mode" and public(match.group(1)):
+                facts["mode"] = match.group(1)
+            elif kind == "label" and public(match.group(1)) and match.group(1) not in facts["labels"]:
+                facts["labels"].append(match.group(1))
+            break
     return facts
+
+
+def transcript_path(app_data, conversation_id):
+    """Where the CLI keeps a conversation's transcript, or None for an unsafe identity."""
+    if not CONVERSATION_SHAPE.match(conversation_id):
+        return None
+    return Path(app_data, *(part.format(conversation=conversation_id) for part in TRANSCRIPT_PARTS))
+
+
+def transcript_activity(data, turns):
+    """The SKILL.md files read and the connector calls in a transcript's last turn.
+
+    Returns (paths, calls), each call a (server, tool, made) triple, or None
+    when the transcript does not have the observed form, including when it
+    holds other than the given number of turns.
+    """
+    def argument(arguments, name):
+        try:
+            value = json.loads(arguments[name])
+        except (KeyError, ValueError):
+            return None
+        return value if isinstance(value, str) else None
+
+    position, seen_turns, paths, calls, pending = 0, 0, [], [], None
+    # Each step is parsed and dropped in turn, so a long transcript is never
+    # held as objects.
+    for line in data.split(b"\n"):
+        if not line.strip():
+            continue
+        try:
+            step = json.loads(line.decode("utf-8"))
+        except ValueError:
+            return None
+        if not (isinstance(step, dict) and type(step.get("step_index")) is int
+                and step["step_index"] == position and step.get("type") in STEP_TYPES
+                and step.get("status") in (STEP_DONE, STEP_ERROR)):
+            return None
+        position += 1
+        kind, tool_calls = step["type"], step.get("tool_calls")
+        # A GENERIC step follows each tool call, and nothing else.
+        if (kind == CALL_RESULT_STEP) != (pending is not None):
+            return None
+        if pending is not None:
+            name, arguments = pending["name"], pending["args"]
+            pending = None
+            if name == SKILL_READ[0]:
+                path = argument(arguments, SKILL_READ[1])
+                if path is None:
+                    return None
+                if step["status"] == STEP_DONE and path.rpartition("/")[2] == SKILL_FILE:
+                    paths.append(path)
+            elif name == CONNECTOR_CALL[0]:
+                server, tool = (argument(arguments, key) for key in CONNECTOR_CALL[1:])
+                if server is None or tool is None:
+                    return None
+                # Unverified: no observed connector call has ended DONE.
+                calls.append((server, tool, step["status"] == STEP_DONE))
+        if kind == TURN_STEP:
+            seen_turns, paths, calls = seen_turns + 1, [], []
+        if tool_calls is None:
+            continue
+        if kind != CALL_STEP or not isinstance(tool_calls, list) or len(tool_calls) != 1:
+            return None
+        call = tool_calls[0]
+        if not (isinstance(call, dict) and isinstance(call.get("name"), str)
+                and isinstance(call.get("args"), dict)
+                and all(isinstance(value, str) for value in call["args"].values())):
+            return None
+        pending = call
+    if pending is not None or seen_turns != turns:
+        return None
+    return paths, calls
 
 # End of adapter facts.
 
@@ -238,6 +308,7 @@ MAX_WAIT_SECONDS = 3600
 STDOUT_LIMIT = 8 * 1024 * 1024
 STDERR_LIMIT = 256 * 1024
 LOG_READ_LIMIT = 4 * 1024 * 1024
+TRANSCRIPT_READ_LIMIT = 64 * 1024 * 1024
 CAPTURE_ALLOWANCE = TERMINAL + 24 * 1024 * 1024
 
 REQUIRED = {
@@ -408,9 +479,8 @@ def base_result(request):
         "permission_mode": {"requested": request["permission_mode"], "observed": None},
         "workspace": request["workspace"],
         "additional_directories": request.get("additional_directories", []),
-        "worker_activity": {"source": "cli-log", "loaded_skills": [], "connector_tool_calls": [],
-                            "statement": "This result read no worker log, so it shows no skill "
-                                         "load or connector tool call either way."},
+        "worker_activity": unknown_activity(
+            f"This result read no conversation transcript, so it {CANNOT_SHOW}."),
         "response": None,
         "harness": {"status": None, "error": None, "finished_reason": None, "num_turns": None,
                     "duration_seconds": None, "agy_error": None},
@@ -776,32 +846,78 @@ def read_log(path):
     return facts
 
 
-def worker_activity(facts):
-    """The skills loaded and connector tools called, as far as the log shows them."""
-    if facts is None:
-        return {"source": "cli-log", "loaded_skills": [], "connector_tool_calls": [],
-                "statement": "The worker's log could not be read, so this result cannot show "
-                             "whether the worker loaded a skill or called a connector tool."}
-    calls = [f"{call['server']}/{call['tool']}" if call["server"] else call["tool"]
-             for call in facts["tools"]]
-    read = "The CLI's log" if facts["complete"] else "The part of the CLI's log that was read"
-    sentences = []
-    for pattern, found, record, act, shown in (
-            (SKILL_LOAD_LINE, facts["skills"], "skill load", "loaded a skill", "skills loaded"),
-            (CONNECTOR_TOOL_LINE, calls, "connector tool call", "called a connector tool",
-             "connector tool calls")):
-        if pattern is None:
-            sentences.append(f"The helper recognizes no log line for a {record}, so it "
-                             f"cannot show whether the worker {act}.")
-        elif found:
-            sentences.append(f"{read} shows these {shown}: {', '.join(found)}.")
-        elif facts["complete"]:
-            sentences.append(f"{read} shows no {record}.")
-        else:
-            sentences.append(f"{read} shows no {record}, so the helper cannot show that "
-                             "none happened.")
-    return {"source": "cli-log", "loaded_skills": facts["skills"],
-            "connector_tool_calls": facts["tools"], "statement": " ".join(sentences)}
+CANNOT_SHOW = "cannot show whether the worker loaded a skill or called a connector tool"
+
+
+def unknown_activity(statement):
+    """A worker_activity that shows neither skill loads nor connector calls, and says why."""
+    return {"source": "cli-transcript", "written_for_agy": AGY_OBSERVED_VERSION,
+            "loaded_skills": None, "connector_tool_calls": None, "statement": statement}
+
+
+def withheld(value):
+    return ACCOUNT_SHAPE.sub(WITHHELD, value)
+
+
+def within(path, folders):
+    """Whether an absolute path lies in one of the folders, judged by its name alone."""
+    path = os.path.normpath(path)
+    return os.path.isabs(path) and any(
+        os.path.commonpath([path, os.path.normpath(folder)]) == os.path.normpath(folder)
+        for folder in folders)
+
+
+def read_activity(app_data, result, request):
+    """The skills loaded and connector tools called in this turn, as its transcript shows.
+
+    It reports unknown, never none, when the transcript is missing, unreadable,
+    or not of the form the adapter facts describe.
+    """
+    conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
+    if conversation is None or turns is None:
+        return unknown_activity("The CLI reported no conversation or turn count for this run, "
+                                f"so this result read no conversation transcript and {CANNOT_SHOW}.")
+    path = transcript_path(app_data, conversation) if app_data else None
+    data = None
+    if path is not None:
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read(TRANSCRIPT_READ_LIMIT + 1)
+        except OSError:
+            pass
+    if data is None or len(data) > TRANSCRIPT_READ_LIMIT:
+        return unknown_activity("The CLI's conversation transcript could not be found or read "
+                                f"in full, so this result {CANNOT_SHOW}.")
+    found = transcript_activity(data, turns)
+    if found is None:
+        return unknown_activity("The CLI's conversation transcript does not have the form that "
+                                f"this helper reads, written against agy {AGY_OBSERVED_VERSION}, "
+                                f"so this result {CANNOT_SHOW}.")
+    folders = [request["workspace"], *request.get("additional_directories", [])]
+    skills, calls = [], []
+    for path in found[0]:
+        entry = {"skill": withheld(os.path.basename(os.path.dirname(path)) or path),
+                 "path": withheld(path) if within(path, folders) else None}
+        if entry not in skills:
+            skills.append(entry)
+    for server, tool, made in found[1]:
+        entry = {"server": withheld(server), "tool": withheld(tool), "made": made}
+        if entry not in calls:
+            calls.append(entry)
+    read = "The CLI's conversation transcript shows"
+    sentences = [f"{read} these skills loaded in this turn: "
+                 + ", ".join(entry["skill"] for entry in skills) + "." if skills
+                 else f"{read} no skill loaded in this turn."]
+    if calls:
+        shown = ", ".join(f"{entry['server']}/{entry['tool']} "
+                          f"({'made' if entry['made'] else 'attempted, not made'})"
+                          for entry in calls)
+        sentences.append(f"It shows these connector tool calls in this turn: {shown}.")
+    else:
+        sentences.append("It shows no connector tool call in this turn.")
+    return {"source": "cli-transcript", "written_for_agy": AGY_OBSERVED_VERSION,
+            "loaded_skills": skills, "connector_tool_calls": calls,
+            "statement": " ".join(sentences)}
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):
@@ -852,8 +968,8 @@ def classify(result, report, code, stopped_by, interrupted, previous):
     return "lost", "unrecognized_status"
 
 
-def mailbox_observe(mailbox, request, result, observations):
-    evidence = result["refs"].get("result") or result["refs"]["request"]
+def mailbox_observe(mailbox, request, result, observations, evidence=None):
+    evidence = evidence or result["refs"].get("result") or result["refs"]["request"]
     try:
         mailbox.observe_many(request["message_id"], request["attempt_id"], evidence, observations)
         result["mailbox"]["observed"] += [kind for kind, _ in observations]
@@ -1021,8 +1137,10 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
                                            if not is_task_argument(item)],
             })
             result["refs"]["claim"] = str(directory / "claim.json")
+            # The claim record, which exists, is the evidence for the start.
             if not mailbox_observe(mailbox, request, result, [
-                    ("unknown", "The worker is starting; the task may be sent.")]):
+                    ("unknown", "The worker is starting; the task may be sent.")],
+                    evidence=result["refs"]["claim"]):
                 raise Refusal("refused", "mailbox_observation_failed", result["mailbox"]["error"])
             check_interrupt(state)
             result["started_at"] = now()
@@ -1057,10 +1175,11 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
         conclude(result, outcome, reason)
         result["task_sent"] = "yes" if outcome == "completed" else "possibly"
         facts = read_log(log_path)
-        kept, labels, mode = ((facts["kept"], facts["labels"], facts["mode"]) if facts
-                              else ([], [], None))
+        kept, labels, mode, app_data = (
+            (facts["kept"], facts["labels"], facts["mode"], facts["app_data"]) if facts
+            else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
-        result["worker_activity"] = worker_activity(facts)
+        result["worker_activity"] = read_activity(app_data, result, request)
         result["model_observed"].update(
             labels=labels,
             # A label naming another model settles the comparison; labels that all

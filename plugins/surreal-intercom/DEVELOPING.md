@@ -62,22 +62,24 @@ folder that cannot be read, must report `task_sent` as `null`. No outcome that
 possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
-run's own; and `worker_activity` must report loaded skills and connector tool
-calls from the log, say plainly when it shows neither or cannot show them,
-including when the log was longer than the helper reads, and keep no line or
-value from the log that holds the signed-in account. The worker's output and the
-CLI's error text are kept as the CLI wrote them.
+run's own; and `worker_activity` must report the skills loaded and the
+connector tool calls in this turn of the CLI's conversation transcript, with a
+refused call as attempted, not made, report both as unknown, never as none, when
+the transcript is missing, unreadable, or not of the observed form, and keep no
+step content and no value that holds the signed-in account. A log longer than
+the helper reads must leave `model_observed.matches_selection` unsettled. The
+worker's output and the CLI's error text are kept as the CLI wrote them.
 
 Keep the helper's adapter block and the reference's adapter facts in step,
 including every CLI command, flag, and result field that the helper uses. The
 stand-in establishes the helper's behavior, not the installed CLI's. A live run
 qualifies only the caller, CLI version, and selection it exercised; a Codex
-caller's part awaits ChatGPT access and has no coverage. The adapter block's
-`SKILL_LOAD_LINE` and `CONNECTOR_TOOL_LINE` stay `None` until a live run's log
-shows the CLI's line for a skill whose body was read or a connector tool call;
-set each from that observation, with the reference's adapter facts, and never
-from a listing of available skills. The consumer examples cover both states by
-replacing the patterns.
+caller's part awaits ChatGPT access and has no coverage. The adapter block
+reads the transcript in the step shapes observed with agy 1.5.28, and the
+consumer examples' transcripts copy those shapes with synthetic text. That a
+connector call which runs ends `DONE` is assumed, not observed; when a live run
+completes one, confirm or correct that shape in the adapter block, the
+reference's adapter facts, and the examples together.
 
 Synthetic coverage for this procedure must distinguish preparation, direct and
 pending creation binding, completed/pending/unknown bootstrap, setup receipt and
