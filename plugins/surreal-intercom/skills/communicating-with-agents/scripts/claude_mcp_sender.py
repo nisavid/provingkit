@@ -4,7 +4,8 @@
 A request addresses its recipient either by name, resolved in this attempt's
 own `ListAgents` listing, or by a recipient-prepared `uds:` route that the
 caller supplies. This source profile uses MCP 2024-11-05 negotiation; the
-listing profile is limited to the observed Claude Desktop layout.
+listing profile is limited to the observed `claude mcp serve` result: a JSON
+object whose listing text is a peer heading and rows with no caller line.
 Submission never establishes receiver receipt. A name or route is a caller
 nomination, not authentication or permission. operation_seconds bounds
 protocol I/O and the wait after closing the child's input; the signal steps
@@ -101,7 +102,6 @@ def validate(request):
             raise InspectionError("self_destination")
         if (
             not supported_listing_label(name) or unreadable_listing_label(name)
-            or SURROGATE_PATTERN.search(name)
             # A name is never sent as a route: the sender does not look for one itself.
             or name.startswith(ROUTE_PREFIX)
         ):
@@ -269,7 +269,8 @@ def supported_tool_result(result):
     )
 
 
-def parse_error_reply(line):
+def strict_json(data):
+    """Decode JSON that has no duplicate members and no non-finite numbers."""
     def unique_object(fields):
         value = dict(fields)
         if len(value) != len(fields):
@@ -282,9 +283,13 @@ def parse_error_reply(line):
             raise ValueError("non-finite JSON number")
         return number
 
+    return json.loads(data, object_pairs_hook=unique_object,
+                      parse_constant=finite_number, parse_float=finite_number)
+
+
+def parse_error_reply(line):
     try:
-        response = json.loads(line, object_pairs_hook=unique_object,
-                              parse_constant=finite_number, parse_float=finite_number)
+        response = strict_json(line)
     except (ValueError, RecursionError) as error:
         raise InspectionError("invalid_jsonrpc") from error
     error = response["error"]
@@ -297,27 +302,21 @@ def parse_error_reply(line):
     return response
 
 
-# Observed Claude Desktop ListAgents layout. The 2.1.331 duration formatter's
-# mostSignificantOnly mode emits a single integer in s, m, h or d.
+# The observed ListAgents layout: the `claude mcp serve` result is a JSON object
+# whose `listing` text is the peer heading and its rows. The statuses are the
+# Claude Code 2.1.330-2.1.332 session-registry status domain. The 2.1.331
+# duration formatter's mostSignificantOnly mode emits a single integer in s, m, h or d.
 LISTING_FIELD_SEPARATOR = "  ·  "
 LISTING_COUNT = r"[1-9][0-9]{0,8}"
 LISTING_AGE = rf"(?:0s|{LISTING_COUNT}[smhd])"
 LISTING_TITLE = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]{1,300}")
 LISTING_LABEL = rf"(?P<name>{LISTING_TITLE.pattern}) \[(?P<ref>[0-9a-f]{{6}})\]"
-LISTING_CALLER = re.compile(
-    rf"This session is {LISTING_LABEL} — the name other sessions use to message it "
-    r"\(it is not listed below; a message to it would be a message to yourself\)\."
-)
 LISTING_SECTION = re.compile(rf"Peer sessions \((?P<total>{LISTING_COUNT})\):")
 LISTING_FIELDS = re.escape(LISTING_FIELD_SEPARATOR)
 LISTING_ROW = re.compile(
-    rf"  {LISTING_LABEL}{LISTING_FIELDS}interactive{LISTING_FIELDS}(?:idle|busy)"
+    rf"  {LISTING_LABEL}{LISTING_FIELDS}interactive{LISTING_FIELDS}"
+    rf"(?P<status>idle|busy|waiting|shell)"
     rf"{LISTING_FIELDS}Claude Desktop session{LISTING_FIELDS}started {LISTING_AGE} ago"
-)
-LISTING_REMOTE_OFF = (
-    "[Cloud sessions and other computers are not listed because Remote Control is off "
-    "in this session. The user can turn it on with the Remote Control switch in the app; "
-    "then list again.]"
 )
 
 # A free-form label must not absorb any of the listing's control text. Match
@@ -351,6 +350,7 @@ def supported_listing_label(name):
         and LISTING_TITLE.fullmatch(name) is not None
         and name == name.strip()
         and not name.startswith("<")
+        and SURROGATE_PATTERN.search(name) is None
         and utf16_units(name) <= 300
         and LISTING_FIELD_SEPARATOR not in name
         and LISTING_CONTROL_TEXT.search(name) is None
@@ -367,30 +367,75 @@ def unreadable_listing_label(name):
     return name.startswith("(") or "[" in name or "]" in name
 
 
-def parse_listing(listing, name, selection):
-    """Yield supported peers in order, with None for a provably unrelated unreadable label."""
-    lines = listing.split("\n")
-    if (len(lines) < 6 or lines[1] != "" or lines[-2] != ""
-            or lines[-1] != LISTING_REMOTE_OFF):
-        raise PathRefusal("listing_incomplete", "The listing lacks its complete observed layout; "
+LISTING_RESULT_KEYS = frozenset({"listing", "sections", "notes"})
+LISTING_RESULT_SECTION_KEYS = frozenset({"kind", "total", "rows"})
+LISTING_RESULT_ROW_KEYS = frozenset({"name", "ref", "type", "status"})
+
+
+def decode_listing_result(text):
+    """Return the listing text and structured rows of the observed JSON tool result.
+
+    The object has exactly `listing`, `sections`, and `notes`: no notes and one
+    `sessions` section whose total equals its row count. Anything else refuses.
+    """
+    unsupported = PathRefusal(
+        "unsupported_listing_result",
+        "The ListAgents result is not the observed listing object; no SendMessage was sent.")
+    try:
+        value = strict_json(text)
+    except (ValueError, RecursionError) as error:
+        raise unsupported from error
+    if (
+        not isinstance(value, dict) or value.keys() != LISTING_RESULT_KEYS
+        or not isinstance(value["listing"], str) or not isinstance(value["sections"], list)
+        or not isinstance(value["notes"], list)
+    ):
+        raise unsupported
+    sections = value["sections"]
+    if any(
+        not isinstance(section, dict) or section.keys() != LISTING_RESULT_SECTION_KEYS
+        or not isinstance(section["kind"], str) or type(section["total"]) is not int
+        or not isinstance(section["rows"], list)
+        or any(
+            not isinstance(row, dict) or row.keys() != LISTING_RESULT_ROW_KEYS
+            or any(not isinstance(field, str) for field in row.values())
+            for row in section["rows"]
+        )
+        for section in sections
+    ):
+        raise unsupported
+    if value["notes"]:
+        raise PathRefusal("listing_incomplete", "The listing carries notes; "
                           "no SendMessage was sent.")
-    caller = LISTING_CALLER.fullmatch(lines[0])
-    section = LISTING_SECTION.fullmatch(lines[2])
-    if caller is None or section is None:
+    if len(sections) > 1 or (sections and sections[0]["kind"] != "sessions"):
+        raise PathRefusal("unrecognized_listing", "The listing has a section outside the "
+                          "profile; no SendMessage was sent.")
+    if not sections or sections[0]["total"] != len(sections[0]["rows"]):
+        raise PathRefusal("listing_incomplete", "The listing's sessions section is missing or "
+                          "its total differs from its rows; no SendMessage was sent.")
+    return value["listing"], sections[0]["rows"]
+
+
+def parse_listing(listing, name, structured_rows=None):
+    """Yield supported peers in order, with None for a provably unrelated unreadable label.
+
+    The `claude mcp serve` layout is a peer heading and its rows, with no caller
+    line, blank line, or footer. It names no caller, so no caller name or
+    reference is compared. When `structured_rows` is given, the text's rows
+    must equal them in order.
+    """
+    lines = listing.split("\n")
+    section = LISTING_SECTION.fullmatch(lines[0])
+    if section is None:
         raise PathRefusal("unrecognized_listing", "A listing heading is outside the profile; "
                           "no SendMessage was sent.")
-    peer_lines = lines[3:-2]
-
-    caller_name = caller["name"]
-    check_listing_label(caller_name)
-    if unreadable_listing_label(caller_name):
-        raise PathRefusal("unrecognized_listing", "The caller label is outside the profile; "
-                          "no SendMessage was sent.")
-    if name == caller_name or (selection is not None and selection["ref"] == caller["ref"]):
-        raise PathRefusal("self_destination", "The name or selection can address the caller; "
-                          "no SendMessage was sent.")
+    if "" in lines:
+        raise PathRefusal("listing_incomplete", "The listing lacks its complete observed "
+                          "layout; no SendMessage was sent.")
+    peer_lines = lines[1:]
 
     seen_lines = set()
+    text_rows = []
     for line in peer_lines:
         if line in seen_lines:
             raise PathRefusal("listing_incomplete", "The listing repeats a peer row; "
@@ -402,9 +447,8 @@ def parse_listing(listing, name, selection):
                               "no SendMessage was sent.")
         row_name = row["name"]
         check_listing_label(row_name)
-        if row["ref"] == caller["ref"]:
-            raise PathRefusal("listing_incomplete", "A peer row repeats the caller's reference; "
-                              "no SendMessage was sent.")
+        text_rows.append({"name": row_name, "ref": row["ref"], "type": "interactive",
+                          "status": row["status"]})
         if unreadable_listing_label(row_name):
             first_field, _, _ = line[2:].partition(LISTING_FIELD_SEPARATOR)
             if first_field == name or first_field.startswith(name + " ["):
@@ -417,6 +461,9 @@ def parse_listing(listing, name, selection):
                    "kind": "interactive", "local": True}
     if int(section["total"]) != len(peer_lines):
         raise PathRefusal("listing_incomplete", "The declared peer total differs from the row count; "
+                          "no SendMessage was sent.")
+    if structured_rows is not None and structured_rows != text_rows:
+        raise PathRefusal("listing_incomplete", "The listing text and its structured rows differ; "
                           "no SendMessage was sent.")
 
 
@@ -539,14 +586,14 @@ class StdioMcpChild:
         if not self.read_ready(remaining):
             raise InspectionError("deadline")
 
-    def reply(self, identity):
+    def reply(self, identity, *, strict=False):
         while True:
             if b"\n" in self.buffer:
                 line, _, rest = self.buffer.partition(b"\n")
                 self.buffer = bytearray(rest)
                 try:
-                    value = json.loads(line)
-                except (ValueError, UnicodeError) as error:
+                    value = strict_json(line) if strict else json.loads(line)
+                except (ValueError, UnicodeError, RecursionError) as error:
                     raise InspectionError("invalid_jsonrpc") from error
                 if (
                     not isinstance(value, dict) or value.get("jsonrpc") != "2.0"
@@ -643,13 +690,13 @@ def initialize_mcp(child):
     child.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 
-def read_listing(child, identity, name, selection):
+def read_listing(child, identity, name):
     child.send({
         "jsonrpc": "2.0", "id": identity, "method": "tools/call",
         "params": {"name": "ListAgents", "arguments": {}},
     })
     try:
-        result = child.reply(identity)
+        result = child.reply(identity, strict=True)
     except OSError as error:
         raise InspectionError("reply_read_failed") from error
     if not supported_tool_result(result) or len(result["content"]) != 1:
@@ -657,7 +704,8 @@ def read_listing(child, identity, name, selection):
                           "The ListAgents result is outside the text profile.")
     if result.get("isError", False):
         raise PathRefusal("listing_error", "ListAgents returned an error result.")
-    return parse_listing(result["content"][0]["text"], name, selection)
+    listing, structured_rows = decode_listing_result(result["content"][0]["text"])
+    return parse_listing(listing, name, structured_rows)
 
 
 def main():
@@ -785,8 +833,7 @@ def main():
                     result["unreadable_rows"] = 0
                     rows = []
                     try:
-                        for row in read_listing(child, identity, request["name"],
-                                                request.get("selection")):
+                        for row in read_listing(child, identity, request["name"]):
                             if row is None:
                                 result["unreadable_rows"] += 1
                             else:
