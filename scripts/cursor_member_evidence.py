@@ -16,12 +16,13 @@ Cursor Agent CLI run of an installed Provingkit member.
 ``check-shadowing --skill NAME --plugin NAME --installed-root ROOT [--home DIR] [--workspace DIR ...]``
     Lists every copy of the Skill and every folder of the member under the
     path families Cursor recognizes, at user level and anywhere in each
-    workspace, with its version and whether its bytes equal the installed
-    copy. Symbolic links are followed only after they are reported. Each root
-    is walked on its own, as Cursor 2026.12.02 walks its Skill folders at user
-    level and at a workspace's root, so a copy takes the family and kind of
-    the first root that reaches it and lists the other routes the walks took
-    to it; the output's notes say how to read this.
+    workspace, and every copy of the Skill in each workspace's .cursor/rules,
+    where Cursor also loads Skills, with its version and whether its bytes
+    equal the installed copy. Symbolic links are followed only after they are
+    reported. Each root is walked on its own, as Cursor 2026.12.02 walks its
+    Skill folders at user level and at a workspace's root, so a copy takes the
+    family and kind of the first root that reaches it and lists the other
+    routes the walks took to it; the output's notes say how to read this.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
     Compares the member folder Cursor reads with the candidate that a
@@ -66,13 +67,23 @@ MANIFEST_FOLDERS = {".cursor-plugin", ".claude-plugin"}
 # following links, skipping dot-names and CURSOR_SKIPPED_NAMES. "plugins" walks
 # member folders more widely, dot-folders included. "cloud" lists .md files, each
 # named by its file stem and frontmatter under the rule other copies follow.
+# The Skill folders (SKILL_FOLDERS) come first, in the order Cursor 2026.12.02
+# loads Skills from them at a workspace's root and at user level, then
+# .cursor/skills-cursor, which it loads Skills from after them, at user level
+# only. .cursor/rules is a family only at a workspace's root, the one place
+# Cursor loads Skills from it, so it is not in FAMILIES.
 FAMILY_SCAN = {
-    ".cursor/skills": "skills", ".cursor/skills-cursor": "skills",
+    ".cursor/skills": "skills", ".claude/skills": "skills", ".codex/skills": "skills",
+    ".grok/skills": "skills", ".agents/skills": "skills", ".cursor/skills-cursor": "skills",
     ".cursor/cloud-skills": "cloud", ".cursor/plugins": "plugins",
-    ".claude/skills": "skills", ".claude/plugins": "plugins",
-    ".codex/skills": "skills", ".grok/skills": "skills", ".agents/skills": "skills",
+    ".claude/plugins": "plugins", ".cursor/rules": "skills",
 }
-FAMILIES = tuple(FAMILY_SCAN)
+RULES = ".cursor/rules"
+FAMILIES = tuple(family for family in FAMILY_SCAN if family != RULES)
+# The Skill folders, which Cursor 2026.12.02 loads Skills from at a workspace's
+# root, at user level, and deeper inside a workspace.
+SKILL_FOLDERS = (".cursor/skills", ".claude/skills", ".codex/skills", ".grok/skills",
+                 ".agents/skills")
 # The first folder of each family. Below a workspace's root Cursor 2026.12.02
 # matches family folders without regard to case; at the root it joins the
 # names exactly. .cursor/cloud-skills is matched by its exact name everywhere,
@@ -577,13 +588,14 @@ SHADOW_NOTES = (
     "when one root's folder is linked into another's, one root lies inside another's "
     "folders, or a root lies inside a workspace.",
     "Within a root the scan takes sibling folders in the order Cursor 2026.12.02 takes them "
-    "in the Skill folders it walks at user level and at a workspace's root: each listing "
-    "sorted by byte order, last entry first. So where one of those Skill folders reaches a "
-    "folder by more than one route, the route listed, and near the depth limit whether it "
-    "reaches a copy at all, match Cursor's. For family folders deeper inside a workspace, "
-    "which Cursor finds by one search of the whole workspace rather than by walking each "
-    "one, and for plugin roots, which the scan walks more widely than Skill folders, "
-    "neither is established.",
+    "in each folder it walks to load Skills: the Skill folders at user level and at a "
+    "workspace's root, the user's .cursor/skills-cursor, and a workspace's .cursor/rules. "
+    "Each listing is sorted by byte order and taken last entry first. So where one of those "
+    "folders reaches a folder by more than one route, the route listed, and near the depth "
+    "limit whether it reaches a copy at all, match Cursor's. For family folders deeper "
+    "inside a workspace, which Cursor finds by one search of the whole workspace rather than "
+    "by walking each one, and for plugin roots, which the scan walks more widely than Skill "
+    "folders, neither is established.",
     "via_symlinks lists each link on a route's own path, from its root's parent folders "
     "down, as that root's walk took it. A link whose target passes through further links "
     "lists only its own target; its resolved path is in symlinks.",
@@ -849,9 +861,8 @@ class ShadowScan:
         self.copies.append(copy)
 
     def workspace_roots(self, workspace):
-        """Family folders in a workspace, following linked subfolders: those at its
-        root, and those deeper inside it."""
-        top, found, visited = [], [], set()
+        """Family folders below a workspace's root, following linked subfolders."""
+        found, visited = [], set()
         workspace_real = os.path.realpath(workspace)
         stack = [(workspace, 0, None)]
         while stack:
@@ -866,12 +877,7 @@ class ShadowScan:
             if link_record is not None:
                 link_record["followed"] = True
             listing = self.entries(directory)
-            if depth == 0:
-                for family in FAMILIES:
-                    family_path = os.path.join(directory, family)
-                    if os.path.isdir(family_path):
-                        top.append((family, family_path))
-            else:
+            if depth:
                 found += self.nested_families(listing)
             children = []
             for entry in listing:
@@ -884,7 +890,7 @@ class ShadowScan:
                 elif entry.is_dir(follow_symlinks=False):
                     children.append((entry.path, depth + 1, None))
             stack.extend(reversed(children))
-        return top, found
+        return found
 
     @staticmethod
     def nested_families(listing):
@@ -911,7 +917,7 @@ class ShadowScan:
                 if (FAMILY_SCAN.get(family) == "cloud"
                         and f"{entry.name}/{name}" != family):
                     continue
-                if family in FAMILY_SCAN and os.path.isdir(path):
+                if family in FAMILIES and os.path.isdir(path):
                     found.append((family, path))
         return sorted(found, key=lambda item: (FAMILIES.index(item[0]), item[1]))
 
@@ -982,23 +988,28 @@ class ShadowScan:
         return value.get("enabled_plugins") if isinstance(value, dict) else None
 
     def run(self):
-        # Cursor 2026.12.02 loads each workspace's root Skill folders, then the user's,
-        # then those it finds deeper inside a workspace, and keeps the first path it
-        # finds to each SKILL.md.
-        deeper = []
-        for workspace in self.workspaces:
-            top, below = self.workspace_roots(workspace)
-            for family, path in top:
-                self.add_root("workspace", family, path)
-            deeper += below
-        for family in FAMILIES:
-            self.add_root("user", family, os.path.join(self.home, family))
+        roots = [("workspace", family, os.path.join(workspace, family))
+                 for workspace in self.workspaces for family in (RULES,) + FAMILIES
+                 if os.path.isdir(os.path.join(workspace, family))]
+        roots += [("user", family, os.path.join(self.home, family)) for family in FAMILIES]
         plugins_real = os.path.realpath(os.path.join(self.home, ".claude/plugins"))
-        for install_path in sorted(self.claude_install_paths or ()):
-            if not within(os.path.realpath(install_path), plugins_real):
-                self.add_root("claude-install-record", ".claude/plugins", install_path)
-        for family, path in deeper:
-            self.add_root("workspace", family, path)
+        roots += [("claude-install-record", ".claude/plugins", path)
+                  for path in sorted(self.claude_install_paths or ())
+                  if not within(os.path.realpath(path), plugins_real)]
+        roots += [("workspace", family, path) for workspace in self.workspaces
+                  for family, path in self.workspace_roots(workspace)]
+        # Cursor 2026.12.02 loads Skills from each workspace's .cursor/rules and root
+        # Skill folders, then the user's Skill folders and .cursor/skills-cursor, then
+        # the Skill folders it finds deeper inside a workspace, and keeps the first path
+        # it finds to each SKILL.md. The scan walks those roots first, in that order, and
+        # then the others, in the order they are collected here, from which Cursor loads no
+        # Skills with that walk: plugin and cloud-skill folders, a workspace's
+        # .cursor/skills-cursor folders, and Claude install records.
+        loaded = [(scope, family, path) for scope, family, path in roots
+                  if family in (RULES,) + SKILL_FOLDERS
+                  or (scope, family) == ("user", ".cursor/skills-cursor")]
+        for root in loaded + [root for root in roots if root not in loaded]:
+            self.add_root(*root)
         return 0, {
             "contract": "cursor-member-shadowing-v1",
             "skill": self.skill, "plugin": self.plugin,

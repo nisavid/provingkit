@@ -668,6 +668,18 @@ class ShadowingTests(unittest.TestCase):
         for cloud in clouds:
             self.assertNotIn(str(cloud), [copy["skill_dir"] for copy in observed["copies"]])
 
+    def test_a_workspace_root_family_folder_must_match_its_name_exactly(self):
+        # At a workspace's root Cursor joins family names exactly; only below it does it
+        # match them without regard to case.
+        top = self.workspace / ".Cursor/skills" / SKILL
+        write(top / "SKILL.md", SKILL_BODY)
+        if (self.workspace / ".cursor/skills").is_dir():
+            self.skipTest("the file system ignores case")
+
+        observed = self.shadowing()
+
+        self.assertNotIn(str(top), [copy["skill_dir"] for copy in observed["copies"]])
+
     def test_follows_and_records_linked_workspace_subfolders(self):
         shared = self.root / "shared/pkg"
         write(shared / ".cursor/skills" / SKILL / "SKILL.md", "stale linked-package copy\n")
@@ -820,7 +832,8 @@ class ShadowingTests(unittest.TestCase):
                 ("workspace's search", ("symlink", "unreadable", "depth cut-off", "each root",
                                         "workspace search")),
                 ("byte order", ("last entry first", "route listed", "depth limit",
-                                "one search", "plugin roots")),
+                                "one search", "plugin roots", "user's .cursor/skills-cursor",
+                                "workspace's .cursor/rules")),
                 ("via_symlinks lists", ("own path", "further links", "symlinks"))):
             note = next((note for note in observed["notes"] if anchor in note), None)
             self.assertIsNotNone(note, observed["notes"])
@@ -1061,19 +1074,22 @@ class ShadowingTests(unittest.TestCase):
                                                                 str(target)]))
 
     def test_a_root_inside_another_roots_folders_lists_routes_at_the_copys_own_path(self):
-        pack = self.workspace / ".cursor/plugins/pack"
-        inner = {pack / ".cursor/skills" / SKILL: ".cursor/skills",
-                 pack / ".cursor/plugins/x/skills" / SKILL: ".cursor/plugins"}
-        for folder in inner:
+        plugins = self.workspace / ".cursor/plugins"
+        skills, inner = plugins / "pack/.cursor/skills", plugins / "pack/.cursor/plugins"
+        # The Skill folder is walked before any plugin folder, and the workspace's own
+        # plugin folder before the one found inside it.
+        cases = {skills / SKILL: (skills, plugins),
+                 inner / "x/skills" / SKILL: (plugins, inner)}
+        for folder in cases:
             write(folder / "SKILL.md", "stale\n")
 
         observed = self.shadowing()
 
-        for folder, family in inner.items():
-            with self.subTest(family):
+        for folder, (first, then) in cases.items():
+            with self.subTest(str(first.relative_to(self.workspace))):
                 copy = self.copy_for(observed, folder)
-                self.assertEqual(copy["family"], ".cursor/plugins")
-                self.assertEqual(self.route_pairs(copy), [(str(folder), family)])
+                self.assertEqual(self.roots_of(copy), [(str(folder), str(first)),
+                                                       (str(folder), str(then))])
 
     def roots_of(self, copy):
         """The copy's own path and each listed route, with the root whose walk took it."""
@@ -1138,24 +1154,47 @@ class ShadowingTests(unittest.TestCase):
                 self.assertEqual(self.route_pairs(found),
                                  [(str(path), family) for path, family in routes])
 
-    def test_a_workspace_root_folder_takes_a_copy_before_the_users(self):
-        # Cursor loads a workspace's root Skill folders, then the user's, then those
-        # deeper inside the workspace, and keeps the first path to each SKILL.md.
+    def test_roots_are_walked_in_the_order_cursor_loads_skills(self):
+        # Cursor loads Skills from each workspace's .cursor/rules and root Skill folders,
+        # then the user's Skill folders and .cursor/skills-cursor, then Skill folders
+        # deeper inside a workspace, and keeps the first path to each SKILL.md. It loads
+        # none with that walk from a workspace's .cursor/skills-cursor or a plugin folder,
+        # and none from .cursor/rules anywhere but at a workspace's root.
+        shared = self.root / "shared" / SKILL
+        write(shared / "SKILL.md", "stale\n")
+        other = self.root / "workspace2"
+        expected = [self.workspace / ".cursor/rules", self.workspace / ".cursor/skills",
+                    self.workspace / ".agents/skills", other / ".claude/skills",
+                    self.home / ".cursor/skills", self.home / ".agents/skills",
+                    self.home / ".cursor/skills-cursor", self.workspace / "pkg/.codex/skills",
+                    other / "lib/.agents/skills", self.workspace / ".cursor/skills-cursor",
+                    self.home / ".claude/plugins/x"]
+        ignored = [self.home / ".cursor/rules", self.workspace / "pkg/.cursor/rules"]
+        for folder in expected + ignored:
+            folder.mkdir(parents=True)
+            (folder / SKILL).symlink_to(shared)
+
+        observed = self.shadowing(workspaces=[self.workspace, other])
+
+        copy = self.copy_for(observed, expected[0] / SKILL)
+        self.assertEqual((copy["family"], copy["scope"], copy["kind"]),
+                         (".cursor/rules", "workspace", "standalone-skill"))
+        self.assertEqual([path for path, _ in self.roots_of(copy)],
+                         [str(folder / SKILL) for folder in expected])
+        self.assertEqual(self.roots_of(copy)[-1][1], str(self.home / ".claude/plugins"))
+
+    def test_a_root_takes_sibling_folders_in_byte_order_whatever_their_case(self):
+        # "B" sorts before "a" by byte order, so Cursor takes "a" first.
         shared = self.root / "shared"
         write(shared / SKILL / "SKILL.md", "stale\n")
-        user = self.home / ".cursor/skills"
-        top = self.workspace / ".agents/skills"
-        deeper = self.workspace / "packages/app/.claude/skills"
-        for folder in (user, top, deeper):
-            folder.mkdir(parents=True)
-            (folder / SKILL).symlink_to(shared / SKILL)
+        skills = self.home / ".agents/skills"
+        skills.mkdir(parents=True)
+        for name in ("B", "a"):
+            (skills / name).symlink_to(shared)
 
         observed = self.shadowing()
 
-        copy = self.copy_for(observed, top / SKILL)
-        self.assertEqual((copy["family"], copy["scope"]), (".agents/skills", "workspace"))
-        self.assertEqual(self.route_pairs(copy), [(str(user / SKILL), ".cursor/skills"),
-                                                  (str(deeper / SKILL), ".claude/skills")])
+        self.assertEqual(self.copy_for(observed, skills / "a" / SKILL)["also_reached_via"], [])
 
     def test_a_member_folder_reached_by_two_roots_is_listed_once(self):
         (self.home / ".claude/plugins").mkdir(parents=True)
