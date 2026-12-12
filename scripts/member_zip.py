@@ -342,7 +342,7 @@ def selected_parent(request):
         for entry in archive:
             name = entry.name.removesuffix("/") if entry.isdir() else entry.name
             # Every byte from the previous entry's padded data to this entry's data must be the
-            # headers the packing recipe writes, so no other reader can parse them differently.
+            # headers the packing recipe writes.
             shape = tarfile.TarInfo(name + "/" if entry.isdir() else name)
             shape.type = tarfile.DIRTYPE if entry.isdir() else tarfile.REGTYPE
             shape.mode, shape.size = entry.mode, 0 if entry.isdir() else entry.size

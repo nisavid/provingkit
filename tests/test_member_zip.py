@@ -1013,6 +1013,9 @@ class MemberZipContract(unittest.TestCase):
             header[345:500] = (parent.root_name + "/plugins/mergecraft").encode().ljust(155, b"\0")
             return checksummed(header)
 
+        def byte_after_the_long_name(parent, headers):  # Python's reader stops at the name's NUL
+            return headers[:2 * block - 1] + b"x" + headers[2 * block:]
+
         def rows(parent):
             payload = gzip.decompress(parent.archive_path.read_bytes())
             result, position = {}, 0
@@ -1024,6 +1027,8 @@ class MemberZipContract(unittest.TestCase):
                     position = following
             return result
 
+        # The root's name fits the 100-byte name field, so it has one header block; the middle entry's
+        # name does not, so a long-name header and one name block come before its own header.
         middle, first = "plugins/mergecraft/a.b", ""
         comment = b"52 comment=" + b"1" * 40 + b"\n"  # a pax record that changes nothing
         cases = {
@@ -1046,6 +1051,10 @@ class MemberZipContract(unittest.TestCase):
             "directory-with-a-size": ({}, "plugins/mergecraft/a", field(124, b"%011o\0" % 1), "size field"),
             "owner-id": ({}, middle, field(108, b"%07o\0" % 1000), "uid field"),
             "owner-name": ({}, middle, field(265, b"root".ljust(32, b"\0")), "uname field"),
+            "group-id": ({}, middle, field(116, b"%07o\0" % 1000), "gid field"),
+            "group-name": ({}, middle, field(297, b"wheel".ljust(32, b"\0")), "gname field"),
+            "link-name": ({}, middle, field(157, b"x".ljust(100, b"\0")), "linkname field"),
+            "byte-after-the-long-name": ({}, middle, byte_after_the_long_name, "long name"),
             "timestamp": ({}, middle, field(136, b"%011o\0" % 1), "mtime field"),
         }
         for case, (extra, path, change, where) in cases.items():
@@ -1136,16 +1145,16 @@ class MemberZipContract(unittest.TestCase):
             (directory / "plugin.json").write_bytes(manifest)
             (directory / ".claude-plugin/plugin.json").write_bytes(manifest)
         member_source = source / "plugins/mergecraft"
+        # Names and sizes that exercise the recipe's long-name headers and padding.
+        stressed = (("skills/do/" + "n" * 200 + ".md", b"long name\n"),
+                    ("skills/do/" + "\u00e9" * 120 + ".md", b"multibyte name\n"),
+                    ("skills/" + "d" * 100 + "/" + "f" * 100 + ".md", b"deep path\n"),
+                    ("skills/do/empty.md", b""), ("skills/do/block.md", b"b" * 512),
+                    ("skills/do/block-plus-one.md", b"b" * 513))
         for name, data in (("README.md", b"# Mergecraft binding fixture\n"),
                            ("skills/do/SKILL.md", b"---\nname: do\n---\n"),
                            ("skills/do/run.py", b"print('binding')\n"),
-                           ("evals/excluded.json", b"{}\n"),
-                           # Names and sizes that exercise the recipe's long-name headers and padding.
-                           ("skills/do/" + "n" * 200 + ".md", b"long name\n"),
-                           ("skills/do/" + "\u00e9" * 120 + ".md", b"multibyte name\n"),
-                           ("skills/" + "d" * 100 + "/" + "f" * 100 + ".md", b"deep path\n"),
-                           ("skills/do/empty.md", b""), ("skills/do/block.md", b"b" * 512),
-                           ("skills/do/block-plus-one.md", b"b" * 513)):
+                           ("evals/excluded.json", b"{}\n"), *stressed):
             (member_source / name).parent.mkdir(parents=True, exist_ok=True)
             (member_source / name).write_bytes(data)
         (member_source / "skills/do/run.py").chmod(0o755)
@@ -1259,11 +1268,7 @@ class MemberZipContract(unittest.TestCase):
                     self.assertEqual(archive.getinfo("skills/do/run.py").external_attr >> 16,
                                      stat.S_IFREG | 0o755)
                     self.assertNotIn("evals/excluded.json", archive.namelist())
-                    for stressed in ("skills/do/" + "n" * 200 + ".md",
-                                     "skills/do/" + "\u00e9" * 120 + ".md",
-                                     "skills/" + "d" * 100 + "/" + "f" * 100 + ".md",
-                                     "skills/do/block-plus-one.md"):
-                        self.assertIn(stressed, archive.namelist())
+                    self.assertEqual({name for name, _ in stressed} - set(archive.namelist()), set())
                     self.assertEqual(".claude-plugin/plugin.json" in archive.namelist(), target == "claude")
                 record = json.loads((output / "DERIVATIVE.json").read_bytes())
                 self.assertEqual(record["parent"]["archive"]["sha256"],

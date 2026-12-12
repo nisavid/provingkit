@@ -482,9 +482,10 @@ The helper has these limits:
   size, a GNU-format header, after a GNU long-name header when the name needs
   one, with zero owner and group IDs and timestamp and empty owner and group
   names. It therefore rejects pax extended headers, global or not and even
-  without records, and archives in any other tar format; the rejection names
-  the entry and the header field that differs. It allows only zero bytes after
-  the last tar entry it reads. It does not require an end-of-archive marker.
+  without records, and archives in any other tar format. If Python's tar reader
+  yields the entry whose headers differ, the rejection names that entry and the
+  header field that differs. It allows only zero bytes after the last tar entry
+  it reads. It does not require an end-of-archive marker.
 - The seven-member slate and this repository's address are written into it.
 - Its tests run on Linux. Most use synthetic evidence; one derives from what the
   projector, the
