@@ -844,8 +844,9 @@ class ShadowScan:
         self.copies.append(copy)
 
     def workspace_roots(self, workspace):
-        """Family folders anywhere in a workspace, following linked subfolders."""
-        found, visited = [], set()
+        """Family folders in a workspace, following linked subfolders: those at its
+        root, and those deeper inside it."""
+        top, found, visited = [], [], set()
         workspace_real = os.path.realpath(workspace)
         stack = [(workspace, 0, None)]
         while stack:
@@ -864,7 +865,7 @@ class ShadowScan:
                 for family in FAMILIES:
                     family_path = os.path.join(directory, family)
                     if os.path.isdir(family_path):
-                        found.append((family, family_path))
+                        top.append((family, family_path))
             else:
                 found += self.nested_families(listing)
             children = []
@@ -878,7 +879,7 @@ class ShadowScan:
                 elif entry.is_dir(follow_symlinks=False):
                     children.append((entry.path, depth + 1, None))
             stack.extend(reversed(children))
-        return found
+        return top, found
 
     @staticmethod
     def nested_families(listing):
@@ -976,15 +977,23 @@ class ShadowScan:
         return value.get("enabled_plugins") if isinstance(value, dict) else None
 
     def run(self):
+        # Cursor 2026.12.02 loads each workspace's root Skill folders, then the user's,
+        # then those it finds deeper inside a workspace, and keeps the first path it
+        # finds to each SKILL.md.
+        deeper = []
+        for workspace in self.workspaces:
+            top, below = self.workspace_roots(workspace)
+            for family, path in top:
+                self.add_root("workspace", family, path)
+            deeper += below
         for family in FAMILIES:
             self.add_root("user", family, os.path.join(self.home, family))
         plugins_real = os.path.realpath(os.path.join(self.home, ".claude/plugins"))
         for install_path in sorted(self.claude_install_paths or ()):
             if not within(os.path.realpath(install_path), plugins_real):
                 self.add_root("claude-install-record", ".claude/plugins", install_path)
-        for workspace in self.workspaces:
-            for family, path in self.workspace_roots(workspace):
-                self.add_root("workspace", family, path)
+        for family, path in deeper:
+            self.add_root("workspace", family, path)
         return 0, {
             "contract": "cursor-member-shadowing-v1",
             "skill": self.skill, "plugin": self.plugin,

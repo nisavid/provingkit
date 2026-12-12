@@ -1065,6 +1065,25 @@ class ShadowingTests(unittest.TestCase):
                 self.assertEqual(copy["family"], ".cursor/plugins")
                 self.assertEqual(self.route_pairs(copy), [(str(folder), family)])
 
+    def test_a_workspace_root_folder_takes_a_copy_before_the_users(self):
+        # Cursor loads a workspace's root Skill folders, then the user's, then those
+        # deeper inside the workspace, and keeps the first path to each SKILL.md.
+        shared = self.root / "shared"
+        write(shared / SKILL / "SKILL.md", "stale\n")
+        user = self.home / ".cursor/skills"
+        top = self.workspace / ".agents/skills"
+        deeper = self.workspace / "packages/app/.claude/skills"
+        for folder in (user, top, deeper):
+            folder.mkdir(parents=True)
+            (folder / SKILL).symlink_to(shared / SKILL)
+
+        observed = self.shadowing()
+
+        copy = self.copy_for(observed, top / SKILL)
+        self.assertEqual((copy["family"], copy["scope"]), (".agents/skills", "workspace"))
+        self.assertEqual(self.route_pairs(copy), [(str(user / SKILL), ".cursor/skills"),
+                                                  (str(deeper / SKILL), ".claude/skills")])
+
     def test_a_member_folder_reached_by_two_roots_is_listed_once(self):
         (self.home / ".claude/plugins").mkdir(parents=True)
         (self.home / ".claude/plugins/linked").symlink_to(self.installed)
