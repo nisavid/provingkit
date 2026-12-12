@@ -862,7 +862,7 @@ class ShadowingTests(unittest.TestCase):
                 ("roots lists the roots", ("standalone Skills", "deeper_search", "home folder",
                                            "git", "no repository", "All other roots follow",
                                            "family and kind", "listed once",
-                                           "as the workspace's")),
+                                           "first root at that path")),
                 ("via_symlinks lists", ("own path", "further links", "symlinks"))):
             note = next((note for note in observed["notes"] if anchor in note), None)
             self.assertIsNotNone(note, observed["notes"])
@@ -870,7 +870,7 @@ class ShadowingTests(unittest.TestCase):
                 self.assertIn(phrase, note)
         # Claims withdrawn from earlier notes stay out of every note.
         for withdrawn in ("name order", "inner root's family", "listed under each",
-                          "each root that reached it"):
+                          "each root that reached it", "listed as the workspace's"):
             for note in observed["notes"]:
                 self.assertNotIn(withdrawn, note)
 

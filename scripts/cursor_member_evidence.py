@@ -610,8 +610,7 @@ SHADOW_NOTES = (
     "search runs. That search runs unless the workspace is the home folder or git, run in "
     "the workspace, finds no repository there. All other roots follow, so a copy that any of "
     "those folders reaches takes its family and kind. Each path is listed once, as the first "
-    "root at that path, so when the home folder is a workspace, the family folders it holds "
-    "are listed as the workspace's.",
+    "root at that path.",
     "via_symlinks lists each link on a route's own path, from its root's parent folders "
     "down, as that root's walk took it. A link whose target passes through further links "
     "lists only its own target; its resolved path is in symlinks.",
