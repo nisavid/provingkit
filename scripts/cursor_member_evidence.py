@@ -86,10 +86,10 @@ FAMILY_SCAN = {
     ".claude/plugins": "plugins", RULES: "skills",
 }
 FAMILIES = tuple(family for family in FAMILY_SCAN if family != RULES)
-# Variables that point git at a repository other than the one around the folder
-# it runs in. A git hook exports them, so a scan run from a hook would otherwise
-# find that repository from every workspace.
-GIT_REDIRECTS = ("GIT_DIR", "GIT_WORK_TREE")
+# The variable that points git at a repository other than the one around the folder
+# it runs in. A git hook exports it, so a scan run from a hook would otherwise find
+# that repository from every workspace.
+GIT_REDIRECT = "GIT_DIR"
 GIT_TIMEOUT = 15
 # The first folder of each family. Below a workspace's root Cursor 2026.12.02
 # matches family folders without regard to case; at the root it joins the
@@ -680,7 +680,6 @@ class ShadowScan:
         self.roots, self.copies, self.plugin_folders = [], [], []
         self.symlinks, self.unreadable, self.depth_cutoffs = [], [], []
         self.seen_folders = set()
-        self.walked_roots = set()
         self.copy_by_real = {}
         self.claude_install_paths = self.claude_install_records()
 
@@ -712,9 +711,8 @@ class ShadowScan:
                  "symlink_target": os.readlink(path) if os.path.islink(path) else None,
                  "linked_components": components}
         self.roots.append(entry)
-        if not present or path in self.walked_roots:
+        if not present:
             return
-        self.walked_roots.add(path)
         root_real = os.path.realpath(path)
         chain = [self.note_link(item["path"], root_real, True)[1] for item in components]
         self.walk(scope, family, path, root_real, chain)
@@ -1008,7 +1006,7 @@ class ShadowScan:
         if workspace == self.home:
             return False
         environment = {name: value for name, value in os.environ.items()
-                       if name not in GIT_REDIRECTS}
+                       if name != GIT_REDIRECT}
         try:
             completed = subprocess.run(
                 ["git", "rev-parse", "--show-toplevel"], cwd=workspace, env=environment,
@@ -1029,7 +1027,8 @@ class ShadowScan:
         # first path it finds to each SKILL.md. The scan walks those roots first, in that
         # order, and then the others in the order they are collected here: plugin and
         # cloud-skill folders, a workspace's .cursor/skills-cursor, Claude install
-        # records, and the other family folders below a workspace's root.
+        # records, and the other family folders below a workspace's root. It takes each
+        # path once, as the first of those roots at that path.
         loaded = [(scope, family, path) for scope, family, path in roots
                   if family in (RULES,) + SKILL_FOLDERS
                   or (scope, family) == ("user", ".cursor/skills-cursor")]
@@ -1045,7 +1044,10 @@ class ShadowScan:
             roots += deeper
             if search["runs"]:
                 loaded += [root for root in deeper if root[1] in SKILL_FOLDERS]
-        for root in loaded + [root for root in roots if root not in loaded]:
+        first_at_path = {}
+        for root in loaded + roots:
+            first_at_path.setdefault(root[2], root)
+        for root in first_at_path.values():
             self.add_root(*root)
         return 0, {
             "contract": "cursor-member-shadowing-v1",

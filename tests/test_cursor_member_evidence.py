@@ -55,7 +55,7 @@ def run(*arguments, timeout=60):
 
 
 def git(*arguments, cwd=None):
-    """Run git without the variables a git hook exports, as check-shadowing does."""
+    """Run git without GIT_DIR or GIT_WORK_TREE, which a git hook can export."""
     environment = {name: value for name, value in os.environ.items()
                    if name not in ("GIT_DIR", "GIT_WORK_TREE")}
     return subprocess.run([GIT, *arguments], cwd=cwd, env=environment,
@@ -598,6 +598,10 @@ class ShadowingTests(unittest.TestCase):
         self.home = self.root / "home"
         self.workspace = self.root / "workspace"
         self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+        # git finds no repository above the temporary folder, wherever that lies.
+        ceiling = mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root)})
+        ceiling.start()
+        self.addCleanup(ceiling.stop)
 
     def tearDown(self):
         for path in self.root.rglob("*"):
@@ -635,9 +639,9 @@ class ShadowingTests(unittest.TestCase):
         completed = git("init", "-q", str(folder))
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def require_outside_git(self):
-        if GIT is not None and git("rev-parse", "--show-toplevel", cwd=self.root).returncode == 0:
-            self.skipTest("the temporary folder lies inside a git repository")
+    def assert_each_path_listed_once(self, observed):
+        paths = [root["path"] for root in observed["roots"]]
+        self.assertEqual(len(paths), len(set(paths)), paths)
 
     def test_finds_copies_nested_inside_skill_folders(self):
         team = write(self.home / ".agents/skills/team" / SKILL / "SKILL.md", "stale user copy\n").parent
@@ -884,6 +888,9 @@ class ShadowingTests(unittest.TestCase):
             observed = self.shadowing(workspaces=[self.workspace, app])
 
             with self.subTest(searched=searched):
+                self.assertEqual([search["runs"] for search in observed["deeper_search"]],
+                                 [searched, searched])
+                self.assert_each_path_listed_once(observed)
                 copies = [copy for copy in observed["copies"] if not copy["is_installed"]]
                 self.assertEqual(len(copies), 1, [copy["skill_dir"] for copy in copies])
                 routes = [copies[0]["skill_dir"]] + [item["path"]
@@ -1225,7 +1232,6 @@ class ShadowingTests(unittest.TestCase):
     def test_deeper_skill_folders_come_first_only_in_a_workspace_cursor_searches(self):
         # Cursor searches a workspace for Skill folders below its root only where git finds
         # a repository, whatever repository a hook's GIT_DIR names.
-        self.require_outside_git()
         hook_repository = self.root / "hook-repository"
         self.git_init(hook_repository)
         stale = make_member(self.workspace / ".cursor/plugins/old/mergecraft") / "skills" / SKILL
@@ -1271,13 +1277,18 @@ class ShadowingTests(unittest.TestCase):
         linked = self.home / "proj/.agents/skills" / SKILL
         linked.parent.mkdir(parents=True)
         linked.symlink_to(stale)
+        # Cursor loads the home folder's Skill folders as the workspace's before it loads
+        # them as the user's.
+        own = write(self.home / ".claude/skills" / SKILL / "SKILL.md", "stale\n").parent
 
         observed = self.shadowing(workspaces=[self.home])
 
         self.assertEqual(observed["deeper_search"], [{"workspace": str(self.home), "runs": False}])
+        self.assert_each_path_listed_once(observed)
         copy = self.copy_for(observed, stale)
         self.assertEqual(copy["family"], ".cursor/plugins")
         self.assertIn((str(linked), str(linked.parent)), self.roots_of(copy))
+        self.assertEqual(self.copy_for(observed, own)["scope"], "workspace")
 
     def test_a_root_takes_sibling_folders_in_byte_order_whatever_their_case(self):
         # "B" sorts before "a" by byte order, so Cursor takes "a" first.
