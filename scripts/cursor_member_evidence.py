@@ -63,8 +63,8 @@ MANIFEST_FOLDERS = {".cursor-plugin", ".claude-plugin"}
 # The path families Cursor recognizes, and how each is scanned. "skills" walks
 # a folder as Cursor 2026.12.02 walks skill folders: up to SKILL_DEPTH levels,
 # following links, skipping dot-names and CURSOR_SKIPPED_NAMES. "plugins" walks
-# member folders more widely, dot-folders included. "cloud" looks for
-# <skill>.md files.
+# member folders more widely, dot-folders included. "cloud" lists .md files, each
+# named by its file stem and frontmatter under the rule other copies follow.
 FAMILY_SCAN = {
     ".cursor/skills": "skills", ".cursor/skills-cursor": "skills",
     ".cursor/cloud-skills": "cloud", ".cursor/plugins": "plugins",
@@ -72,6 +72,10 @@ FAMILY_SCAN = {
     ".codex/skills": "skills", ".grok/skills": "skills", ".agents/skills": "skills",
 }
 FAMILIES = tuple(FAMILY_SCAN)
+# The first folder of each family. Below a workspace's root Cursor 2026.12.02
+# matches family folders without regard to case; at the root it joins the
+# names exactly.
+CONFIG_FOLDERS = {family.split("/")[0] for family in FAMILIES}
 CURSOR_SKIPPED_NAMES = {"node_modules", "__pycache__", "dist", "build"}
 # The folders Cursor 2026.12.02 leaves out when it searches a workspace for
 # .cursor, .agents, and other family folders (its excludeGlobs list), matched
@@ -90,13 +94,19 @@ STREAM_NOTES = (
     "Skill content in the request context, which the transcript does not record, "
     "so it cannot show which copies Cursor sent; check-shadowing shows which "
     "copies Cursor could see.",
-    "read_from_installed and installed_body_read are null when the run made no "
-    "complete read of the installed SKILL.md: not observed, not absent.",
+    "read_from_installed is true when a read-tool read of the installed SKILL.md was "
+    "delivered, and null when there was no delivered read-tool read of it: not observed, "
+    "not absent. installed_body_read is true when a complete read without line numbers "
+    "delivered the installed bytes, false when every delivered read was complete, without "
+    "line numbers, and different, and null otherwise, as when one complete read differed "
+    "and another was partial.",
     "Only read-tool calls are analyzed. Shell, grep, and other tools can also read "
-    "Skill files; shell_commands and path_evidence list those calls without analyzing "
-    "them. A file in files_not_read_by_read_tool had no delivered read-tool read in "
-    "the transcript, which is why read_from_installed is null rather than false when "
-    "SKILL.md is in that list: the file may still have reached the model another way.",
+    "Skill files: shell_commands lists shell calls, path_evidence lists calls of tools "
+    "that take a path (read, ls, grep, glob, edit, and delete), and other tools appear "
+    "only in tool_inventory. A file in files_not_read_by_read_tool had no delivered "
+    "read-tool read in the transcript, which is why read_from_installed is null rather "
+    "than false when SKILL.md is in that list: the file may still have reached the "
+    "model another way.",
     "Delivered bytes are compared with the installed copy as it is at grading time; "
     "check-installed, run in the same grading pass, binds that copy to the candidate.",
     "The transcript does not name the client that wrote it; client records the "
@@ -339,6 +349,14 @@ def skill_key(name):
     return re.sub(r"[^a-z0-9.-]", "", re.sub(r"\s+", "-", name.strip().lower()))
 
 
+def names_skill(skill, name, declared):
+    """Whether a copy named name, whose frontmatter declares declared, is the Skill.
+
+    The one rule both operations use, for folder and cloud-skill copies alike.
+    """
+    return skill_key(skill) in (skill_key(name), skill_key(declared))
+
+
 def frontmatter_name_in(text):
     """The name a SKILL.md's frontmatter declares, or None."""
     lines = text[:8192].split("\n")
@@ -460,7 +478,7 @@ def read_stream(arguments):
     skill_directories = [os.path.join(root, "skills", skill) for root in roots]
     other_copies = []
     for load in skill_reads:
-        if (skill_key(skill) in (skill_key(load["skill"]), skill_key(load["frontmatter_name"]))
+        if (names_skill(skill, load["skill"], load["frontmatter_name"])
                 and load["provider"] == "other"
                 and load["status"] == "delivered" and load["path"] not in other_copies):
             other_copies.append(load["path"])
@@ -543,6 +561,9 @@ SHADOW_NOTES = (
     "that root's family and kind, and other routes to it are listed in also_reached_via. "
     "A copy past that route's depth limit shows only as a depth cut-off, even when Cursor "
     "reaches it from its own root, so any entry in depth_cutoffs marks a scan to inspect.",
+    "Cursor Agent CLI 2026.12.02 refers to .cursor/cloud-skills only to label reads of "
+    "files there and loads no Skills from that folder, so a cloud-skill copy is one a run "
+    "could read; it is named by the same rule as other copies.",
 )
 
 
@@ -608,6 +629,7 @@ class ShadowScan:
         self.symlinks, self.unreadable, self.depth_cutoffs = [], [], []
         self.seen_folders = set()
         self.visited = set()
+        self.walked = {}
         self.copy_by_real = {}
         self.claude_install_paths = self.claude_install_records()
 
@@ -668,9 +690,10 @@ class ShadowScan:
                 continue
             real = os.path.realpath(directory)
             if real in self.visited:
-                self.alias(scope, family, directory, chain, real)
+                self.alias(scope, family, directory, chain, real, depth)
                 continue
             self.visited.add(real)
+            self.walked[real] = directory
             if link_record is not None:
                 link_record["followed"] = True
             if mode == "plugins":
@@ -711,21 +734,44 @@ class ShadowScan:
 
     def matches(self, name, mode):
         if mode == "cloud":
-            return name == f"{self.skill}.md"
+            return name.endswith(".md")
         return name == "SKILL.md"
 
-    def alias(self, scope, family, path, chain, real):
-        """Record a route reaching an already walked folder on every copy at or under it."""
+    def alias(self, scope, family, path, chain, real, depth=None):
+        """Record the route through path on each copy that family's walk would find there.
+
+        path reaches real, a folder already walked. A copy lies below path when its
+        real path is inside real, or when one of its routes passes through
+        walked[real], the path by which real was first walked; the second covers
+        copies reached through links inside real. A route is credited only when the
+        reaching family's own walk would follow it: none of the folders below path is
+        one that family skips, and, when depth is given, the copy is within its depth
+        limit. consider() passes no depth, since its remainder is always ".".
+        """
+        mode = FAMILY_SCAN[family]
+        limit = PLUGIN_DEPTH if mode == "plugins" else SKILL_DEPTH
+        first = self.walked.get(real)
         for copy_real, copy in self.copy_by_real.items():
-            if not within(copy_real, real):
-                continue
-            remainder = os.path.relpath(copy_real, real)
-            route = path if remainder == "." else os.path.join(path, remainder)
-            if route == copy["skill_dir"] or any(item["path"] == route
-                                                  for item in copy["also_reached_via"]):
-                continue
-            copy["also_reached_via"].append(
-                {"path": route, "family": family, "scope": scope, "via_symlinks": chain})
+            remainders = []
+            if within(copy_real, real):
+                remainders.append(os.path.relpath(copy_real, real))
+            if first is not None:
+                known = [copy["skill_dir"]] + [item["path"] for item in copy["also_reached_via"]]
+                remainders += [os.path.relpath(route, first) for route in known
+                               if within(route, first)]
+            for remainder in remainders:
+                parts = [] if remainder == "." else remainder.split(os.sep)
+                folders = parts[:-1] if copy["kind"] == "cloud-skill" else parts
+                if any(skipped(name, mode) for name in folders):
+                    continue
+                if depth is not None and depth + len(folders) > limit:
+                    continue
+                route = path if remainder == "." else os.path.join(path, remainder)
+                if route == copy["skill_dir"] or any(item["path"] == route
+                                                      for item in copy["also_reached_via"]):
+                    continue
+                copy["also_reached_via"].append(
+                    {"path": route, "family": family, "scope": scope, "via_symlinks": chain})
 
     def consider_folder(self, scope, family, path, chain):
         name = os.path.basename(path)
@@ -760,9 +806,8 @@ class ShadowScan:
     def consider(self, scope, family, skill_dir, chain, root_path, cloud=False):
         skill_file = skill_dir if cloud else os.path.join(skill_dir, "SKILL.md")
         declared = frontmatter_name(skill_file)
-        key = skill_key(self.skill)
-        if (not cloud and skill_key(os.path.basename(skill_dir)) != key
-                and skill_key(declared) != key):
+        name = os.path.basename(skill_dir)
+        if not names_skill(self.skill, name[:-len(".md")] if cloud else name, declared):
             return
         real = os.path.realpath(skill_dir)
         if real in self.copy_by_real:
@@ -824,12 +869,16 @@ class ShadowScan:
             visited.add(real)
             if link_record is not None:
                 link_record["followed"] = True
-            for family in FAMILIES:
-                family_path = os.path.join(directory, family)
-                if os.path.isdir(family_path):
-                    found.append((family, family_path))
+            listing = self.entries(directory)
+            if depth == 0:
+                for family in FAMILIES:
+                    family_path = os.path.join(directory, family)
+                    if os.path.isdir(family_path):
+                        found.append((family, family_path))
+            else:
+                found += self.nested_families(listing)
             children = []
-            for entry in self.entries(directory):
+            for entry in listing:
                 if entry.name.lower() in WORKSPACE_EXCLUDED_NAMES:
                     continue
                 if entry.is_symlink():
@@ -840,6 +889,31 @@ class ShadowScan:
                     children.append((entry.path, depth + 1, None))
             stack.extend(reversed(children))
         return found
+
+    @staticmethod
+    def nested_families(listing):
+        """Family folders in one folder below a workspace's root, matched without
+        regard to case and named by their family, in FAMILIES order.
+
+        A config folder that cannot be listed adds no unreadable record here; the
+        workspace walk records it when it goes in.
+        """
+        found = []
+        for entry in listing:
+            config = entry.name.lower()
+            if config not in CONFIG_FOLDERS or not os.path.isdir(entry.path):
+                continue
+            try:
+                with os.scandir(entry.path) as iterator:
+                    names = sorted(item.name for item in iterator)
+            except OSError:
+                continue
+            for name in names:
+                family = f"{config}/{name.lower()}"
+                path = os.path.join(entry.path, name)
+                if family in FAMILY_SCAN and os.path.isdir(path):
+                    found.append((family, path))
+        return sorted(found, key=lambda item: (FAMILIES.index(item[0]), item[1]))
 
     def workspace_claude_settings(self):
         records = []
