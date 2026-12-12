@@ -22,7 +22,9 @@ Cursor Agent CLI run of an installed Provingkit member.
     reported. Each root is walked on its own, as Cursor 2026.12.02 walks its
     Skill folders at user level and at a workspace's root, so a copy takes the
     family and kind of the first root that reaches it and lists the other
-    routes the walks took to it; the output's notes say how to read this.
+    routes the walks took to it; the output's notes say how to read this. It
+    runs ``git rev-parse --show-toplevel`` in each workspace, as Cursor does,
+    to tell whether Cursor searches the workspace below its root.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
     Compares the member folder Cursor reads with the candidate that a
@@ -49,6 +51,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 
 
@@ -62,28 +65,32 @@ PATH_ARGUMENTS = {"readToolCall": "path", "lsToolCall": "path", "grepToolCall": 
 # Cursor's manifest search order, from the same bundle.
 MANIFESTS = (".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json")
 MANIFEST_FOLDERS = {".cursor-plugin", ".claude-plugin"}
+# The Skill folders, in the order Cursor 2026.12.02 loads Skills from them at a
+# workspace's root and at user level. It also loads Skills from them below the
+# root of each workspace it searches for them (ShadowScan.deeper_search_runs).
+SKILL_FOLDERS = (".cursor/skills", ".claude/skills", ".codex/skills", ".grok/skills",
+                 ".agents/skills")
+RULES = ".cursor/rules"
 # The path families Cursor recognizes, and how each is scanned. "skills" walks
 # a folder as Cursor 2026.12.02 walks skill folders: up to SKILL_DEPTH levels,
 # following links, skipping dot-names and CURSOR_SKIPPED_NAMES. "plugins" walks
 # member folders more widely, dot-folders included. "cloud" lists .md files, each
 # named by its file stem and frontmatter under the rule other copies follow.
-# The Skill folders (SKILL_FOLDERS) come first, in the order Cursor 2026.12.02
-# loads Skills from them at a workspace's root and at user level, then
-# .cursor/skills-cursor, which it loads Skills from after them, at user level
-# only. .cursor/rules is a family only at a workspace's root, the one place
-# Cursor loads Skills from it, so it is not in FAMILIES.
+# The Skill folders come first, then .cursor/skills-cursor, which Cursor loads
+# Skills from after them, at user level only. .cursor/rules is a family only at a
+# workspace's root, the one place Cursor loads Skills from it, so it is not in
+# FAMILIES.
 FAMILY_SCAN = {
-    ".cursor/skills": "skills", ".claude/skills": "skills", ".codex/skills": "skills",
-    ".grok/skills": "skills", ".agents/skills": "skills", ".cursor/skills-cursor": "skills",
+    **dict.fromkeys(SKILL_FOLDERS, "skills"), ".cursor/skills-cursor": "skills",
     ".cursor/cloud-skills": "cloud", ".cursor/plugins": "plugins",
-    ".claude/plugins": "plugins", ".cursor/rules": "skills",
+    ".claude/plugins": "plugins", RULES: "skills",
 }
-RULES = ".cursor/rules"
 FAMILIES = tuple(family for family in FAMILY_SCAN if family != RULES)
-# The Skill folders, which Cursor 2026.12.02 loads Skills from at a workspace's
-# root, at user level, and deeper inside a workspace.
-SKILL_FOLDERS = (".cursor/skills", ".claude/skills", ".codex/skills", ".grok/skills",
-                 ".agents/skills")
+# Variables that point git at a repository other than the one around the folder
+# it runs in. A git hook exports them, so a scan run from a hook would otherwise
+# find that repository from every workspace.
+GIT_REDIRECTS = ("GIT_DIR", "GIT_WORK_TREE")
+GIT_TIMEOUT = 15
 # The first folder of each family. Below a workspace's root Cursor 2026.12.02
 # matches family folders without regard to case; at the root it joins the
 # names exactly. .cursor/cloud-skills is matched by its exact name everywhere,
@@ -593,9 +600,16 @@ SHADOW_NOTES = (
     "Each listing is sorted by byte order and taken last entry first. So where one of those "
     "folders reaches a folder by more than one route, the route listed, and near the depth "
     "limit whether it reaches a copy at all, match Cursor's. For family folders deeper "
-    "inside a workspace, which Cursor finds by one search of the whole workspace rather than "
-    "by walking each one, and for plugin roots, which the scan walks more widely than Skill "
-    "folders, neither is established.",
+    "inside a workspace, which Cursor, where deeper_search says it runs, finds by one search "
+    "of the whole workspace rather than by walking each one, and for plugin roots, which the "
+    "scan walks more widely than Skill folders, neither is established.",
+    "roots lists the roots in the order the scan walks them. The folders Cursor 2026.12.02 "
+    "loads standalone Skills from come first, in this order: each workspace's .cursor/rules "
+    "and Skill folders at its root, the user's Skill folders and .cursor/skills-cursor, and "
+    "the Skill folders below the root of each workspace where deeper_search says Cursor's "
+    "search runs. That search runs unless the workspace is the home folder or git, run in "
+    "the workspace, finds no repository there. All other roots follow, so a copy that any of "
+    "those folders reaches takes its family and kind.",
     "via_symlinks lists each link on a route's own path, from its root's parent folders "
     "down, as that root's walk took it. A link whose target passes through further links "
     "lists only its own target; its resolved path is in symlinks.",
@@ -987,33 +1001,56 @@ class ShadowScan:
             return None
         return value.get("enabled_plugins") if isinstance(value, dict) else None
 
+    def deeper_search_runs(self, workspace):
+        """Whether Cursor 2026.12.02 searches a workspace for family folders below its
+        root: not when the workspace is the home folder, and not when git, run in the
+        workspace, finds no repository there."""
+        if workspace == self.home:
+            return False
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in GIT_REDIRECTS}
+        try:
+            completed = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"], cwd=workspace, env=environment,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return completed.returncode == 0
+
     def run(self):
         roots = [("workspace", family, os.path.join(workspace, family))
                  for workspace in self.workspaces for family in (RULES,) + FAMILIES
                  if os.path.isdir(os.path.join(workspace, family))]
         roots += [("user", family, os.path.join(self.home, family)) for family in FAMILIES]
+        # Cursor 2026.12.02 loads Skills from each workspace's .cursor/rules and root
+        # Skill folders, then the user's Skill folders and .cursor/skills-cursor, then
+        # the Skill folders below the root of each workspace it searches, and keeps the
+        # first path it finds to each SKILL.md. The scan walks those roots first, in that
+        # order, and then the others in the order they are collected here: plugin and
+        # cloud-skill folders, a workspace's .cursor/skills-cursor, Claude install
+        # records, and the other family folders below a workspace's root.
+        loaded = [(scope, family, path) for scope, family, path in roots
+                  if family in (RULES,) + SKILL_FOLDERS
+                  or (scope, family) == ("user", ".cursor/skills-cursor")]
         plugins_real = os.path.realpath(os.path.join(self.home, ".claude/plugins"))
         roots += [("claude-install-record", ".claude/plugins", path)
                   for path in sorted(self.claude_install_paths or ())
                   if not within(os.path.realpath(path), plugins_real)]
-        roots += [("workspace", family, path) for workspace in self.workspaces
-                  for family, path in self.workspace_roots(workspace)]
-        # Cursor 2026.12.02 loads Skills from each workspace's .cursor/rules and root
-        # Skill folders, then the user's Skill folders and .cursor/skills-cursor, then
-        # the Skill folders it finds deeper inside a workspace, and keeps the first path
-        # it finds to each SKILL.md. The scan walks those roots first, in that order, and
-        # then the others, in the order they are collected here, from which Cursor loads no
-        # Skills with that walk: plugin and cloud-skill folders, a workspace's
-        # .cursor/skills-cursor folders, and Claude install records.
-        loaded = [(scope, family, path) for scope, family, path in roots
-                  if family in (RULES,) + SKILL_FOLDERS
-                  or (scope, family) == ("user", ".cursor/skills-cursor")]
+        deeper_search = [{"workspace": workspace, "runs": self.deeper_search_runs(workspace)}
+                         for workspace in self.workspaces]
+        for search in deeper_search:
+            deeper = [("workspace", family, path)
+                      for family, path in self.workspace_roots(search["workspace"])]
+            roots += deeper
+            if search["runs"]:
+                loaded += [root for root in deeper if root[1] in SKILL_FOLDERS]
         for root in loaded + [root for root in roots if root not in loaded]:
             self.add_root(*root)
         return 0, {
             "contract": "cursor-member-shadowing-v1",
             "skill": self.skill, "plugin": self.plugin,
-            "home": self.home, "workspaces": self.workspaces,
+            "home": self.home, "workspaces": self.workspaces, "deeper_search": deeper_search,
             "installed": {"root": self.installed_root, "skill_dir": self.installed_skill,
                           "skill_md_sha256": self.installed_files["SKILL.md"],
                           "files": len(self.installed_files)},
