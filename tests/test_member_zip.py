@@ -950,6 +950,8 @@ class MemberZipContract(unittest.TestCase):
             "global-size-at-the-last-entry": (last, tarfile.XGLTYPE, size, False),
             "global-size-at-a-middle-entry": (middle, tarfile.XGLTYPE, size, False),
             "global-realsize-at-the-last-entry": (last, tarfile.XGLTYPE, realsize, False),
+            # The size record restores the whole body, so a check that compares the reader's
+            # position with entry sizes would still pass this archive.
             "entry-realsize-then-whole-size-at-a-middle-entry":
                 (middle, tarfile.XHDTYPE, realsize_then_whole_size, True),
         }
@@ -962,7 +964,110 @@ class MemberZipContract(unittest.TestCase):
                 output = self.base / (case + "-out")
                 result = self.invoke(parent, output)
                 self.assertNotIn("Traceback", result.stderr)
-                self.assert_rejected(result, "pax extended headers")
+                self.assert_rejected(result,
+                                     "differs from the packing recipe in its long-name header type field")
+                self.assertFalse(output.exists())
+
+    def test_parent_tar_headers_must_be_exactly_those_the_packing_recipe_writes(self):
+        """Another tar reader can read any other header differently.
+
+        The rejection names the entry and the first header field that differs.
+        """
+        block = tarfile.BLOCKSIZE
+
+        def checksummed(header):
+            header = bytearray(header)
+            header[148:156] = b" " * 8
+            header[148:156] = b"%06o\0 " % sum(header)
+            return bytes(header)
+
+        def field(start, value):  # changes the entry's own header, the last of its header blocks
+            def change(parent, headers):
+                own = bytearray(headers[-block:])
+                own[start:start + len(value)] = value
+                return headers[:-block] + checksummed(own)
+            return change
+
+        def pax(kind, records=b""):
+            info = tarfile.TarInfo("././@PaxHeader")
+            info.type, info.size = kind, len(records)
+            return info.tobuf(tarfile.USTAR_FORMAT) + records + b"\0" * (-len(records) % block)
+
+        def before(extra):
+            return lambda parent, headers: extra + headers
+
+        def size_covering_the_next_headers(parent, headers):
+            # Python reads size 0 after the leading NUL; GNU tar 1.35 reads the octal after it, so its
+            # data covers the next entry's headers and GNU tar extracts the entry hidden in that data.
+            hidden_headers = len(rows(parent)[parent.root_name + "/plugins/mergecraft/e1"][0])
+            return field(124, b"\0" + b"%010o" % hidden_headers + b"\0")(parent, headers)
+
+        def second_long_name(parent, headers):
+            other = tarfile.TarInfo(parent.root_name + "/plugins/mergecraft/plugin.json")
+            return headers[:-block] + other.tobuf(tarfile.GNU_FORMAT)[:-block] + headers[-block:]
+
+        def prefix_under_gnu_magic(parent, headers):
+            info = tarfile.TarInfo("x")
+            info.size = 2
+            header = bytearray(info.tobuf(tarfile.GNU_FORMAT))
+            header[345:500] = (parent.root_name + "/plugins/mergecraft").encode().ljust(155, b"\0")
+            return checksummed(header)
+
+        def rows(parent):
+            payload = gzip.decompress(parent.archive_path.read_bytes())
+            result, position = {}, 0
+            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                for entry in archive:
+                    following = entry.offset_data + -(-entry.size // block) * block
+                    result[entry.name] = (payload[position:entry.offset_data],
+                                          payload[entry.offset_data:following])
+                    position = following
+            return result
+
+        middle, first = "plugins/mergecraft/a.b", ""
+        comment = b"52 comment=" + b"1" * 40 + b"\n"  # a pax record that changes nothing
+        cases = {
+            # case: (extra files, entry, change, field named in the reason)
+            "size-with-a-leading-nul-hides-an-entry":
+                ({"plugins/mergecraft/e0": b"", "plugins/mergecraft/e1": None}, "plugins/mergecraft/e0",
+                 size_covering_the_next_headers, "size field"),
+            "mode-with-a-leading-nul": ({"plugins/mergecraft/m": b"m\n"}, "plugins/mergecraft/m",
+                                        field(100, b"\0" + b"004755" + b"\0"), "mode field"),
+            "repeated-long-name-header": ({}, middle, second_long_name, "type field"),
+            "prefix-under-gnu-magic": ({"plugins/mergecraft/x": b"x\n"}, "plugins/mergecraft/x",
+                                       prefix_under_gnu_magic, "long-name header type field"),
+            "empty-pax-header": ({}, middle, before(pax(tarfile.XHDTYPE)), "long-name header type field"),
+            "harmless-pax-record": ({}, middle, before(pax(tarfile.XHDTYPE, comment)),
+                                    "long-name header type field"),
+            "empty-global-pax-header-first": ({}, first, before(pax(tarfile.XGLTYPE)), "type field"),
+            # git archive writes a global comment record ahead of its first entry.
+            "global-comment-record-first": ({}, first, before(pax(tarfile.XGLTYPE, comment)), "type field"),
+            "old-style-regular-file-type": ({}, middle, field(156, b"\0"), "type field"),
+            "directory-with-a-size": ({}, "plugins/mergecraft/a", field(124, b"%011o\0" % 1), "size field"),
+            "owner-id": ({}, middle, field(108, b"%07o\0" % 1000), "uid field"),
+            "owner-name": ({}, middle, field(265, b"root".ljust(32, b"\0")), "uname field"),
+            "timestamp": ({}, middle, field(136, b"%011o\0" % 1), "mtime field"),
+        }
+        for case, (extra, path, change, where) in cases.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case)
+                for name, data in extra.items():
+                    if data is None:  # the hidden entry's headers and data, stored as this file's bytes
+                        hidden = tarfile.TarInfo(parent.root_name + "/plugins/mergecraft/hooks/hidden.sh")
+                        hidden.size = 3
+                        data = hidden.tobuf(tarfile.GNU_FORMAT) + b"hi\n".ljust(block, b"\0")
+                    parent.files[name] = data
+                    parent.modes[name] = 0 if name.endswith("/m") else 0o644
+                parent.refresh()
+                target = parent.root_name + ("/" + path if path else "")
+                crafted = b"".join((change(parent, headers) if name == target else headers) + data
+                                   for name, (headers, data) in rows(parent).items())
+                parent.archive_path.write_bytes(gzip.compress(crafted + b"\0" * (2 * block), mtime=0))
+                parent.repin("archive")
+                output = self.base / (case + "-out")
+                result = self.invoke(parent, output)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assert_rejected(result, f"differs from the packing recipe in its {where}: {target!r}")
                 self.assertFalse(output.exists())
 
     def test_member_path_beyond_the_zip_entry_name_limit_gets_the_json_rejection(self):
@@ -1034,7 +1139,13 @@ class MemberZipContract(unittest.TestCase):
         for name, data in (("README.md", b"# Mergecraft binding fixture\n"),
                            ("skills/do/SKILL.md", b"---\nname: do\n---\n"),
                            ("skills/do/run.py", b"print('binding')\n"),
-                           ("evals/excluded.json", b"{}\n")):
+                           ("evals/excluded.json", b"{}\n"),
+                           # Names and sizes that exercise the recipe's long-name headers and padding.
+                           ("skills/do/" + "n" * 200 + ".md", b"long name\n"),
+                           ("skills/do/" + "\u00e9" * 120 + ".md", b"multibyte name\n"),
+                           ("skills/" + "d" * 100 + "/" + "f" * 100 + ".md", b"deep path\n"),
+                           ("skills/do/empty.md", b""), ("skills/do/block.md", b"b" * 512),
+                           ("skills/do/block-plus-one.md", b"b" * 513)):
             (member_source / name).parent.mkdir(parents=True, exist_ok=True)
             (member_source / name).write_bytes(data)
         (member_source / "skills/do/run.py").chmod(0o755)
@@ -1148,6 +1259,11 @@ class MemberZipContract(unittest.TestCase):
                     self.assertEqual(archive.getinfo("skills/do/run.py").external_attr >> 16,
                                      stat.S_IFREG | 0o755)
                     self.assertNotIn("evals/excluded.json", archive.namelist())
+                    for stressed in ("skills/do/" + "n" * 200 + ".md",
+                                     "skills/do/" + "\u00e9" * 120 + ".md",
+                                     "skills/" + "d" * 100 + "/" + "f" * 100 + ".md",
+                                     "skills/do/block-plus-one.md"):
+                        self.assertIn(stressed, archive.namelist())
                     self.assertEqual(".claude-plugin/plugin.json" in archive.namelist(), target == "claude")
                 record = json.loads((output / "DERIVATIVE.json").read_bytes())
                 self.assertEqual(record["parent"]["archive"]["sha256"],

@@ -477,17 +477,22 @@ The helper has these limits:
 - It supports Agent Plugins and Claude, not Cursor, and snapshot versions only,
   so it rejects a named release.
 - It requires the parent archive to be one complete gzip stream, with a
-  matching checksum and length and nothing after it, and it allows only zero
-  bytes after the last tar entry it reads. It rejects tar entries with pax
-  extended headers, which the packing recipe does not write. It does not
-  require an end-of-archive marker.
+  matching checksum and length and nothing after it. It accepts only the tar
+  headers the packing recipe writes: for each entry's name, kind, mode, and
+  size, a GNU-format header, after a GNU long-name header when the name needs
+  one, with zero owner and group IDs and timestamp and empty owner and group
+  names. It therefore rejects pax extended headers, global or not and even
+  without records, and archives in any other tar format; the rejection names
+  the entry and the header field that differs. It allows only zero bytes after
+  the last tar entry it reads. It does not require an end-of-archive marker.
 - The seven-member slate and this repository's address are written into it.
 - Its tests run on Linux. Most use synthetic evidence; one derives from what the
   projector, the
   [packing recipe](../ad-hoc-artifact-publication.md#pack-and-freeze-one-generation),
   and the issuer produce for a small synthetic source with a fresh temporary
   issuance state. Real issuance, another operating-system identity, very large
-  inputs, which it holds in memory, and other runtimes are not qualified.
+  inputs, which it holds in memory, other runtimes, and tar readers other than
+  Python's are not qualified.
 
 Run its tests with `python -m unittest tests.test_member_zip`; the source
 workflow's artifact-projections job runs them.

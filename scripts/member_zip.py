@@ -301,6 +301,31 @@ def gzip_payload(raw):
     return payload
 
 
+HEADER_FIELDS = (("type", 156, 157), ("name", 0, 100), ("mode", 100, 108), ("uid", 108, 116),
+                 ("gid", 116, 124), ("size", 124, 136), ("mtime", 136, 148), ("linkname", 157, 257),
+                 ("magic", 257, 265), ("uname", 265, 297), ("gname", 297, 329), ("devmajor", 329, 337),
+                 ("devminor", 337, 345), ("prefix", 345, 500), ("padding", 500, 512), ("checksum", 148, 156))
+
+
+def header_difference(headers, expected):
+    """Name where an entry's header blocks first differ from those the packing recipe writes.
+
+    The type comes first because another header type makes the other fields incomparable, and the
+    checksum last because any other difference changes it too.
+    """
+    block = tarfile.BLOCKSIZE
+    for start in range(0, min(len(headers), len(expected)), block):
+        got, want = headers[start:start + block], expected[start:start + block]
+        if got == want:
+            continue
+        main = start == len(expected) - block
+        if not main and start:
+            return "long name"
+        field = next(name for name, low, high in HEADER_FIELDS if got[low:high] != want[low:high])
+        return ("" if main else "long-name header ") + field + " field"
+    return "number of header blocks"  # Python's reader cannot yield such an entry; never an empty reason.
+
+
 def selected_parent(request):
     parent = request["parent"]
     raw = {label: regular_bytes(row["path"]) for label, row in parent.items()}
@@ -312,20 +337,25 @@ def selected_parent(request):
     expected_root = (f"provingkit-ad-hoc-{request['identity']['source_commit']}-"
                      f"{request['identity']['version']}-{request['target']}")
     payload = gzip_payload(raw["archive"])
-    end = 0
+    position = end = 0
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for entry in archive:
-            # The packing recipe writes GNU headers only. A pax record can change an entry's size
-            # without moving this reader, so another reader finds entries that this one skips.
-            if entry.pax_headers:
-                raise ValueError(f"parent archive entry has pax extended headers: {entry.name!r}")
-            end = entry.offset_data + (0 if entry.isdir() else entry.size)  # where this entry's data ends
             name = entry.name.removesuffix("/") if entry.isdir() else entry.name
-            if (not safe_relative(name) or name.split("/", 1)[0] != expected_root
-                    or not (entry.isdir() or entry.type in (tarfile.REGTYPE, tarfile.AREGTYPE))
-                    or entry.sparse is not None or not 0 <= entry.mode <= 0o7777
-                    or (entry.isdir() and entry.size != 0)):
-                raise ValueError(f"parent archive path, kind, or mode differs: {entry.name!r}")
+            # Every byte from the previous entry's padded data to this entry's data must be the
+            # headers the packing recipe writes, so no other reader can parse them differently.
+            shape = tarfile.TarInfo(name + "/" if entry.isdir() else name)
+            shape.type = tarfile.DIRTYPE if entry.isdir() else tarfile.REGTYPE
+            shape.mode, shape.size = entry.mode, 0 if entry.isdir() else entry.size
+            shape.uid = shape.gid = shape.mtime = 0
+            shape.uname = shape.gname = ""
+            expected, headers = shape.tobuf(tarfile.GNU_FORMAT), payload[position:entry.offset_data]
+            if headers != expected:
+                raise ValueError("parent archive header differs from the packing recipe in its "
+                                 f"{header_difference(headers, expected)}: {entry.name!r}")
+            position = entry.offset_data + -(-entry.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+            end = entry.offset_data + entry.size
+            if not safe_relative(name) or name.split("/", 1)[0] != expected_root:
+                raise ValueError(f"parent archive path differs: {entry.name!r}")
             relative = name[len(expected_root):].removeprefix("/")
             if relative in entries or (not entries and (relative or not entry.isdir())):
                 raise ValueError("parent archive repeats an entry or lacks its initial root directory")
