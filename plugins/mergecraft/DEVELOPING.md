@@ -297,7 +297,12 @@ selected run until the evidence is current.
 
 - Positive Opus usage name, the full invocation's `model_requested`, and the
   behavior and trigger `--model` operands against the run's executor model.
-- The trigger `--session-id` operand against the run's session ID.
+- The positive Opus usage entry's output tokens against the run's reported
+  output tokens.
+- The behavior and trigger `--session-id` operands against the run's session
+  ID.
+- A full behavior invocation's case, request digest, repetition, and session
+  ID against the run's.
 - The trigger isolation command digest against the run's command digest.
 
 An entry must describe an actual mismatch. Remove it when current evidence
@@ -307,13 +312,14 @@ ordinary content lock, then run `python scripts/validate_mergecraft.py .` for
 strict mode. Strict
 mode ignores pending status and requires fresh passing evidence for current
 inputs and the pinned executor. For relations, it checks the selected run
-and experiment executor identities, the model in the command and full
-invocation record, and Opus output attribution. It verifies the retained
-argv or full invocation checksum. A copied behavior invocation and its
-matching checksum can pass under another repetition. Matching records and
-digests can be deliberately fabricated in a reviewed commit. Establishing
-that a run occurred requires independent evidence. A source-stage content
-lock records source identity only.
+and experiment executor identities, verifies the retained argv or full
+invocation checksum, and makes each comparison listed above, so a behavior
+invocation copied from another run fails even with its matching checksum.
+Strict mode also rejects a behavior command whose first word is empty or
+begins with `-`. Matching records and digests can still be deliberately
+fabricated in a reviewed commit. Establishing that a run occurred requires
+independent evidence. A source-stage content lock records source identity
+only.
 
 The feedback-response [experiment](skills/interacting-with-pr-review-feedback/evals/response-evidence.json)
 binds the raw scenarios, delivered skill and reference bytes, source and test

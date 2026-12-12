@@ -1822,7 +1822,8 @@ def load_repository_json(repo_root: Path, relative: Path) -> Any:
     return strict_json(read_repository_file(repo_root, relative), relative.as_posix())
 
 
-def is_model_operand(value: Any) -> bool:
+def is_plain_argument(value: Any) -> bool:
+    """Return whether a command word is a nonempty string and not an option."""
     return isinstance(value, str) and bool(value) and not value.startswith("-")
 
 
@@ -1830,7 +1831,7 @@ def validate_relation_opus_output(run: dict, model: str | None) -> None:
     message = f"Opus output attribution drift: {run['id']}"
     usage = run.get("model_usage")
     require(isinstance(usage, dict), message)
-    has_output = False
+    opus_output = None
     for name, record in usage.items():
         canonical = (
             record.get("canonicalModel", name) if isinstance(record, dict) else name
@@ -1843,11 +1844,19 @@ def validate_relation_opus_output(run: dict, model: str | None) -> None:
         output = record.get("outputTokens") if isinstance(record, dict) else None
         require(type(output) is int and output >= 0, message)
         if output > 0:
-            require(name == canonical and not has_output, message)
+            require(name == canonical and opus_output is None, message)
             if model is not None:
                 require(name == model, message)
-            has_output = True
-    require(has_output, message)
+            opus_output = output
+    require(opus_output is not None, message)
+    if model is not None:
+        reported = run.get("usage")
+        require(
+            isinstance(reported, dict)
+            and type(reported.get("output_tokens")) is int
+            and reported["output_tokens"] == opus_output,
+            f"Opus usage output drift: {run['id']}",
+        )
 
 
 def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
@@ -2065,6 +2074,17 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 require(isinstance(invocation_model, str), invocation_model_error)
                 if bind_invocation_and_usage:
                     require(invocation_model == model, invocation_model_error)
+                    require(
+                        invocation.get("case_id") == run["case_id"]
+                        and invocation.get("request_sha256") == run["request_sha256"],
+                        f"behavior full invocation case or request drift: {run_id}",
+                    )
+                    require(
+                        invocation.get("repetition") == run["repetition"]
+                        and invocation.get("session_id") == run["session_id"],
+                        "behavior full invocation repetition or session drift: "
+                        f"{run_id}",
+                    )
                 retained_command = json.dumps(invocation, indent=2) + "\n"
                 retained_digest = run.get("command_sha256")
             require(
@@ -2084,7 +2104,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 len(model_args) == 1
                 and model_args[0] + 1 < len(options)
                 and options[model_args[0]] == "--model"
-                and is_model_operand(options[model_args[0] + 1]),
+                and is_plain_argument(options[model_args[0] + 1]),
                 command_model_error,
             )
             command_model = options[model_args[0] + 1]
@@ -2095,6 +2115,23 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 )
             if bind_invocation_and_usage:
                 require(command_model == model, command_model_error)
+                require(
+                    is_plain_argument(argv[0]),
+                    f"behavior command executable drift: {run_id}",
+                )
+                session_args = [
+                    index
+                    for index, arg in enumerate(options)
+                    if arg == "--session-id" or arg.startswith("--session-id=")
+                ]
+                require(
+                    len(session_args) == 1
+                    and session_args[0] + 1 < len(options)
+                    and options[session_args[0]] == "--session-id"
+                    and is_plain_argument(options[session_args[0] + 1])
+                    and options[session_args[0] + 1] == run["session_id"],
+                    f"behavior command session drift: {run_id}",
+                )
             require(
                 all(
                     run["init"][k] == []
@@ -2258,7 +2295,8 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 for actual, expected in zip(argv, expected_argv)
                 if expected is not None
             )
-            and is_model_operand(argv[model_position])
+            and is_plain_argument(argv[model_position])
+            and is_plain_argument(argv[session_position])
             and run["init"]["permissionMode"] == "dontAsk",
             controls_error,
         )
@@ -2269,8 +2307,6 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         if bind_invocation_and_usage:
             require(argv[session_position] == run["session_id"], controls_error)
             require(argv[model_position] == model, controls_error)
-        else:
-            require(is_model_operand(argv[session_position]), controls_error)
         require(
             all(
                 hex_digest(run[key])
