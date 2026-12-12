@@ -861,7 +861,8 @@ class ShadowingTests(unittest.TestCase):
                                 "user's .cursor/skills-cursor", "workspace's .cursor/rules")),
                 ("roots lists the roots", ("standalone Skills", "deeper_search", "home folder",
                                            "git", "no repository", "All other roots follow",
-                                           "family and kind")),
+                                           "family and kind", "listed once",
+                                           "as the workspace's")),
                 ("via_symlinks lists", ("own path", "further links", "symlinks"))):
             note = next((note for note in observed["notes"] if anchor in note), None)
             self.assertIsNotNone(note, observed["notes"])
