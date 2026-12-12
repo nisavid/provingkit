@@ -680,6 +680,9 @@ class ShadowingTests(unittest.TestCase):
         self.assertEqual(self.copy_for(observed, linked_skill)["scope"], "workspace")
         links = {item["link"]: item for item in observed["symlinks"]}
         self.assertTrue(links[str(self.workspace / "packages/linked")]["followed"])
+        # Once from the workspace search, once from the root that lies behind the link.
+        self.assertEqual([item["link"] for item in observed["symlinks"]].count(
+            str(self.workspace / "packages/linked")), 2)
 
     def test_reports_where_the_depth_limit_cut_off_the_scan(self):
         base = self.home / ".agents/skills"
@@ -811,9 +814,11 @@ class ShadowingTests(unittest.TestCase):
         self.assertEqual((route["family"], route["scope"]), (".agents/skills", "user"))
         for anchor, phrases in (
                 ("walked on its own", ("once per root", "first root", "family and kind",
-                                       "also_reached_via", "same root", "more than one path",
-                                       "inner root")),
-                ("roots overlap", ("symlink", "unreadable", "depth cut-off", "each root")),
+                                       "also_reached_via", "frontmatter", "in root",
+                                       "one route at most", "separate file names",
+                                       "another root")),
+                ("workspace's search", ("symlink", "unreadable", "depth cut-off", "each root",
+                                        "workspace search")),
                 ("byte order", ("last entry first", "route listed", "depth limit",
                                 "one search", "plugin roots")),
                 ("via_symlinks lists", ("own path", "further links", "symlinks"))):
@@ -821,6 +826,11 @@ class ShadowingTests(unittest.TestCase):
             self.assertIsNotNone(note, observed["notes"])
             for phrase in phrases:
                 self.assertIn(phrase, note)
+        # Claims withdrawn from earlier notes stay out of every note.
+        for withdrawn in ("name order", "inner root's family", "listed under each",
+                          "each root that reached it"):
+            for note in observed["notes"]:
+                self.assertNotIn(withdrawn, note)
 
     def test_a_route_reached_again_is_recorded_once(self):
         app = self.workspace / "packages/app"
@@ -1064,6 +1074,69 @@ class ShadowingTests(unittest.TestCase):
                 copy = self.copy_for(observed, folder)
                 self.assertEqual(copy["family"], ".cursor/plugins")
                 self.assertEqual(self.route_pairs(copy), [(str(folder), family)])
+
+    def roots_of(self, copy):
+        """The copy's own path and each listed route, with the root whose walk took it."""
+        return [(copy["skill_dir"], copy["root"])] + [(item["path"], item["root"])
+                                                      for item in copy["also_reached_via"]]
+
+    def test_a_route_that_repeats_the_copys_path_names_the_root_that_took_it(self):
+        # The workspace lies inside the user's .cursor/plugins, which walks into it too.
+        project = self.home / ".cursor/plugins/local/proj"
+        skills = project / ".agents/skills"
+        write(skills / SKILL / "SKILL.md", "stale\n")
+
+        observed = self.shadowing(workspaces=[project])
+
+        copy = self.copy_for(observed, skills / SKILL)
+        self.assertEqual((copy["family"], copy["scope"]), (".agents/skills", "workspace"))
+        plugins = self.home / ".cursor/plugins"
+        self.assertEqual(self.roots_of(copy), [(str(skills / SKILL), str(skills)),
+                                               (str(skills / SKILL), str(plugins))])
+        self.assertEqual([(item["family"], item["scope"]) for item in copy["also_reached_via"]],
+                         [(".cursor/plugins", "user")])
+        walked = [root["path"] for root in observed["roots"]]
+        self.assertTrue({str(skills), str(plugins)} <= set(walked))
+
+    def test_a_cloud_skill_folder_that_two_links_lead_to_is_entered_once(self):
+        shared = self.root / "shared"
+        write(shared / f"{SKILL}.md", SKILL_BODY)
+        cloud = self.home / ".cursor/cloud-skills"
+        cloud.mkdir(parents=True)
+        for name in ("a", "b"):
+            (cloud / name).symlink_to(shared)
+
+        observed = self.shadowing()
+
+        # The walk takes "b" first, last entry first, and skips "a", which leads to the same
+        # folder.
+        copy = self.copy_for(observed, cloud / "b" / f"{SKILL}.md")
+        self.assertEqual(copy["also_reached_via"], [])
+        links = {item["link"]: item["followed"] for item in observed["symlinks"]}
+        self.assertEqual((links[str(cloud / "a")], links[str(cloud / "b")]), (False, True))
+
+    def test_a_route_counts_only_where_its_name_or_the_frontmatter_names_the_skill(self):
+        for declared in (False, True):
+            with self.subTest(frontmatter=declared):
+                base = self.root / f"frontmatter-{declared}"
+                self.home = base / "home"
+                self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+                shared = write(base / "shared" / SKILL / "SKILL.md",
+                               SKILL_BODY if declared else "stale\n").parent
+                for link in (self.home / ".claude/skills/alias",
+                             self.home / ".agents/skills" / SKILL):
+                    link.parent.mkdir(parents=True)
+                    link.symlink_to(shared)
+
+                observed = self.shadowing()
+
+                named = (self.home / ".agents/skills" / SKILL, ".agents/skills")
+                alias = (self.home / ".claude/skills/alias", ".claude/skills")
+                copy, routes = (alias, [named]) if declared else (named, [])
+                found = self.copy_for(observed, copy[0])
+                self.assertEqual(found["family"], copy[1])
+                self.assertEqual(self.route_pairs(found),
+                                 [(str(path), family) for path, family in routes])
 
     def test_a_workspace_root_folder_takes_a_copy_before_the_users(self):
         # Cursor loads a workspace's root Skill folders, then the user's, then those

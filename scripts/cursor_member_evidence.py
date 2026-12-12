@@ -562,16 +562,20 @@ SHADOW_NOTES = (
     "Each root is walked on its own, entering each real folder once per root, as Cursor "
     "2026.12.02 walks its Skill folders at user level and at a workspace's root. A copy "
     "takes the family and kind of the first root that reaches it, and the other routes the "
-    "walks took to it are listed in also_reached_via. A second route from the same root to "
-    "a Skill folder is not listed, since that root's walk enters the folder only once; a "
-    "cloud-skill file that the same root reaches by more than one path is listed under "
-    "each. A root that lies inside another root's folders reaches some of the same paths, "
-    "so a route can repeat the copy's own path, or another route's, with the inner root's "
-    "family.",
-    "When roots overlap, as when one root's folder is linked into another's or one root "
-    "lies inside another's folders, each root's walk reports its own symlink, unreadable, "
-    "and depth cut-off records, so one link, unreadable folder, or cut-off path can appear "
-    "once for each root that reached it.",
+    "walks took to it are listed in also_reached_via. Only a path whose own name, or the "
+    "copy's frontmatter, names the Skill counts as the copy's own path or a route to it. "
+    "The copy and each route give, in root, the path of the root whose walk took them, as "
+    "roots lists it. Since one root's walk enters each real folder once, by the first route "
+    "it takes there, it takes one route at most to a Skill folder, and enters a cloud-skill "
+    "folder that several routes lead to by one of them only; separate file names that lead "
+    "to one cloud-skill file are separate routes. A root that lies inside another root's "
+    "folders reaches some of the same paths, so a route can repeat the copy's own path, or "
+    "another route's, from another root.",
+    "Each root's walk, and each workspace's search for family folders, reports its own "
+    "symlink, unreadable, and depth cut-off records. So one link, unreadable folder, or "
+    "cut-off path can appear once for each root or workspace search that reached it, as "
+    "when one root's folder is linked into another's, one root lies inside another's "
+    "folders, or a root lies inside a workspace.",
     "Within a root the scan takes sibling folders in the order Cursor 2026.12.02 takes them "
     "in the Skill folders it walks at user level and at a workspace's root: each listing "
     "sorted by byte order, last entry first. So where one of those Skill folders reaches a "
@@ -801,7 +805,8 @@ class ShadowScan:
         real = os.path.realpath(skill_dir)
         if real in self.copy_by_real:
             self.copy_by_real[real]["also_reached_via"].append(
-                {"path": skill_dir, "family": family, "scope": scope, "via_symlinks": chain})
+                {"path": skill_dir, "family": family, "scope": scope, "root": root_path,
+                 "via_symlinks": chain})
             return
         if cloud:
             kind, plugin_root = "cloud-skill", None
@@ -828,8 +833,8 @@ class ShadowScan:
                 os.path.normpath(plugin_root) in self.claude_install_paths
                 or os.path.realpath(plugin_root) in self.claude_install_paths)
         copy = {
-            "skill_dir": skill_dir, "family": family, "scope": scope, "kind": kind,
-            "frontmatter_name": declared, "plugin_root": plugin_root,
+            "skill_dir": skill_dir, "family": family, "scope": scope, "root": root_path,
+            "kind": kind, "frontmatter_name": declared, "plugin_root": plugin_root,
             "manifest": manifest_of(plugin_root) if plugin_root else None,
             "is_installed": real == self.installed_skill_real,
             "skill_md_equal": skill_md_equal, "skill_tree_equal": tree_equal,
