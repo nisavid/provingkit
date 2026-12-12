@@ -17,10 +17,10 @@ Cursor Agent CLI run of an installed Provingkit member.
     Lists every copy of the Skill and every folder of the member under the
     path families Cursor recognizes, at user level and anywhere in each
     workspace, with its version and whether its bytes equal the installed
-    copy. Symbolic links are followed only after they are reported. Each real
-    folder is walked once, by the first root that reaches it, so a copy takes
-    that root's family and kind, and a copy past that route's depth limit
-    shows only as a depth cut-off; the output's notes say how to read this.
+    copy. Symbolic links are followed only after they are reported. Each root
+    is walked on its own, as Cursor walks it, so a copy takes the family and
+    kind of the first root that reaches it and lists the routes by which
+    other roots reach it; the output's notes say how to read this.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
     Compares the member folder Cursor reads with the candidate that a
@@ -74,7 +74,8 @@ FAMILY_SCAN = {
 FAMILIES = tuple(FAMILY_SCAN)
 # The first folder of each family. Below a workspace's root Cursor 2026.12.02
 # matches family folders without regard to case; at the root it joins the
-# names exactly.
+# names exactly. .cursor/cloud-skills is matched by its exact name everywhere,
+# as Cursor's read labeler matches it.
 CONFIG_FOLDERS = {family.split("/")[0] for family in FAMILIES}
 CURSOR_SKIPPED_NAMES = {"node_modules", "__pycache__", "dist", "build"}
 # The folders Cursor 2026.12.02 leaves out when it searches a workspace for
@@ -101,12 +102,12 @@ STREAM_NOTES = (
     "line numbers, and different, and null otherwise, as when one complete read differed "
     "and another was partial.",
     "Only read-tool calls are analyzed. Shell, grep, and other tools can also read "
-    "Skill files: shell_commands lists shell calls, path_evidence lists calls of tools "
-    "that take a path (read, ls, grep, glob, edit, and delete), and other tools appear "
-    "only in tool_inventory. A file in files_not_read_by_read_tool had no delivered "
-    "read-tool read in the transcript, which is why read_from_installed is null rather "
-    "than false when SKILL.md is in that list: the file may still have reached the "
-    "model another way.",
+    "Skill files: shell_commands lists shell calls, path_evidence lists calls that "
+    "name a path (read, ls, grep, glob, edit, and delete), and a grep or glob call that "
+    "names none, like calls of other tools, appears only in tool_inventory. A file in "
+    "files_not_read_by_read_tool had no delivered read-tool read in the transcript, "
+    "which is why read_from_installed is null rather than false when SKILL.md is in "
+    "that list: the file may still have reached the model another way.",
     "Delivered bytes are compared with the installed copy as it is at grading time; "
     "check-installed, run in the same grading pass, binds that copy to the candidate.",
     "The transcript does not name the client that wrote it; client records the "
@@ -557,10 +558,22 @@ def read_stream(arguments):
 # check-shadowing
 
 SHADOW_NOTES = (
-    "Each real folder is walked once, by the first root that reaches it. A copy takes "
-    "that root's family and kind, and other routes to it are listed in also_reached_via. "
-    "A copy past that route's depth limit shows only as a depth cut-off, even when Cursor "
-    "reaches it from its own root, so any entry in depth_cutoffs marks a scan to inspect.",
+    "Each root is walked on its own, as Cursor 2026.12.02 walks it, entering each real "
+    "folder once per root. A copy takes the family and kind of the first root that reaches "
+    "it, and the route by which each other root reaches it is listed in also_reached_via. "
+    "A second route from the same root is not listed, since that root's walk enters the "
+    "copy's folder only once.",
+    "When roots overlap, as when one root's folder is linked into another's, each root's "
+    "walk reports its own symlink and depth cut-off records, so one link or cut-off path "
+    "can appear once for each root that reached it.",
+    "Within one root the scan follows routes in name order, while Cursor follows them in "
+    "the order its directory listings return. Where one root reaches a folder by more than "
+    "one route, that can change which route is listed for the copy, and, near the depth "
+    "limit, whether that root reaches the copy at all. Any entry in depth_cutoffs marks a "
+    "scan to inspect for this.",
+    "via_symlinks lists each link on a route's own path, from its root's parent folders "
+    "down, as that root's walk took it. A link whose target passes through further links "
+    "lists only its own target; its resolved path is in symlinks.",
     "Cursor Agent CLI 2026.12.02 refers to .cursor/cloud-skills only to label reads of "
     "files there and loads no Skills from that folder, so a cloud-skill copy is one a run "
     "could read; it is named by the same rule as other copies.",
@@ -628,8 +641,7 @@ class ShadowScan:
         self.roots, self.copies, self.plugin_folders = [], [], []
         self.symlinks, self.unreadable, self.depth_cutoffs = [], [], []
         self.seen_folders = set()
-        self.visited = set()
-        self.walked = {}
+        self.walked_roots = set()
         self.copy_by_real = {}
         self.claude_install_paths = self.claude_install_records()
 
@@ -661,8 +673,9 @@ class ShadowScan:
                  "symlink_target": os.readlink(path) if os.path.islink(path) else None,
                  "linked_components": components}
         self.roots.append(entry)
-        if not present:
+        if not present or path in self.walked_roots:
             return
+        self.walked_roots.add(path)
         root_real = os.path.realpath(path)
         chain = [self.note_link(item["path"], root_real, True)[1] for item in components]
         self.walk(scope, family, path, root_real, chain)
@@ -679,9 +692,10 @@ class ShadowScan:
         self.depth_cutoffs.append({"scope": scope, "family": family, "path": path, "limit": limit})
 
     def walk(self, scope, family, root, root_real, chain):
-        """Walk one root; every real folder is entered once across the whole scan."""
+        """Walk one root as Cursor 2026.12.02 walks a Skill root: each real folder once."""
         mode = FAMILY_SCAN[family]
         limit = PLUGIN_DEPTH if mode == "plugins" else SKILL_DEPTH
+        visited = set()
         stack = [(root, 0, chain, None)]
         while stack:
             directory, depth, chain, link_record = stack.pop()
@@ -689,11 +703,9 @@ class ShadowScan:
                 self.cut_off(scope, family, directory, limit)
                 continue
             real = os.path.realpath(directory)
-            if real in self.visited:
-                self.alias(scope, family, directory, chain, real, depth)
+            if real in visited:
                 continue
-            self.visited.add(real)
-            self.walked[real] = directory
+            visited.add(real)
             if link_record is not None:
                 link_record["followed"] = True
             if mode == "plugins":
@@ -737,42 +749,6 @@ class ShadowScan:
             return name.endswith(".md")
         return name == "SKILL.md"
 
-    def alias(self, scope, family, path, chain, real, depth=None):
-        """Record the route through path on each copy that family's walk would find there.
-
-        path reaches real, a folder already walked. A copy lies below path when its
-        real path is inside real, or when one of its routes passes through
-        walked[real], the path by which real was first walked; the second covers
-        copies reached through links inside real. A route is credited only when the
-        reaching family's own walk would follow it: none of the folders below path is
-        one that family skips, and, when depth is given, the copy is within its depth
-        limit. consider() passes no depth, since its remainder is always ".".
-        """
-        mode = FAMILY_SCAN[family]
-        limit = PLUGIN_DEPTH if mode == "plugins" else SKILL_DEPTH
-        first = self.walked.get(real)
-        for copy_real, copy in self.copy_by_real.items():
-            remainders = []
-            if within(copy_real, real):
-                remainders.append(os.path.relpath(copy_real, real))
-            if first is not None:
-                known = [copy["skill_dir"]] + [item["path"] for item in copy["also_reached_via"]]
-                remainders += [os.path.relpath(route, first) for route in known
-                               if within(route, first)]
-            for remainder in remainders:
-                parts = [] if remainder == "." else remainder.split(os.sep)
-                folders = parts[:-1] if copy["kind"] == "cloud-skill" else parts
-                if any(skipped(name, mode) for name in folders):
-                    continue
-                if depth is not None and depth + len(folders) > limit:
-                    continue
-                route = path if remainder == "." else os.path.join(path, remainder)
-                if route == copy["skill_dir"] or any(item["path"] == route
-                                                      for item in copy["also_reached_via"]):
-                    continue
-                copy["also_reached_via"].append(
-                    {"path": route, "family": family, "scope": scope, "via_symlinks": chain})
-
     def consider_folder(self, scope, family, path, chain):
         name = os.path.basename(path)
         if name in MANIFEST_FOLDERS:
@@ -783,9 +759,10 @@ class ShadowScan:
         named = manifest.get("name") == self.plugin
         if not (named or name == self.plugin or name.startswith(self.plugin + "~")):
             return
-        if path in self.seen_folders:
+        real = os.path.realpath(path)
+        if real in self.seen_folders:
             return
-        self.seen_folders.add(path)
+        self.seen_folders.add(real)
         self.plugin_folders.append({
             "path": path, "family": family, "scope": scope, "manifest": manifest,
             "has_skill": os.path.isfile(os.path.join(path, "skills", self.skill, "SKILL.md")),
@@ -811,7 +788,8 @@ class ShadowScan:
             return
         real = os.path.realpath(skill_dir)
         if real in self.copy_by_real:
-            self.alias(scope, family, skill_dir, chain, real)
+            self.copy_by_real[real]["also_reached_via"].append(
+                {"path": skill_dir, "family": family, "scope": scope, "via_symlinks": chain})
             return
         if cloud:
             kind, plugin_root = "cloud-skill", None
@@ -893,7 +871,8 @@ class ShadowScan:
     @staticmethod
     def nested_families(listing):
         """Family folders in one folder below a workspace's root, matched without
-        regard to case and named by their family, in FAMILIES order.
+        regard to case (.cursor/cloud-skills by its exact name) and named by their
+        family, in FAMILIES order.
 
         A config folder that cannot be listed adds no unreadable record here; the
         workspace walk records it when it goes in.
@@ -911,6 +890,9 @@ class ShadowScan:
             for name in names:
                 family = f"{config}/{name.lower()}"
                 path = os.path.join(entry.path, name)
+                if (FAMILY_SCAN.get(family) == "cloud"
+                        and f"{entry.name}/{name}" != family):
+                    continue
                 if family in FAMILY_SCAN and os.path.isdir(path):
                     found.append((family, path))
         return sorted(found, key=lambda item: (FAMILIES.index(item[0]), item[1]))

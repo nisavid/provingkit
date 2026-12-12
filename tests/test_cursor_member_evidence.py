@@ -402,6 +402,7 @@ class StreamReaderTests(unittest.TestCase):
             tool("mcpToolCall", {"name": "github-get", "providerIdentifier": "github",
                                  "toolName": "get_repository"}, "m1"),
             tool("lsToolCall", {"path": str(self.installed / "skills")}, "l1"),
+            tool("grepToolCall", {"pattern": "rulesets"}, "g1"),
             {"type": "future_event", "session_id": SESSION},
             result())
 
@@ -411,16 +412,18 @@ class StreamReaderTests(unittest.TestCase):
         self.assertNotIn("SECRET_TOKEN", completed.stdout)
         observed = json.loads(completed.stdout)
         self.assertEqual(observed["tool_inventory"]["counts"],
-                         {"lsToolCall": 1, "mcpToolCall": 1, "shellToolCall": 1})
+                         {"grepToolCall": 1, "lsToolCall": 1, "mcpToolCall": 1,
+                          "shellToolCall": 1})
         self.assertEqual(observed["tool_inventory"]["mcp_tools"], ["github:get_repository"])
         self.assertEqual(observed["shell_commands"], [f"cat {self.skill_dir}/SKILL.md"])
         self.assertIsNone(observed["installed_skill"]["read_from_installed"])
         self.assertIn({"tool": "lsToolCall", "path": str(self.installed / "skills"),
                        "provider": "installed", "call_id": "l1"}, observed["path_evidence"])
+        self.assertNotIn("g1", [item["call_id"] for item in observed["path_evidence"]])
         self.assertEqual(observed["unrecognized_events"], ["future_event"])
         note = next((note for note in observed["notes"] if "Only read-tool calls" in note), None)
         self.assertIsNotNone(note, observed["notes"])
-        for phrase in ("shell_commands", "path_evidence", "tool_inventory",
+        for phrase in ("shell_commands", "path_evidence", "tool_inventory", "names none",
                        "files_not_read_by_read_tool", "read_from_installed"):
             self.assertIn(phrase, note)
 
@@ -654,11 +657,14 @@ class ShadowingTests(unittest.TestCase):
         mixed = self.workspace / "lib/.agents/Skills" / SKILL
         for folder in (upper, mixed):
             write(folder / "SKILL.md", SKILL_BODY)
+        # Cursor labels a read as a cloud-skill read only on the exact-case path.
+        cloud = write(self.workspace / "pkg/.Cursor/cloud-skills" / f"{SKILL}.md", SKILL_BODY)
 
         observed = self.shadowing()
 
         self.assertEqual([self.copy_for(observed, folder)["family"] for folder in (upper, mixed)],
                          [".cursor/skills", ".agents/skills"])
+        self.assertNotIn(str(cloud), [copy["skill_dir"] for copy in observed["copies"]])
 
     def test_follows_and_records_linked_workspace_subfolders(self):
         shared = self.root / "shared/pkg"
@@ -801,10 +807,17 @@ class ShadowingTests(unittest.TestCase):
         self.assertIs(copy, other)
         self.assertEqual(copy["family"], ".claude/skills")
         self.assertEqual((route["family"], route["scope"]), (".agents/skills", "user"))
-        note = next((note for note in observed["notes"] if "walked once" in note), None)
-        self.assertIsNotNone(note, observed["notes"])
-        for phrase in ("first root", "family and kind", "depth_cutoffs"):
-            self.assertIn(phrase, note)
+        for anchor, phrases in (
+                ("walked on its own", ("once per root", "first root", "family and kind",
+                                       "also_reached_via", "same root")),
+                ("roots overlap", ("symlink", "depth cut-off", "each root")),
+                ("name order", ("directory listings", "which route", "depth limit",
+                                "depth_cutoffs")),
+                ("via_symlinks lists", ("own path", "further links", "symlinks"))):
+            note = next((note for note in observed["notes"] if anchor in note), None)
+            self.assertIsNotNone(note, observed["notes"])
+            for phrase in phrases:
+                self.assertIn(phrase, note)
 
     def test_a_route_reached_again_is_recorded_once(self):
         app = self.workspace / "packages/app"
@@ -851,22 +864,21 @@ class ShadowingTests(unittest.TestCase):
         self.assertIs(copy, other)
         self.assertEqual(copy["family"], ".claude/skills")
         self.assertEqual(route["family"], ".agents/skills")
+        self.assertEqual([item["link"] for item in route["via_symlinks"]],
+                         [str(self.home / ".agents/skills"),
+                          str(self.home / ".agents/skills" / SKILL)])
 
-    def test_a_folder_reached_again_credits_copies_its_first_walk_skipped(self):
+    def test_a_copy_that_only_a_later_root_walks_into_is_found_by_that_root(self):
         shared = self.root / "shared"
         write(shared / ".kept" / SKILL / "SKILL.md", "stale\n")
-        (self.home / ".codex").mkdir(parents=True)
-        (self.home / ".codex/skills").symlink_to(shared)
-        (self.home / ".agents/skills").mkdir(parents=True)
-        (self.home / ".agents/skills" / SKILL).symlink_to(shared / ".kept" / SKILL)
-        (self.workspace / ".cursor").mkdir(parents=True)
-        (self.workspace / ".cursor/plugins").symlink_to(shared)
+        (self.home / ".claude/plugins").mkdir(parents=True)
+        (self.home / ".claude/skills").symlink_to(shared)
+        (self.home / ".claude/plugins/pack").symlink_to(shared)
 
         observed = self.shadowing()
 
-        copy, route = self.route_for(observed, self.workspace / ".cursor/plugins/.kept" / SKILL)
-        self.assertEqual(copy["skill_dir"], str(self.home / ".agents/skills" / SKILL))
-        self.assertEqual((route["family"], route["scope"]), (".cursor/plugins", "workspace"))
+        copy = self.copy_for(observed, self.home / ".claude/plugins/pack/.kept" / SKILL)
+        self.assertEqual((copy["family"], copy["also_reached_via"]), (".claude/plugins", []))
 
     def test_a_route_the_reaching_family_would_not_walk_is_not_credited(self):
         pack = self.home / ".claude/plugins/pack"
@@ -884,6 +896,95 @@ class ShadowingTests(unittest.TestCase):
                 copy = self.copy_for(observed, folder)
                 self.assertEqual(copy["family"], ".claude/plugins")
                 self.assertEqual(copy["also_reached_via"], [])
+
+    def routes_of(self, copy):
+        """Each route to a copy, with the family whose walk took it."""
+        return {copy["skill_dir"]: copy["family"],
+                **{item["path"]: item["family"] for item in copy["also_reached_via"]}}
+
+    def test_links_back_into_a_root_add_no_route_from_that_root(self):
+        for count in (20, 40):
+            with self.subTest(links=count):
+                self.home = self.root / f"loop-{count}" / "home"
+                self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+                skills = self.home / ".agents/skills"
+                write(skills / SKILL / "SKILL.md", "stale\n")
+                for index in range(count):
+                    (skills / f"z{index:02d}").symlink_to(skills)
+
+                observed = self.shadowing(timeout=20)
+
+                self.assertEqual(self.copy_for(observed, skills / SKILL)["also_reached_via"], [])
+
+    def test_every_root_that_reaches_a_copy_lists_its_route_whatever_the_walk_order(self):
+        # The plugins root is walked before the root that holds the copy's link, or after it.
+        for order in ("plugins-first", "plugins-last"):
+            with self.subTest(order):
+                base = self.root / order
+                self.home = base / "home"
+                self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+                shared = base / "shared"
+                write(shared / ".kept" / SKILL / "SKILL.md", "stale\n")
+                (self.home / ".claude").mkdir(parents=True)
+                (self.home / ".claude/skills").symlink_to(shared)
+                (self.home / ".agents/skills").mkdir(parents=True)
+                (self.home / ".agents/skills" / SKILL).symlink_to(shared / ".kept" / SKILL)
+                if order == "plugins-first":
+                    plugins, family = self.home / ".claude/plugins/pack", ".claude/plugins"
+                else:
+                    plugins, family = base / "workspace/.cursor/plugins", ".cursor/plugins"
+                plugins.parent.mkdir(parents=True)
+                plugins.symlink_to(shared)
+
+                observed = self.shadowing(workspaces=[base / "workspace"])
+
+                copy, _ = self.route_for(observed, self.home / ".agents/skills" / SKILL)
+                self.assertEqual(self.routes_of(copy), {
+                    str(plugins / ".kept" / SKILL): family,
+                    str(self.home / ".agents/skills" / SKILL): ".agents/skills"})
+
+    def test_a_link_back_to_a_walked_folder_gives_each_other_root_one_route(self):
+        for name in ("aa", "sub"):
+            with self.subTest(name):
+                self.home = self.root / name / "home"
+                self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+                shared = self.root / name / "shared"
+                write(shared / SKILL / "SKILL.md", "stale\n")
+                (shared / name).mkdir()
+                (shared / name / "back").symlink_to(shared)
+                (self.home / ".claude").mkdir(parents=True)
+                (self.home / ".claude/skills").symlink_to(shared)
+                (self.home / ".agents").mkdir(parents=True)
+                (self.home / ".agents/skills").symlink_to(shared / name)
+
+                observed = self.shadowing()
+
+                copy, _ = self.route_for(observed, self.home / ".claude/skills" / SKILL)
+                self.assertEqual(self.routes_of(copy), {
+                    str(self.home / ".claude/skills" / SKILL): ".claude/skills",
+                    str(self.home / ".agents/skills/back" / SKILL): ".agents/skills"})
+
+    def test_a_cloud_skill_reached_through_a_skills_family_gets_no_route_from_it(self):
+        cloud = write(self.home / ".cursor/cloud-skills" / f"{SKILL}.md", SKILL_BODY)
+        (self.home / ".agents").mkdir(parents=True)
+        (self.home / ".agents/skills").symlink_to(self.home / ".cursor/cloud-skills")
+
+        observed = self.shadowing()
+
+        self.assertEqual(self.copy_for(observed, cloud)["also_reached_via"], [])
+
+    def test_a_member_folder_reached_by_two_roots_is_listed_once(self):
+        (self.home / ".claude/plugins").mkdir(parents=True)
+        (self.home / ".claude/plugins/linked").symlink_to(self.installed)
+
+        observed = self.shadowing()
+
+        real = os.path.realpath(self.installed)
+        self.assertEqual([os.path.realpath(item["path"]) for item in observed["plugin_folders"]
+                          ].count(real), 1)
+        copy, route = self.route_for(observed, self.home / ".claude/plugins/linked/skills" / SKILL)
+        self.assertTrue(copy["is_installed"])
+        self.assertEqual(route["family"], ".claude/plugins")
 
     def test_reports_member_folders_that_lack_the_skill_and_claude_install_records(self):
         bare = self.home / ".claude/plugins/cache/market/mergecraft/0.0.9"
