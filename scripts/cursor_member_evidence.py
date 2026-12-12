@@ -18,9 +18,10 @@ Cursor Agent CLI run of an installed Provingkit member.
     path families Cursor recognizes, at user level and anywhere in each
     workspace, with its version and whether its bytes equal the installed
     copy. Symbolic links are followed only after they are reported. Each root
-    is walked on its own, as Cursor walks it, so a copy takes the family and
-    kind of the first root that reaches it and lists the routes by which
-    other roots reach it; the output's notes say how to read this.
+    is walked on its own, as Cursor 2026.12.02 walks its Skill folders at user
+    level and at a workspace's root, so a copy takes the family and kind of
+    the first root that reaches it and lists the other routes the walks took
+    to it; the output's notes say how to read this.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
     Compares the member folder Cursor reads with the candidate that a
@@ -558,19 +559,27 @@ def read_stream(arguments):
 # check-shadowing
 
 SHADOW_NOTES = (
-    "Each root is walked on its own, as Cursor 2026.12.02 walks it, entering each real "
-    "folder once per root. A copy takes the family and kind of the first root that reaches "
-    "it, and the route by which each other root reaches it is listed in also_reached_via. "
-    "A second route from the same root is not listed, since that root's walk enters the "
-    "copy's folder only once.",
-    "When roots overlap, as when one root's folder is linked into another's, each root's "
-    "walk reports its own symlink and depth cut-off records, so one link or cut-off path "
-    "can appear once for each root that reached it.",
-    "Within one root the scan follows routes in name order, while Cursor follows them in "
-    "the order its directory listings return. Where one root reaches a folder by more than "
-    "one route, that can change which route is listed for the copy, and, near the depth "
-    "limit, whether that root reaches the copy at all. Any entry in depth_cutoffs marks a "
-    "scan to inspect for this.",
+    "Each root is walked on its own, entering each real folder once per root, as Cursor "
+    "2026.12.02 walks its Skill folders at user level and at a workspace's root. A copy "
+    "takes the family and kind of the first root that reaches it, and the other routes the "
+    "walks took to it are listed in also_reached_via. A second route from the same root to "
+    "a Skill folder is not listed, since that root's walk enters the folder only once; a "
+    "cloud-skill file that the same root reaches by more than one path is listed under "
+    "each. A root that lies inside another root's folders reaches some of the same paths, "
+    "so a route can repeat the copy's own path, or another route's, with the inner root's "
+    "family.",
+    "When roots overlap, as when one root's folder is linked into another's or one root "
+    "lies inside another's folders, each root's walk reports its own symlink, unreadable, "
+    "and depth cut-off records, so one link, unreadable folder, or cut-off path can appear "
+    "once for each root that reached it.",
+    "Within a root the scan takes sibling folders in the order Cursor 2026.12.02 takes them "
+    "in the Skill folders it walks at user level and at a workspace's root: each listing "
+    "sorted by byte order, last entry first. So where one of those Skill folders reaches a "
+    "folder by more than one route, the route listed, and near the depth limit whether it "
+    "reaches a copy at all, match Cursor's. For family folders deeper inside a workspace, "
+    "which Cursor finds by one search of the whole workspace rather than by walking each "
+    "one, and for plugin roots, which the scan walks more widely than Skill folders, "
+    "neither is established.",
     "via_symlinks lists each link on a route's own path, from its root's parent folders "
     "down, as that root's walk took it. A link whose target passes through further links "
     "lists only its own target; its resolved path is in symlinks.",
@@ -692,7 +701,8 @@ class ShadowScan:
         self.depth_cutoffs.append({"scope": scope, "family": family, "path": path, "limit": limit})
 
     def walk(self, scope, family, root, root_real, chain):
-        """Walk one root as Cursor 2026.12.02 walks a Skill root: each real folder once."""
+        """Walk one root as Cursor 2026.12.02 walks a Skill root: depth limit checked
+        first, each real folder once, sibling folders in reverse byte order."""
         mode = FAMILY_SCAN[family]
         limit = PLUGIN_DEPTH if mode == "plugins" else SKILL_DEPTH
         visited = set()
@@ -742,7 +752,9 @@ class ShadowScan:
                         self.consider(scope, family, directory, item_chain, root)
                 elif linked:
                     self.note_link(entry.path, root_real, False)
-            stack.extend(reversed(children))
+            # Cursor's listings come sorted by byte order (libuv sorts them), and its
+            # stack takes the last entry first. entries() sorts UTF-8 names the same way.
+            stack.extend(children)
 
     def matches(self, name, mode):
         if mode == "cloud":

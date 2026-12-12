@@ -658,13 +658,15 @@ class ShadowingTests(unittest.TestCase):
         for folder in (upper, mixed):
             write(folder / "SKILL.md", SKILL_BODY)
         # Cursor labels a read as a cloud-skill read only on the exact-case path.
-        cloud = write(self.workspace / "pkg/.Cursor/cloud-skills" / f"{SKILL}.md", SKILL_BODY)
+        clouds = [write(self.workspace / folder / f"{SKILL}.md", SKILL_BODY)
+                  for folder in ("pkg/.Cursor/cloud-skills", "app/.cursor/Cloud-Skills")]
 
         observed = self.shadowing()
 
         self.assertEqual([self.copy_for(observed, folder)["family"] for folder in (upper, mixed)],
                          [".cursor/skills", ".agents/skills"])
-        self.assertNotIn(str(cloud), [copy["skill_dir"] for copy in observed["copies"]])
+        for cloud in clouds:
+            self.assertNotIn(str(cloud), [copy["skill_dir"] for copy in observed["copies"]])
 
     def test_follows_and_records_linked_workspace_subfolders(self):
         shared = self.root / "shared/pkg"
@@ -809,10 +811,11 @@ class ShadowingTests(unittest.TestCase):
         self.assertEqual((route["family"], route["scope"]), (".agents/skills", "user"))
         for anchor, phrases in (
                 ("walked on its own", ("once per root", "first root", "family and kind",
-                                       "also_reached_via", "same root")),
-                ("roots overlap", ("symlink", "depth cut-off", "each root")),
-                ("name order", ("directory listings", "which route", "depth limit",
-                                "depth_cutoffs")),
+                                       "also_reached_via", "same root", "more than one path",
+                                       "inner root")),
+                ("roots overlap", ("symlink", "unreadable", "depth cut-off", "each root")),
+                ("byte order", ("last entry first", "route listed", "depth limit",
+                                "one search", "plugin roots")),
                 ("via_symlinks lists", ("own path", "further links", "symlinks"))):
             note = next((note for note in observed["notes"] if anchor in note), None)
             self.assertIsNotNone(note, observed["notes"])
@@ -972,6 +975,95 @@ class ShadowingTests(unittest.TestCase):
         observed = self.shadowing()
 
         self.assertEqual(self.copy_for(observed, cloud)["also_reached_via"], [])
+
+    def route_pairs(self, copy):
+        """Each listed route to a copy as (path, family), in order, repeats kept."""
+        return [(item["path"], item["family"]) for item in copy["also_reached_via"]]
+
+    def test_a_root_takes_the_route_through_the_sibling_that_sorts_last(self):
+        # Cursor lists a folder in byte order and takes the last entry first.
+        shared = self.root / "shared"
+        write(shared / SKILL / "SKILL.md", "stale\n")
+        skills = self.home / ".agents/skills"
+        skills.mkdir(parents=True)
+        for name in ("a", "z"):
+            (skills / name).symlink_to(shared)
+
+        observed = self.shadowing()
+
+        copy = self.copy_for(observed, skills / "z" / SKILL)
+        self.assertEqual(copy["also_reached_via"], [])
+
+    def test_near_the_depth_limit_a_root_reaches_a_copy_as_cursor_does(self):
+        # A short link and a long chain of folders both lead to shared, whose copy lies
+        # one level past the limit by the long route. Cursor takes the "z" side first.
+        for short, deep in (("a", "z"), ("z", "a")):
+            with self.subTest(short=short):
+                base = self.root / f"short-{short}"
+                self.home = base / "home"
+                self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+                shared = base / "shared"
+                write(shared / "x" / SKILL / "SKILL.md", "stale\n")
+                skills = self.home / ".agents/skills"
+                chain = skills.joinpath(*[f"{deep}{index}" for index in range(1, 9)])
+                chain.mkdir(parents=True)
+                (chain / "f").symlink_to(shared)
+                (skills / short).symlink_to(shared)
+
+                observed = self.shadowing()
+
+                copies = [copy["skill_dir"] for copy in observed["copies"]
+                          if not copy["is_installed"]]
+                cutoffs = [item["path"] for item in observed["depth_cutoffs"]]
+                expected = {"a": ([], [str(chain / "f/x" / SKILL)]),
+                            "z": ([str(skills / "z/x" / SKILL)], [])}[short]
+                self.assertEqual((copies, cutoffs), expected)
+
+    def test_a_folder_reached_past_the_depth_limit_is_still_entered_by_a_shorter_route(self):
+        for short, deep in (("a", "z"), ("z", "a")):
+            with self.subTest(short=short):
+                base = self.root / f"short-{short}"
+                self.home = base / "home"
+                self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
+                shared = base / "shared"
+                write(shared / SKILL / "SKILL.md", "stale\n")
+                skills = self.home / ".agents/skills"
+                chain = skills.joinpath(*[f"{deep}{index}" for index in range(1, 11)])
+                chain.mkdir(parents=True)
+                (chain / "f").symlink_to(shared)
+                (skills / short).symlink_to(shared)
+
+                observed = self.shadowing()
+
+                self.copy_for(observed, skills / short / SKILL)
+                self.assertIn({"scope": "user", "family": ".agents/skills",
+                               "path": str(chain / "f"), "limit": 10}, observed["depth_cutoffs"])
+
+    def test_a_cloud_skill_file_reached_by_two_names_lists_each(self):
+        cloud = self.home / ".cursor/cloud-skills"
+        target = write(cloud / f"{SKILL}.md", SKILL_BODY)
+        (cloud / "alias.md").symlink_to(target)
+
+        observed = self.shadowing()
+
+        copy, _ = self.route_for(observed, target)
+        self.assertEqual(sorted(self.routes_of(copy)), sorted([str(cloud / "alias.md"),
+                                                                str(target)]))
+
+    def test_a_root_inside_another_roots_folders_lists_routes_at_the_copys_own_path(self):
+        pack = self.workspace / ".cursor/plugins/pack"
+        inner = {pack / ".cursor/skills" / SKILL: ".cursor/skills",
+                 pack / ".cursor/plugins/x/skills" / SKILL: ".cursor/plugins"}
+        for folder in inner:
+            write(folder / "SKILL.md", "stale\n")
+
+        observed = self.shadowing()
+
+        for folder, family in inner.items():
+            with self.subTest(family):
+                copy = self.copy_for(observed, folder)
+                self.assertEqual(copy["family"], ".cursor/plugins")
+                self.assertEqual(self.route_pairs(copy), [(str(folder), family)])
 
     def test_a_member_folder_reached_by_two_roots_is_listed_once(self):
         (self.home / ".claude/plugins").mkdir(parents=True)
