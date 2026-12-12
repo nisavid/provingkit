@@ -77,6 +77,18 @@ EXTERNAL_TOPOLOGY_RELATIVES = (
 CONTENT_LOCK_EXCLUSIONS = {"CHANGELOG.md", "LICENSE"}
 RELATION_EXECUTOR = "claude-opus-5-5"
 PREVIOUS_RELATION_EXECUTOR = "claude-opus-5"
+# Claude Code loads these built-in plugins unless settings turn them off
+# (cc-plugin-telemetry only while telemetry is on), so a native trigger probe's
+# fixed argv turns each one off. The retained probes ran on Claude Code
+# 2.1.273, which loaded no built-in plugins and turned none off.
+RELATION_TRIGGER_BUILTIN_PLUGINS = (
+    "cc-plugin-agents-md@builtin",
+    "cc-plugin-plugin-authoring@builtin",
+    "cc-plugin-privacy@builtin",
+    "cc-plugin-telemetry@builtin",
+    "cc-plugin-verbs@builtin",
+)
+RELATION_CLIENTS_WITHOUT_BUILTIN_PLUGINS = frozenset({"2.1.273"})
 MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5"
 RELEASE_PENDING = "release-pending.json"
 PUBLIC_SKILLS = (
@@ -1989,6 +2001,15 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             declared_models[name] == model, f"declared experiment model drift: {name}"
         )
 
+    def client_version(run: dict, run_id: str) -> str:
+        version = run["init"].get("claude_code_version")
+        require(
+            isinstance(version, str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is not None,
+            f"Claude Code version not recorded: {run_id}",
+        )
+        return version
+
     bind_invocation_and_usage = evidence.pending is None
     compact_invocation_fields = {
         "argv",
@@ -2053,6 +2074,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 run, "behavior", "actual executor identity", PREVIOUS_RELATION_EXECUTOR
             )
             require_experiment_model(selected_behavior, model)
+            client_version(run, run_id)
             validate_relation_opus_output(
                 run, model if bind_invocation_and_usage else None
             )
@@ -2243,6 +2265,11 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             and run["metadata_redactions"],
             "native invocation/redaction binding",
         )
+        enabled_plugins = (
+            {}
+            if client_version(run, run_id) in RELATION_CLIENTS_WITHOUT_BUILTIN_PLUGINS
+            else dict.fromkeys(RELATION_TRIGGER_BUILTIN_PLUGINS, False)
+        )
         expected_argv = [
             "claude",
             "-p",
@@ -2269,7 +2296,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 {
                     "disableAllHooks": True,
                     "autoMemoryEnabled": False,
-                    "enabledPlugins": {},
+                    "enabledPlugins": enabled_plugins,
                     "claudeMdExcludes": ["**"],
                 },
                 separators=(",", ":"),

@@ -1402,6 +1402,135 @@ class ValidateMergecraftTests(unittest.TestCase):
             }
         )
 
+    def test_strict_relation_trigger_probes_turn_off_builtin_plugins(self) -> None:
+        # The retained probes ran on Claude Code 2.1.273, which loaded no
+        # built-in plugins. A later client must turn off each one it loads.
+        later_settings = (
+            '{"disableAllHooks":true,"autoMemoryEnabled":false,'
+            '"enabledPlugins":{"cc-plugin-agents-md@builtin":false,'
+            '"cc-plugin-plugin-authoring@builtin":false,'
+            '"cc-plugin-privacy@builtin":false,"cc-plugin-telemetry@builtin":false,'
+            '"cc-plugin-verbs@builtin":false},'
+            '"claudeMdExcludes":["**"]}'
+        )
+        builtin = {
+            "name": "cc-plugin-verbs",
+            "path": "builtin",
+            "source": "cc-plugin-verbs@builtin",
+        }
+        other = {
+            "name": "other-plugin",
+            "path": "<OTHER_PLUGIN>",
+            "source": "other-plugin@inline",
+            "version": "0.0.0",
+        }
+
+        def probe(
+            run: dict, *, version: str = "2.1.346", settings: str = later_settings
+        ) -> None:
+            run["init"]["claude_code_version"] = version
+            argv = run["invocation"]["argv"]
+            argv[argv.index("--settings") + 1] = settings
+            self.hash_relation_command(run)
+
+        def every_probe_on_a_later_client(experiment: dict) -> None:
+            selected = experiment["selection"]["trigger_experiment"] + "/"
+            for run in experiment["native_and_trigger_runs"]:
+                if run["id"].startswith(selected):
+                    probe(run)
+
+        def first_probe(diagnostic: str, *changes):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(experiment, 0)
+                for change in changes:
+                    change(run)
+                return diagnostic
+
+            return mutate
+
+        def retained_settings(run: dict) -> None:
+            argv = run["invocation"]["argv"]
+            probe(run, settings=argv[argv.index("--settings") + 1])
+
+        partial = later_settings.replace(',"cc-plugin-verbs@builtin":false', "")
+        self.assertNotEqual(partial, later_settings)
+        self.assert_strict_relation_mutations(
+            {
+                "retained probes keep the empty map": lambda experiment: None,
+                "later client turns off every built-in plugin": (
+                    every_probe_on_a_later_client
+                ),
+                "later client keeps the retained settings": first_probe(
+                    "native configured controls", retained_settings
+                ),
+                "later client leaves one built-in plugin on": first_probe(
+                    "native configured controls",
+                    lambda run: probe(run, settings=partial),
+                ),
+                "retained client takes the later settings": first_probe(
+                    "native configured controls",
+                    lambda run: probe(run, version="2.1.273"),
+                ),
+                "later client loads a built-in plugin": first_probe(
+                    "native plugin exclusivity",
+                    probe,
+                    lambda run: run["init"]["plugins"].append(builtin),
+                ),
+                "later client debug log loads a built-in plugin": first_probe(
+                    "native context isolation observations",
+                    probe,
+                    lambda run: run["isolation"]["loaded_plugin_names"].append(
+                        builtin["name"]
+                    ),
+                ),
+                "retained client loads another plugin": first_probe(
+                    "native plugin exclusivity",
+                    lambda run: run["init"]["plugins"].append(other),
+                ),
+                "retained client loads only another plugin": first_probe(
+                    "native plugin exclusivity",
+                    lambda run: run["init"].update(plugins=[other]),
+                ),
+            }
+        )
+
+    def test_selected_relation_runs_record_their_claude_code_version(self) -> None:
+        def version(value: object, *, trigger: bool):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(
+                    experiment, 0, None if trigger else 1
+                )
+                if value is None:
+                    del run["init"]["claude_code_version"]
+                else:
+                    run["init"]["claude_code_version"] = value
+                return f"Claude Code version not recorded: {run['id']}"
+
+            return mutate
+
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        fresh = path.read_bytes()
+        self.assert_strict_relation_mutations(
+            {
+                "behavior missing": version(None, trigger=False),
+                "behavior empty": version("", trigger=False),
+                "behavior not a version": version("latest", trigger=False),
+                "trigger missing": version(None, trigger=True),
+                "trigger not a string": version(2, trigger=True),
+                "trigger not a version": version("2.1.346 (Claude Code)", trigger=True),
+            }
+        )
+
+        for trigger in (True, False):
+            with self.subTest(pending=True, trigger=trigger):
+                path.write_bytes(fresh)
+                self.construct_relation_evidence(trigger_model="claude-opus-5")
+                experiment = json.loads(path.read_bytes())
+                diagnostic = version(None, trigger=trigger)(experiment)
+                path.write_text(json.dumps(experiment), encoding="utf-8")
+                self.write_pending_evidence(RELATION_EVIDENCE, "claude-opus-5-5")
+                self.assert_pending_rejected(diagnostic)
+
     def test_selected_relation_runs_require_the_declared_experiment_model(self) -> None:
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
         for pending in (False, True):

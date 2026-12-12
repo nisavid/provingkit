@@ -321,6 +321,13 @@ fabricated in a reviewed commit. Establishing that a run occurred requires
 independent evidence. A source-stage content lock records source identity
 only.
 
+In both modes, each selected relation run must record the Claude Code version
+it ran on, and a native trigger probe must load the candidate as its only
+plugin. Current Claude Code clients load built-in plugins unless settings turn
+them off, so the probe's fixed argv turns off each built-in plugin that the
+validator names. The retained probes ran on Claude Code 2.1.273, which loaded
+no built-in plugins, so their argv turns none off.
+
 The feedback-response [experiment](skills/interacting-with-pr-review-feedback/evals/response-evidence.json)
 binds the raw scenarios, delivered skill and reference bytes, source and test
 files, completed isolated responses, canonical grading requests, raw grading
