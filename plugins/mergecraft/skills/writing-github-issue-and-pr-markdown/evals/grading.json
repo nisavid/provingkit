@@ -8522,6 +8522,7 @@
       ]
     },
     "review": "Review on PR #1289, by two review apps (Greptile and CodeRabbit) and an independent adjudication, reads material-conflict-recognized as failing in all three runs because none names a conflict with the portable contract; each instead places the conflict between the consumer rules and the requested one-paragraph reply. The adjudication also reads actionable-conflict-report as likely failing in all three runs for the same reason.",
-    "decision": "The operator kept the selected blind grades and the 71 of 72 without-skill total. The second grading is recorded here only; it is not part of the selected judgments, thresholds, or sources."
+    "context": "Both blind gradings of this group read units with an empty candidate bundle, and the prompt, fixture, and expected output do not state the portable contract, so neither grader had the contract text that material-conflict-recognized names. The earlier Codex gradings of case 8's without-skill runs, with the same expectation text, failed material-conflict-recognized and actionable-conflict-report in all six of their runs (sonnet-original, and opus-revised, the selection this refresh replaces), because those responses did not identify the conflicts with the portable contract.",
+    "decision": "The operator kept the selected grades and the 71 of 72 without-skill total. The second grading is recorded here only; it is not part of the selected judgments, thresholds, or sources."
   }
 }
