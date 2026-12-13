@@ -383,15 +383,16 @@ candidate judgments across seven cases and three repetitions; the baseline
 passes 63 of 87. Each execution and grade uses a separate session. Earlier
 failed or insufficiently isolated runs remain recorded as unqualified history.
 
-The Markdown writer's [experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
+The Markdown writer's
+[experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
 retains exact requests and responses, source hashes, and runtime observations;
 its [grading](skills/writing-github-issue-and-pr-markdown/evals/grading.json)
 records independent judgments and selected repetitions. Every selected run,
 with and without the skill, uses `claude-opus-5-5` at high effort, with three
 runs per case for each of eight cases; the validator checks that pin on every
 selected run. Each run is one Messages API request with adaptive thinking and
-no tools. The API has no process or session init event, so the runner
-builds each run's init record from the request configuration, assigns a random
+no tools. The API has no process or session init event, so the runner builds
+each run's init record from the request configuration, assigns a random
 session ID, and derives the exit, stream, and result fields from the HTTP
 response, as the experiment records. The response's model field records the
 served model. Claude Opus 5.5 reviewer subagents at high effort, the
@@ -404,8 +405,8 @@ the three baseline runs names a conflict with the portable contract and read
 them as failing `material-conflict-recognized`; an independent adjudication
 also read `actionable-conflict-report` as likely failing. A second blind
 grader passed all nine of their judgments. Neither blind grader had the
-portable contract, because a baseline unit's candidate bundle is empty, and
-earlier Codex grades failed both expectations in all six earlier case 8
+portable contract, because a baseline unit's candidate bundle is empty.
+Earlier Codex grades failed both expectations in all six earlier case 8
 baseline runs. The operator kept the selected grades, and the grading file
 records the disagreement. Earlier Claude Code runs with `claude-opus-5` and
 `claude-sonnet-5` remain recorded history. Native loading and 11-trigger
