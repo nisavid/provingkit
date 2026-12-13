@@ -1196,16 +1196,17 @@ INSTALLED_NOTES = (
     "The installer, not the record, sets an installed folder's modes, and how the Claude "
     "marketplace sets them has not been observed, so a folder whose files all match can "
     "still differ in mode_changed.",
-    "A folder that holds .cursor-plugin/ is taken as installed from the Cursor "
-    "projection, the one projection that adds that folder. Neither ZIP holds it, so such a "
-    "folder could never equal the record, and it is not graded: verdict says so, equal "
-    "and entries are null, and the exit status is 4. The check sees only the folder, so a "
-    "folder installed from a ZIP that has since gained .cursor-plugin/ is not graded "
-    "either, and its other differences are not listed.",
-    "Without .cursor-plugin/ the folder shows no sign of its install route, so "
-    "install_route is unknown, and a difference can come from changed files or from an "
-    "install route the check does not grade. Files present in both the folder and the "
-    "record are compared whatever else differs.",
+    "A folder that holds .cursor-plugin/ is taken as installed from the Cursor projection, "
+    "the one projection that adds that folder. Neither ZIP holds it, so such a folder "
+    "could never equal the record, and it is not graded: verdict says so, equal and "
+    "entries are null, and the exit status is 4. The check sees only the folder, so "
+    "install_route and verdict state the route it takes the folder to have, not one it "
+    "observed: a folder installed from a ZIP that has since gained .cursor-plugin/ gets "
+    "the same result, and its other differences are not listed.",
+    "Without .cursor-plugin/ the check does not infer an install route, so install_route "
+    "is unknown, and a difference can come from changed files or from an install route the "
+    "check does not grade. Files present in both the folder and the record are compared "
+    "whatever else differs.",
     "To tie the result to the ZIP, compare candidate.record_sha256 with the record digest "
     "kept from member_zip.py derive and checked by member_zip.py verify.",
 )
