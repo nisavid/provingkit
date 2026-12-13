@@ -1681,10 +1681,10 @@ class ValidateMergecraftTests(unittest.TestCase):
         path.write_text(json.dumps(experiment), encoding="utf-8")
         expected = [
             "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
-            "loaded built-in plugins cc-plugin-agents-md, cc-plugin-plugin-authoring, "
-            "cc-plugin-privacy, cc-plugin-telemetry, cc-plugin-verbs (12 probes)",
+            + "loaded built-in plugins cc-plugin-agents-md, cc-plugin-plugin-authoring, "
+            + "cc-plugin-privacy, cc-plugin-telemetry, cc-plugin-verbs (12 probes)",
             "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.347 "
-            "loaded built-in plugins cc-plugin-agents-md, cc-plugin-privacy (1 probe)",
+            + "loaded built-in plugins cc-plugin-agents-md, cc-plugin-privacy (1 probe)",
         ]
         for flags in ((), ("--source-stage",)):
             with self.subTest(flags=flags, evidence="built-in plugins"):
