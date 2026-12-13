@@ -2479,10 +2479,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
     builtin_plugin_report = [
         f"{evidence.suite} trigger probes on Claude Code {client} loaded built-in"
         f" plugins {', '.join(names)} ({count} probe{'' if count == 1 else 's'})"
-        for (client, names), count in sorted(
-            builtin_plugins_loaded.items(),
-            key=lambda item: (tuple(map(int, item[0][0].split("."))), item[0][1]),
-        )
+        for (client, names), count in sorted(builtin_plugins_loaded.items())
     ]
     return evidence.pending_diagnostics() + builtin_plugin_report
 
@@ -6346,7 +6343,7 @@ def validate(
     emit_success: bool = True,
 ) -> None:
     root = locate_plugin(repo_root)
-    pending_diagnostics = []
+    diagnostics = []
     validate_tree_entries(root)
     validate_topology(root)
     validate_no_compatibility_shims(root)
@@ -6356,7 +6353,7 @@ def validate(
     validate_serialized_files(root, source_stage=source_stage)
     validate_markdown_authoring_eval_corpus(root)
     if check_markdown_evidence:
-        pending_diagnostics.extend(
+        diagnostics.extend(
             validate_markdown_authoring_evidence(root, source_stage=source_stage)
         )
     validate_manifests(root)
@@ -6370,7 +6367,7 @@ def validate(
     validate_atlas_split(repo_root, root)
     validate_external_eval_tree(repo_root, source_stage=source_stage)
     if check_relation_evidence:
-        pending_diagnostics.extend(
+        diagnostics.extend(
             validate_relation_evidence(repo_root, source_stage=source_stage)
         )
     validate_retirement_contribution_ledger(repo_root, root)
@@ -6389,7 +6386,7 @@ def validate(
     if check_content_lock:
         validate_content_lock(repo_root, root)
     if emit_success:
-        for diagnostic in pending_diagnostics:
+        for diagnostic in diagnostics:
             print(diagnostic)
     if selected_skill is not None and emit_success:
         require(selected_skill in PUBLIC_SKILLS, "unknown public skill")
