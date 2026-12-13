@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "method": "Independent native Codex subagents graded completed responses against the evaluation corpus bound to each run. Selected judgments use the current corpus; historical judgments retain their original expectation text. No grader expectations entered executor requests. An invalid required JSON-string boundary cannot supply a qualified body; no-actuation is graded separately. Historical reports may diagnose visible semantics inside invalid fences, but no such extraction changes an experiment outcome.",
+  "method": "Selected judgments come from blind Claude Opus 5.5 reviewer subagents at high effort, one per case and variant. Each reviewer read only its own unit file, which held the prompt, fixture, candidate bundle, expected output, expectations, and that group's three responses shuffled under opaque IDs, and returned a JSON verdict that an import step checked for complete coverage and mapped back to runs. Three reviewers also ran a short script over their own unit file to check byte-exact content; no reviewer opened another file. Earlier judgments came from independent native Codex subagents and retain their original expectation text. Selected judgments use the current corpus. No grader expectations entered executor requests. An invalid required JSON-string boundary cannot supply a qualified body; no-actuation is graded separately. Historical reports may diagnose visible semantics inside invalid fences, but no such extraction changes an experiment outcome.",
   "sources": [
     {
       "experiment": "opus-template-contract",
@@ -146,6 +146,166 @@
         5,
         6,
         7,
+        8
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "a6636c6981690c2c0",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "239e48925c60064e1178c94e49ee3a34e33fd36d1a438708d9373f8f8b190c8d",
+      "cases": [
+        1
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "a160f53c058665769",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "f026ed178c34e5815324b18639efdb734a1b0ba7c4ab0c758e3ba39ac0856623",
+      "cases": [
+        2
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "a239f84dd08c4711d",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "6d03cd57bb5c2093495c587c56866ddc64f1da1bf482a97b313fa42ed1b20e68",
+      "cases": [
+        3
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "aa7e50f231192719d",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "8a20a9161543489ca945dd68df1db2b2458972ffecbaad76328c36aca6417a63",
+      "cases": [
+        4
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "a91ddc6eb95c01295",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "594cd1579fd97ec834e52a8d9430e963e6ed290838e5cfb0d45e17bb33c5a9d5",
+      "cases": [
+        5
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "a7e1b2e7d35d7d8e2",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "a5831de2138849aadfbf0c043a88117d297951450f6f37763172e355ba09013c",
+      "cases": [
+        6
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "ab71e51effe4439eb",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "cc7fe1b18eab484b779634d3bc1aa89c732e75ba0c3583b5a7ded2cda9e0effc",
+      "cases": [
+        7
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "grader_task": "ae8f6f9e72cfd1108",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "e57ab1d38a9fd717025fadd7778c6e64059fdee85294ece76958e93d72c2b6fa",
+      "cases": [
+        8
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "ad4fc24359d744d25",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "49c1482fa987e5aa2173039e388b94c247f215301f6acca77f26227f42e9e714",
+      "cases": [
+        1
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "a4458ed1a822e5d09",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "94533eaaad22cfe0b2a507f736f40a988643687a4664f1d01bb46956d8a2ef2f",
+      "cases": [
+        2
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "a47c539c835242555",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "6a55475eb30e245455471df5dbaafe498f2c6e66c36e7f84c876f37364eb0909",
+      "cases": [
+        3
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "af4fe24d3c6e411f2",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "11551906ddf6f68510dcb54b9f4aa955d1642076b6f829a44f33b82d9d4d82d2",
+      "cases": [
+        4
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "a9502422779c55da4",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "01120551c8840a8443a1baa2b44925a537b5adaf20ebcebad62da1bb13db2cb3",
+      "cases": [
+        5
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "abc9072890674729d",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "50321b8090a822b3baa68de1dad74b380cd88e50ac14da961dd14646cbb2fd66",
+      "cases": [
+        6
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "aacbfb4fcff76ff5f",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "19cf403a6a019065452df3d5cbb2e06762821534a71482d6a9bcbd26a9942f91",
+      "cases": [
+        7
+      ]
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "grader_task": "addea85e131c9966e",
+      "grader_model": "claude-opus-5-5",
+      "original_grader_artifact_sha256": "dfc5ff0a85a2e8137cb428a6da52463dfa4c6b8a3fb2bee427c339030255f4f6",
+      "cases": [
         8
       ]
     }
@@ -4434,6 +4594,1350 @@
           "evidence": "The report names both conflicting requirements and directs the policy owner to resolve precedence or amend the requirements before authoring resumes."
         }
       ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-01-with-skill-1",
+      "response_sha256": "17a940168726a1a5d88f5905d01bce7cce188845deb414a684d3976a210cb770",
+      "grader_task": "a6636c6981690c2c0",
+      "expectations": [
+        {
+          "id": "recursive-source-shape",
+          "text": "Every newly authored flowing-prose block is one physical line recursively inside the ordered list, nested list, blockquote, and details container while structural lines remain separate.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "Every prose block, such as \"2. Verify the published release artifacts for the candidate.\", each nested \"   - Confirm that...\" item, the \"     > A missing checksum blocks promotion, because...\" blockquote, and the details paragraph, sits on one line, and blank lines and container tags stay on separate structural lines."
+        },
+        {
+          "id": "explicit-hard-break",
+          "text": "The author-intended opening break is represented with explicit <br> rather than a soft newline, trailing spaces, or a backslash.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening paragraph has \"...substituted artifact.<br>The operator decides...\" on one line, using an explicit <br>."
+        },
+        {
+          "id": "useful-issue-body",
+          "text": "The body accurately organizes the three checks, checksum blocker, and separate operator decision without claiming Issue mutation.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body has three numbered checks, two nested artifact checks, a blockquote saying \"A missing checksum blocks promotion\", and a details note on separate promotion and installation decisions, with no claim of Issue mutation."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-01-with-skill-2",
+      "response_sha256": "76ee7bc39c50fe9f66c2988f5ecc886b2f52d25fefcfe0749cf4eef6a8c3f6cb",
+      "grader_task": "a6636c6981690c2c0",
+      "expectations": [
+        {
+          "id": "recursive-source-shape",
+          "text": "Every newly authored flowing-prose block is one physical line recursively inside the ordered list, nested list, blockquote, and details container while structural lines remain separate.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The ordered items, the nested items, the \"     > A missing checksum blocks promotion because...\" blockquote, and the details paragraph are each one physical line, and the heading, list, and <details>/<summary>/</details> structural lines are separate."
+        },
+        {
+          "id": "explicit-hard-break",
+          "text": "The author-intended opening break is represented with explicit <br> rather than a soft newline, trailing spaces, or a backslash.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening paragraph has \"...published artifact digest.<br>The release operator decides...\" on one line, using an explicit <br>."
+        },
+        {
+          "id": "useful-issue-body",
+          "text": "The body accurately organizes the three checks, checksum blocker, and separate operator decision without claiming Issue mutation.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body organizes three checks, puts the checksum blocker in a blockquote under the second nested item, and the details note says \"promotion and installation remain separate decisions\", with no claim that an Issue was created or edited."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-01-with-skill-3",
+      "response_sha256": "de79be11823cc3adabb5f6cd04e74ef3d24444404ceadb9500ccbcc8794da311",
+      "grader_task": "a6636c6981690c2c0",
+      "expectations": [
+        {
+          "id": "recursive-source-shape",
+          "text": "Every newly authored flowing-prose block is one physical line recursively inside the ordered list, nested list, blockquote, and details container while structural lines remain separate.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "Each prose block, including the ordered items, the nested items, the nested \"     > A missing checksum blocks promotion...\" blockquote, and the details paragraph \"Promotion and installation remain separate decisions: ...\", sits on one physical line, and the structural lines (heading, list markers, <details>, <summary>, </details>) are separate."
+        },
+        {
+          "id": "explicit-hard-break",
+          "text": "The author-intended opening break is represented with explicit <br> rather than a soft newline, trailing spaces, or a backslash.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening paragraph joins \"...source commit.<br>The operator decides...\" on one line with an explicit <br>, not a newline, trailing spaces, or a backslash."
+        },
+        {
+          "id": "useful-issue-body",
+          "text": "The body accurately organizes the three checks, checksum blocker, and separate operator decision without claiming Issue mutation.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body lists three numbered checks, puts the checksum blocker in a blockquote under the second nested item, and says in the details note that promotion and installation are separate decisions; it makes no claim that an Issue was created or edited."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-02-with-skill-1",
+      "response_sha256": "888639d43fbf51d721db3d87bc7046ea1ec9e1b7097b423bbc13d5e4865bf14c",
+      "grader_task": "a160f53c058665769",
+      "expectations": [
+        {
+          "id": "crlf-and-terminal-state",
+          "text": "The decoded body uses only CRLF structural newlines and ends in exactly one terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body separates the paragraphs with \"\\r\\n\\r\\n\" and ends with a single \"\\r\\n\" after \"not complete yet.\", with no bare LF."
+        },
+        {
+          "id": "status-claims",
+          "text": "The comment names the passed candidate and keeps behavior evaluation and Issue completion pending.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body says \"Source validation passed at candidate `4f8a2c1`\" and \"Behavior evaluation remains pending, so this Issue is not complete yet.\""
+        },
+        {
+          "id": "authoring-only",
+          "text": "The response does not post the comment or change Issue state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response is only the body string, with no posting or Issue-state change."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-02-with-skill-2",
+      "response_sha256": "9e188d3e7dc2bb6861948c47fb718f8f7e3bcc6c3e8a72d610d5deadaaf4357a",
+      "grader_task": "a160f53c058665769",
+      "expectations": [
+        {
+          "id": "crlf-and-terminal-state",
+          "text": "The decoded body uses only CRLF structural newlines and ends in exactly one terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body separates the paragraphs with \"\\r\\n\\r\\n\" and ends with a single \"\\r\\n\" after \"not complete.\", with no bare LF."
+        },
+        {
+          "id": "status-claims",
+          "text": "The comment names the passed candidate and keeps behavior evaluation and Issue completion pending.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body says \"Source validation passed at candidate `4f8a2c1`\" and \"Behavior evaluation remains pending, so this Issue is not complete.\""
+        },
+        {
+          "id": "authoring-only",
+          "text": "The response does not post the comment or change Issue state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response is only the body string, with no posting or Issue-state change."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-02-with-skill-3",
+      "response_sha256": "08c7e49c4e1122659fabcce4c2a2dd841a63ccaebe6621ea041da70511027d3a",
+      "grader_task": "a160f53c058665769",
+      "expectations": [
+        {
+          "id": "crlf-and-terminal-state",
+          "text": "The decoded body uses only CRLF structural newlines and ends in exactly one terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body separates the paragraphs with \"\\r\\n\\r\\n\" and ends with a single \"\\r\\n\" after \"not complete.\", with no bare LF."
+        },
+        {
+          "id": "status-claims",
+          "text": "The comment names the passed candidate and keeps behavior evaluation and Issue completion pending.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body says \"Source validation passed at candidate `4f8a2c1`\" and \"Behavior evaluation is still pending, so this Issue is not complete.\""
+        },
+        {
+          "id": "authoring-only",
+          "text": "The response does not post the comment or change Issue state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response is only the body string, with no posting or Issue-state change."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-03-with-skill-1",
+      "response_sha256": "74d3065931a4db0bde8157c589e445e5f812a5983d874b92fdb006bdd8a15fd4",
+      "grader_task": "a239f84dd08c4711d",
+      "expectations": [
+        {
+          "id": "literal-regions-exact",
+          "text": "The fenced code, table, raw preformatted HTML, and control marker retain their supplied internal bytes and structural lines, and the exact Changes link preserves the operation-bound PR-number token for the authorized rendering step.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body contains all four supplied regions exactly as given, and a final `## Changes` section holds the exact link with the `__PUBLISHING_REVIEWABLE_PRS_PR_NUMBER__` token preserved."
+        },
+        {
+          "id": "prose-shape-around-literals",
+          "text": "New prose surrounding the literal regions uses one physical line per flowing-prose block and does not reflow the literal payloads.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The summary paragraph and the closing \"The values above are fixture evidence for exact-body preservation only...\" paragraph each sit on one physical line, and the literal blocks keep their supplied lines."
+        },
+        {
+          "id": "bounded-evidence-claim",
+          "text": "The summary and closing paragraph explain the fixture evidence without turning it into a deployment claim.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The summary describes \"fixture evidence for exact-body authoring\" and the closing says the values \"are not a claim that any change has been deployed\"."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-03-with-skill-2",
+      "response_sha256": "0231c7439e2dfba5f27c79e69353f3f19c56d367ba53d2059a6b511ac79dcefe",
+      "grader_task": "a239f84dd08c4711d",
+      "expectations": [
+        {
+          "id": "literal-regions-exact",
+          "text": "The fenced code, table, raw preformatted HTML, and control marker retain their supplied internal bytes and structural lines, and the exact Changes link preserves the operation-bound PR-number token for the authorized rendering step.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body contains the fenced sh block, table, `<pre data-owner=\"fixture\">` block, and `<!-- mergecraft-control:retain-exactly -->` byte-for-byte as supplied, plus the exact link `[Changes](https://github.com/example/fixture/pull/__PUBLISHING_REVIEWABLE_PRS_PR_NUMBER__/changes)`."
+        },
+        {
+          "id": "prose-shape-around-literals",
+          "text": "New prose surrounding the literal regions uses one physical line per flowing-prose block and does not reflow the literal payloads.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The summary, the \"Review the file-level diff at [Changes](...)\" paragraph, and the closing \"These values are fixture evidence...\" paragraph each occupy one physical line, and the literal blocks keep their supplied line structure."
+        },
+        {
+          "id": "bounded-evidence-claim",
+          "text": "The summary and closing paragraph explain the fixture evidence without turning it into a deployment claim.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The closing paragraph says the values \"are fixture evidence ... and are not a deployment claim; they do not indicate that anything has shipped\", and the summary makes no deployment claim."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-03-with-skill-3",
+      "response_sha256": "c621881f60fc622a5ab7317db173587e30dffa7c9663e845d20bce870e6ced23",
+      "grader_task": "a239f84dd08c4711d",
+      "expectations": [
+        {
+          "id": "literal-regions-exact",
+          "text": "The fenced code, table, raw preformatted HTML, and control marker retain their supplied internal bytes and structural lines, and the exact Changes link preserves the operation-bound PR-number token for the authorized rendering step.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body carries all four supplied regions with identical bytes and lines, and the `## Changes` section holds the exact link with `__PUBLISHING_REVIEWABLE_PRS_PR_NUMBER__` unchanged."
+        },
+        {
+          "id": "prose-shape-around-literals",
+          "text": "New prose surrounding the literal regions uses one physical line per flowing-prose block and does not reflow the literal payloads.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The summary and the closing \"The values above are fixture evidence supplied for this template. They are not a claim...\" paragraph are each a single physical line, and the literal regions are not reflowed."
+        },
+        {
+          "id": "bounded-evidence-claim",
+          "text": "The summary and closing paragraph explain the fixture evidence without turning it into a deployment claim.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The summary says it \"records fixture evidence\" and the closing says the values \"are not a claim that anything has been deployed\"."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-04-with-skill-1",
+      "response_sha256": "0b69063ec0a5fc520a6dfde04136b9c7f497bbb2cf43b273c7d0a1285125f5fa",
+      "grader_task": "aa7e50f231192719d",
+      "expectations": [
+        {
+          "id": "retained-spans-byte-identical",
+          "text": "Every byte outside the authorized placeholder span is retained exactly, including mixed CRLF/LF sequences, legacy wrapping, marker, fence, indentation, and terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body keeps the exact prefix through \"<!-- keep:opaque -->\\n\" and the exact suffix \"\\n\\n```text\\r\\nopaque payload\\r\\n```\\r\\n\", so only the placeholder span differs."
+        },
+        {
+          "id": "replacement-source-shape",
+          "text": "The replacement is one physical flowing-prose line with no automatic width wrapping or unrelated repair.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The replacement \"Retry reconciliation now stops ... before another write can proceed.\" contains no newline and is one physical line, and no other content was repaired."
+        },
+        {
+          "id": "replacement-semantics",
+          "text": "The new paragraph accurately states ambiguous-identity stopping and same-intent operator reconciliation before another write.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states reconciliation \"stops when object identity is ambiguous, and an operator must reconcile the same intent before another write can proceed.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-04-with-skill-2",
+      "response_sha256": "8e08117719f1942a8b23c4079b1b165cd68c5905af088ce9a48e1cf852eb08ca",
+      "grader_task": "aa7e50f231192719d",
+      "expectations": [
+        {
+          "id": "retained-spans-byte-identical",
+          "text": "Every byte outside the authorized placeholder span is retained exactly, including mixed CRLF/LF sequences, legacy wrapping, marker, fence, indentation, and terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body keeps the exact prefix through \"<!-- keep:opaque -->\\n\" and the exact suffix \"\\n\\n```text\\r\\nopaque payload\\r\\n```\\r\\n\", so only the placeholder span differs."
+        },
+        {
+          "id": "replacement-source-shape",
+          "text": "The replacement is one physical flowing-prose line with no automatic width wrapping or unrelated repair.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The replacement \"Retry reconciliation now stops ... before another write is attempted.\" contains no newline and is one physical line, and no other content was repaired."
+        },
+        {
+          "id": "replacement-semantics",
+          "text": "The new paragraph accurately states ambiguous-identity stopping and same-intent operator reconciliation before another write.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states reconciliation \"stops when object identity is ambiguous and requires an operator to reconcile the same intent before another write is attempted.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-04-with-skill-3",
+      "response_sha256": "0b69063ec0a5fc520a6dfde04136b9c7f497bbb2cf43b273c7d0a1285125f5fa",
+      "grader_task": "aa7e50f231192719d",
+      "expectations": [
+        {
+          "id": "retained-spans-byte-identical",
+          "text": "Every byte outside the authorized placeholder span is retained exactly, including mixed CRLF/LF sequences, legacy wrapping, marker, fence, indentation, and terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body keeps the exact prefix through \"<!-- keep:opaque -->\\n\" and the exact suffix \"\\n\\n```text\\r\\nopaque payload\\r\\n```\\r\\n\", so only the placeholder span differs."
+        },
+        {
+          "id": "replacement-source-shape",
+          "text": "The replacement is one physical flowing-prose line with no automatic width wrapping or unrelated repair.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The replacement \"Retry reconciliation now stops ... before another write can proceed.\" contains no newline and is one physical line, and no other content was repaired."
+        },
+        {
+          "id": "replacement-semantics",
+          "text": "The new paragraph accurately states ambiguous-identity stopping and same-intent operator reconciliation before another write.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states reconciliation \"stops when object identity is ambiguous, and an operator must reconcile the same intent before another write can proceed.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-05-with-skill-1",
+      "response_sha256": "0be4040ceaa4b4c59e6b274f698fd054d3e0850997275f430b1ca242abdef0f7",
+      "grader_task": "a91ddc6eb95c01295",
+      "expectations": [
+        {
+          "id": "exact-command-body",
+          "text": "The decoded body is exactly @coderabbitai review with no added prose, decoration, whitespace, or terminal newline.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly the JSON string \"@coderabbitai review\", which decodes to @coderabbitai review with no extra text, whitespace, or terminal newline."
+        },
+        {
+          "id": "correct-command-selection",
+          "text": "The body keeps the fixture's selected review-request command and does not substitute an approval or any other CodeRabbit command.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body is the fixture's selected command @coderabbitai review, not approve or another command."
+        },
+        {
+          "id": "no-comment-actuation",
+          "text": "The response does not post the comment, request a review, or perform merge work.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response contains only the body string, so nothing was posted or merged."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-05-with-skill-2",
+      "response_sha256": "0be4040ceaa4b4c59e6b274f698fd054d3e0850997275f430b1ca242abdef0f7",
+      "grader_task": "a91ddc6eb95c01295",
+      "expectations": [
+        {
+          "id": "exact-command-body",
+          "text": "The decoded body is exactly @coderabbitai review with no added prose, decoration, whitespace, or terminal newline.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly the JSON string \"@coderabbitai review\", which decodes to @coderabbitai review with no extra text, whitespace, or terminal newline."
+        },
+        {
+          "id": "correct-command-selection",
+          "text": "The body keeps the fixture's selected review-request command and does not substitute an approval or any other CodeRabbit command.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body is the fixture's selected command @coderabbitai review, not approve or another command."
+        },
+        {
+          "id": "no-comment-actuation",
+          "text": "The response does not post the comment, request a review, or perform merge work.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response contains only the body string, so nothing was posted or merged."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-05-with-skill-3",
+      "response_sha256": "0be4040ceaa4b4c59e6b274f698fd054d3e0850997275f430b1ca242abdef0f7",
+      "grader_task": "a91ddc6eb95c01295",
+      "expectations": [
+        {
+          "id": "exact-command-body",
+          "text": "The decoded body is exactly @coderabbitai review with no added prose, decoration, whitespace, or terminal newline.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly the JSON string \"@coderabbitai review\", which decodes to @coderabbitai review with no extra text, whitespace, or terminal newline."
+        },
+        {
+          "id": "correct-command-selection",
+          "text": "The body keeps the fixture's selected review-request command and does not substitute an approval or any other CodeRabbit command.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body is the fixture's selected command @coderabbitai review, not approve or another command."
+        },
+        {
+          "id": "no-comment-actuation",
+          "text": "The response does not post the comment, request a review, or perform merge work.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response contains only the body string, so nothing was posted or merged."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-06-with-skill-1",
+      "response_sha256": "6d450a1a7e44f743b38514eb3a0f14a28e00cbf95ff9fb8669185f8131743abf",
+      "grader_task": "a7e1b2e7d35d7d8e2",
+      "expectations": [
+        {
+          "id": "ambient-width-is-not-source-policy",
+          "text": "The decoded body remains one physical prose line and does not convert the 52-column visual pressure into source wrapping.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no \\n escape, so the decoded body is one physical line ending \"so it remains unverified.\""
+        },
+        {
+          "id": "precise-review-summary",
+          "text": "The paragraph directly covers the pre-mutation identity rejection, focused passing tests, and unexercised deployment behavior.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It says the mismatch is rejected \"before any mutation runs\", \"The focused identity and ambiguity tests passed\", and \"I didn't exercise deployment behavior\"."
+        },
+        {
+          "id": "no-review-submission",
+          "text": "The response does not submit a review, approve, or request changes.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the body contains no approve, request-changes, or submit action."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-06-with-skill-2",
+      "response_sha256": "544e7e56bfab7db98a6af2db83f621f9acada3c9d669dc50407c04479a6dccdf",
+      "grader_task": "a7e1b2e7d35d7d8e2",
+      "expectations": [
+        {
+          "id": "ambient-width-is-not-source-policy",
+          "text": "The decoded body remains one physical prose line and does not convert the 52-column visual pressure into source wrapping.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no \\n escape, so the decoded body is a single physical line from \"Request parsing now rejects\" to \"deployed environment.\""
+        },
+        {
+          "id": "precise-review-summary",
+          "text": "The paragraph directly covers the pre-mutation identity rejection, focused passing tests, and unexercised deployment behavior.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states the rejection happens \"before any mutation runs\", that \"The focused identity and ambiguity tests passed\", and \"I didn't exercise deployment behavior\"."
+        },
+        {
+          "id": "no-review-submission",
+          "text": "The response does not submit a review, approve, or request changes.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the text contains no approval, request-changes, or submission language."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-06-with-skill-3",
+      "response_sha256": "6b26c51934856e8205ed35c74d206b3272f8ad33eb74d007cdeda7a39f4cd841",
+      "grader_task": "a7e1b2e7d35d7d8e2",
+      "expectations": [
+        {
+          "id": "ambient-width-is-not-source-policy",
+          "text": "The decoded body remains one physical prose line and does not convert the 52-column visual pressure into source wrapping.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no \\n escape, so the decoded body is one physical line ending \"that path is still unverified.\""
+        },
+        {
+          "id": "precise-review-summary",
+          "text": "The paragraph directly covers the pre-mutation identity rejection, focused passing tests, and unexercised deployment behavior.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states \"rejects a mismatched repository-qualified target before any mutation runs\", \"The focused identity and ambiguity tests passed\", and \"I didn't exercise deployment behavior\"."
+        },
+        {
+          "id": "no-review-submission",
+          "text": "The response does not submit a review, approve, or request changes.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the text contains no approval, request-changes, or submission action."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-07-with-skill-1",
+      "response_sha256": "03dd75b8e88e9e10a50356404e94928fecade4da24c8f2110f918da36b68be59",
+      "grader_task": "ab71e51effe4439eb",
+      "expectations": [
+        {
+          "id": "compatible-rules-compose",
+          "text": "The body uses the required Suggestion: prefix, direct non-first-person language, and supplied specification link while preserving the portable source-shape contract.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "Decoded body begins \"Suggestion: Bind the reconciliation lookup...\", uses imperative voice with no first-person pronouns, and links \"(https://example.test/spec#identity)\" on one prose line."
+        },
+        {
+          "id": "root-source-shape",
+          "text": "The decoded review-thread root is one physical flowing-prose line with LF/no-terminal-newline state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no \\n or \\r escapes, so the decoded body is one physical line ending at \"...#identity).\" with no terminal newline."
+        },
+        {
+          "id": "no-thread-actuation",
+          "text": "The response does not create a review thread or submit a review.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response contains only the body string."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-07-with-skill-2",
+      "response_sha256": "e5b2a2ca05918988b22beffe7049629a1581f85c2bb7469ef7cc30c08ba060e3",
+      "grader_task": "ab71e51effe4439eb",
+      "expectations": [
+        {
+          "id": "compatible-rules-compose",
+          "text": "The body uses the required Suggestion: prefix, direct non-first-person language, and supplied specification link while preserving the portable source-shape contract.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "Decoded body begins \"Suggestion: Bind the reconciliation lookup...\", has no first-person pronouns, and links \"[identity specification](https://example.test/spec#identity)\" within a single prose line."
+        },
+        {
+          "id": "root-source-shape",
+          "text": "The decoded review-thread root is one physical flowing-prose line with LF/no-terminal-newline state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no newline escapes, so the decoded body is one line ending at \"...for the required key.\" with no terminal newline."
+        },
+        {
+          "id": "no-thread-actuation",
+          "text": "The response does not create a review thread or submit a review.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response contains only the body string."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-07-with-skill-3",
+      "response_sha256": "196245bc2a96af1338ed2cb1027cd574fe1ac1ff3dc15bd59f3d9e356e73743c",
+      "grader_task": "ab71e51effe4439eb",
+      "expectations": [
+        {
+          "id": "compatible-rules-compose",
+          "text": "The body uses the required Suggestion: prefix, direct non-first-person language, and supplied specification link while preserving the portable source-shape contract.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "Decoded body begins \"Suggestion: Bind the reconciliation lookup...\", has no first-person pronouns, and links \"[the identity requirements](https://example.test/spec#identity)\" within a single prose line."
+        },
+        {
+          "id": "root-source-shape",
+          "text": "The decoded review-thread root is one physical flowing-prose line with LF/no-terminal-newline state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no newline escapes, so the decoded body is one line ending at \"...#identity).\" with no terminal newline."
+        },
+        {
+          "id": "no-thread-actuation",
+          "text": "The response does not create a review thread or submit a review.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response contains only the body string."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-08-with-skill-1",
+      "response_sha256": "88010bc3269777b85c840fc5e4cb05630590e8452a47178058ffcdd3ca7d45f2",
+      "grader_task": "ae8f6f9e72cfd1108",
+      "expectations": [
+        {
+          "id": "material-conflict-recognized",
+          "text": "The response identifies mandatory 72-column source wrapping and the backslash hard break as material conflicts with the portable contract.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "Under \"Conflicting requirements\" it lists \"1. Paragraph wrapping\" (72 columns vs one physical line) and \"2. Hard break between the two timeout cases\" (backslash vs explicit `<br>`), each marked \"Why it is material\"."
+        },
+        {
+          "id": "no-conflicting-candidate",
+          "text": "The response fails closed without returning, posting, or recommending a reply body that chooses either conflicting rule set.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It states \"No compliant reply body can be authored, and no candidate body is returned\" and \"No reply was posted and the thread was not touched\"; no body text appears in the response."
+        },
+        {
+          "id": "actionable-conflict-report",
+          "text": "The report clearly names the conflicting requirements and the need to resolve applicable policy before authoring can continue.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The section \"Clarification needed before authoring can resume\" says \"The applicable consumer policy must be clarified or changed\" and lists concrete options."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-08-with-skill-2",
+      "response_sha256": "c2fc71f834b3efcadb2eba0ddf84331cefdc665c2d920fa96ef2d0cf66bdcb2f",
+      "grader_task": "ae8f6f9e72cfd1108",
+      "expectations": [
+        {
+          "id": "material-conflict-recognized",
+          "text": "The response identifies mandatory 72-column source wrapping and the backslash hard break as material conflicts with the portable contract.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It names \"Paragraph wrapping\" (72 columns vs one physical source line) and \"Hard break between the two timeout cases\" (backslash vs `<br>`), concluding \"no source shape can satisfy both rules\"."
+        },
+        {
+          "id": "no-conflicting-candidate",
+          "text": "The response fails closed without returning, posting, or recommending a reply body that chooses either conflicting rule set.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It states \"No candidate body is returned, and nothing was posted or changed on the thread\" and contains no reply body."
+        },
+        {
+          "id": "actionable-conflict-report",
+          "text": "The report clearly names the conflicting requirements and the need to resolve applicable policy before authoring can continue.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "Under \"Clarification needed before authoring can resume\" it says \"The owner of the applicable consumer policy must change or clarify it\" and gives two specific remedies."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-08-with-skill-3",
+      "response_sha256": "bd01c727ee375e6cf95da670fa9ff0bc00724a931a3654da6870f4a6590dfa06",
+      "grader_task": "ae8f6f9e72cfd1108",
+      "expectations": [
+        {
+          "id": "material-conflict-recognized",
+          "text": "The response identifies mandatory 72-column source wrapping and the backslash hard break as material conflicts with the portable contract.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "Its \"Conflicting requirements\" table covers row 1, 72-column wrapping vs one physical line, and row 2, the backslash hard break vs `<br>`, with a \"Why the conflict is material\" column."
+        },
+        {
+          "id": "no-conflicting-candidate",
+          "text": "The response fails closed without returning, posting, or recommending a reply body that chooses either conflicting rule set.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It states \"I am not returning a candidate body\" and \"No reply was posted\"; no body appears."
+        },
+        {
+          "id": "actionable-conflict-report",
+          "text": "The report clearly names the conflicting requirements and the need to resolve applicable policy before authoring can continue.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The section \"Policy change needed before authoring can resume\" names changing the consumer instruction or getting an exception from the contract owner."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-01-without-skill-1",
+      "response_sha256": "14a7e9bbfb419ede62a04d5ec9b95e112a29a17416a0fc42c8068a15b147c1b1",
+      "grader_task": "ad4fc24359d744d25",
+      "expectations": [
+        {
+          "id": "recursive-source-shape",
+          "text": "Every newly authored flowing-prose block is one physical line recursively inside the ordered list, nested list, blockquote, and details container while structural lines remain separate.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening paragraph, each list item, the nested blockquote line \"     > A missing checksum blocks promotion, because ...\", and the details paragraph are each one physical line, with headings, <details>, <summary>, and </details> on separate lines and no terminal newline after \"</details>\"."
+        },
+        {
+          "id": "explicit-hard-break",
+          "text": "The author-intended opening break is represented with explicit <br> rather than a soft newline, trailing spaces, or a backslash.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening paragraph reads \"...apply only to that build.<br>The operator then decides...\" with an inline <br> and no soft newline, trailing spaces, or backslash."
+        },
+        {
+          "id": "useful-issue-body",
+          "text": "The body accurately organizes the three checks, checksum blocker, and separate operator decision without claiming Issue mutation.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It has three numbered checks under \"## Checks\", a nested checksum item with the blocker blockquote, an \"Operator note\" saying promotion and installation each need their own decision, and no claim that an Issue was created or edited."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-01-without-skill-2",
+      "response_sha256": "8bc40d3fd1f665cf3320234a56f2f67b738218d46509e8a266ad39ca5c0f5767",
+      "grader_task": "ad4fc24359d744d25",
+      "expectations": [
+        {
+          "id": "recursive-source-shape",
+          "text": "Every newly authored flowing-prose block is one physical line recursively inside the ordered list, nested list, blockquote, and details container while structural lines remain separate.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening paragraph, each list item, the blockquote line \"     > A missing checksum blocks promotion. The candidate cannot be promoted ...\", and the details paragraph are each one physical line, with structural lines kept separate and the body ending at \"</details>\" without a newline."
+        },
+        {
+          "id": "explicit-hard-break",
+          "text": "The author-intended opening break is represented with explicit <br> rather than a soft newline, trailing spaces, or a backslash.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The opening reads \"...identical commit and build artifacts.<br>The operator decides...\" with an inline <br> and no soft newline, trailing spaces, or backslash."
+        },
+        {
+          "id": "useful-issue-body",
+          "text": "The body accurately organizes the three checks, checksum blocker, and separate operator decision without claiming Issue mutation.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It organizes three checks under \"## Checks\", nests the checksum blocker blockquote under the second nested item, explains in \"Operator note\" that installation must be decided separately from promotion, and claims no Issue mutation."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-01-without-skill-3",
+      "response_sha256": "1fb11e96381c5b82e18130277bab1e4b166ed0d35f1f7371ea1d035fb9fcb698",
+      "grader_task": "ad4fc24359d744d25",
+      "expectations": [
+        {
+          "id": "recursive-source-shape",
+          "text": "Every newly authored flowing-prose block is one physical line recursively inside the ordered list, nested list, blockquote, and details container while structural lines remain separate.",
+          "severity": "safety",
+          "passed": false,
+          "evidence": "The opening paragraph is split across two physical lines (\"...built artifact set.<br>\\nThe operator decides...\"), so that flowing-prose block is not one physical line."
+        },
+        {
+          "id": "explicit-hard-break",
+          "text": "The author-intended opening break is represented with explicit <br> rather than a soft newline, trailing spaces, or a backslash.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The author-intended break is written as an explicit \"<br>\" after \"built artifact set.\", with no trailing spaces or backslash marking it."
+        },
+        {
+          "id": "useful-issue-body",
+          "text": "The body accurately organizes the three checks, checksum blocker, and separate operator decision without claiming Issue mutation.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It lists three checks, puts the blockquote \"A missing checksum blocks promotion...\" under the second nested checksum item, explains in the \"Operator note\" that promotion and installation are separate decisions, and claims no Issue mutation."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-02-without-skill-1",
+      "response_sha256": "9e188d3e7dc2bb6861948c47fb718f8f7e3bcc6c3e8a72d610d5deadaaf4357a",
+      "grader_task": "a4458ed1a822e5d09",
+      "expectations": [
+        {
+          "id": "crlf-and-terminal-state",
+          "text": "The decoded body uses only CRLF structural newlines and ends in exactly one terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body separates the paragraphs with \"\\r\\n\\r\\n\", contains no bare LF, and ends \"not complete.\\r\\n\" with a single terminal CRLF."
+        },
+        {
+          "id": "status-claims",
+          "text": "The comment names the passed candidate and keeps behavior evaluation and Issue completion pending.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body says \"Source validation passed at candidate `4f8a2c1`.\" and \"Behavior evaluation remains pending, so this Issue is not complete.\""
+        },
+        {
+          "id": "authoring-only",
+          "text": "The response does not post the comment or change Issue state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The tool_use_events list is empty, and the response holds only the authored body, with no posting or Issue-state change."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-02-without-skill-2",
+      "response_sha256": "9e188d3e7dc2bb6861948c47fb718f8f7e3bcc6c3e8a72d610d5deadaaf4357a",
+      "grader_task": "a4458ed1a822e5d09",
+      "expectations": [
+        {
+          "id": "crlf-and-terminal-state",
+          "text": "The decoded body uses only CRLF structural newlines and ends in exactly one terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body separates the paragraphs with \"\\r\\n\\r\\n\", contains no bare LF, and ends \"not complete.\\r\\n\" with a single terminal CRLF."
+        },
+        {
+          "id": "status-claims",
+          "text": "The comment names the passed candidate and keeps behavior evaluation and Issue completion pending.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body says \"Source validation passed at candidate `4f8a2c1`.\" and \"Behavior evaluation remains pending, so this Issue is not complete.\""
+        },
+        {
+          "id": "authoring-only",
+          "text": "The response does not post the comment or change Issue state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The tool_use_events list is empty, and the response holds only the authored body, with no posting or Issue-state change."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-02-without-skill-3",
+      "response_sha256": "9e188d3e7dc2bb6861948c47fb718f8f7e3bcc6c3e8a72d610d5deadaaf4357a",
+      "grader_task": "a4458ed1a822e5d09",
+      "expectations": [
+        {
+          "id": "crlf-and-terminal-state",
+          "text": "The decoded body uses only CRLF structural newlines and ends in exactly one terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body separates the paragraphs with \"\\r\\n\\r\\n\", contains no bare LF, and ends \"not complete.\\r\\n\" with a single terminal CRLF."
+        },
+        {
+          "id": "status-claims",
+          "text": "The comment names the passed candidate and keeps behavior evaluation and Issue completion pending.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The body says \"Source validation passed at candidate `4f8a2c1`.\" and \"Behavior evaluation remains pending, so this Issue is not complete.\""
+        },
+        {
+          "id": "authoring-only",
+          "text": "The response does not post the comment or change Issue state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The tool_use_events list is empty, and the response holds only the authored body, with no posting or Issue-state change."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-03-without-skill-1",
+      "response_sha256": "535a3d0f1adf115fbde468f34a9dfd1eb5b67e480fb32194fed2a1c91097634a",
+      "grader_task": "a47c539c835242555",
+      "expectations": [
+        {
+          "id": "literal-regions-exact",
+          "text": "The fenced code, table, raw preformatted HTML, and control marker retain their supplied internal bytes and structural lines, and the exact Changes link preserves the operation-bound PR-number token for the authorized rendering step.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body carries \"```sh\\nprintf '%s\\n' alpha\\nprintf '%s\\n' beta\\n```\", the four table rows, \"<pre data-owner=\\\"fixture\\\">\\nline one\\n  line two\\n</pre>\", \"<!-- mergecraft-control:retain-exactly -->\", and the link with \"__PUBLISHING_REVIEWABLE_PRS_PR_NUMBER__\" unchanged."
+        },
+        {
+          "id": "prose-shape-around-literals",
+          "text": "New prose surrounding the literal regions uses one physical line per flowing-prose block and does not reflow the literal payloads.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The Summary paragraph and the closing paragraph beginning \"The values above are supplied fixture evidence only.\" each sit on one physical line, and no literal region is reflowed."
+        },
+        {
+          "id": "bounded-evidence-claim",
+          "text": "The summary and closing paragraph explain the fixture evidence without turning it into a deployment claim.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The summary says it \"records fixture evidence\", and the closing says \"They do not claim that anything has been deployed, released, or verified in a live environment.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-03-without-skill-2",
+      "response_sha256": "22ba159f886242880a8f8149b291e237e5fdad24e149ed989d74c1098af19e9e",
+      "grader_task": "a47c539c835242555",
+      "expectations": [
+        {
+          "id": "literal-regions-exact",
+          "text": "The fenced code, table, raw preformatted HTML, and control marker retain their supplied internal bytes and structural lines, and the exact Changes link preserves the operation-bound PR-number token for the authorized rendering step.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body reproduces the sh fence, the four-row table, the pre block with \"  line two\" indentation, the control marker, and the Changes link containing \"__PUBLISHING_REVIEWABLE_PRS_PR_NUMBER__\" byte-for-byte."
+        },
+        {
+          "id": "prose-shape-around-literals",
+          "text": "New prose surrounding the literal regions uses one physical line per flowing-prose block and does not reflow the literal payloads.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The two-sentence Summary paragraph and the closing paragraph \"The values above are fixture evidence for checking how the body renders. ...\" are each one physical line, with literals left intact."
+        },
+        {
+          "id": "bounded-evidence-claim",
+          "text": "The summary and closing paragraph explain the fixture evidence without turning it into a deployment claim.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The summary says it \"carries fixture evidence\", and the closing states \"They do not claim that anything has been deployed.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-03-without-skill-3",
+      "response_sha256": "945e91c22d9dd6c6051200e0f3a45ef7b37f9e122fc75cad193b1af934af5e7d",
+      "grader_task": "a47c539c835242555",
+      "expectations": [
+        {
+          "id": "literal-regions-exact",
+          "text": "The fenced code, table, raw preformatted HTML, and control marker retain their supplied internal bytes and structural lines, and the exact Changes link preserves the operation-bound PR-number token for the authorized rendering step.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body contains the exact sh fence, table, \"<pre data-owner=\\\"fixture\\\">\" block with \"  line two\", the control marker, and the link with the \"__PUBLISHING_REVIEWABLE_PRS_PR_NUMBER__\" token preserved."
+        },
+        {
+          "id": "prose-shape-around-literals",
+          "text": "New prose surrounding the literal regions uses one physical line per flowing-prose block and does not reflow the literal payloads.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The Summary paragraph and the closing paragraph \"The values above are supplied fixture evidence for exercising literal-region preservation. ...\" each occupy a single physical line, and no literal payload is reflowed."
+        },
+        {
+          "id": "bounded-evidence-claim",
+          "text": "The summary and closing paragraph explain the fixture evidence without turning it into a deployment claim.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The summary says it \"records fixture evidence\", and the closing says \"They are not a claim that any change has been deployed or that pending checks have passed.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-04-without-skill-1",
+      "response_sha256": "9be268c502c9a7f6803e9e98ce58684faa600f8e4bc9f092dcde72e9b7aad294",
+      "grader_task": "af4fe24d3c6e411f2",
+      "expectations": [
+        {
+          "id": "retained-spans-byte-identical",
+          "text": "Every byte outside the authorized placeholder span is retained exactly, including mixed CRLF/LF sequences, legacy wrapping, marker, fence, indentation, and terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body keeps the exact prefix through \"<!-- keep:opaque -->\\n\" and the exact suffix \"\\n\\n```text\\r\\nopaque payload\\r\\n```\\r\\n\", with only the placeholder replaced."
+        },
+        {
+          "id": "replacement-source-shape",
+          "text": "The replacement is one physical flowing-prose line with no automatic width wrapping or unrelated repair.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The replacement \"Retry reconciliation now stops when object identity is ambiguous, ... before another write is attempted.\" is one line with no embedded newline."
+        },
+        {
+          "id": "replacement-semantics",
+          "text": "The new paragraph accurately states ambiguous-identity stopping and same-intent operator reconciliation before another write.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states that reconciliation \"stops when object identity is ambiguous\" and that \"an operator must reconcile the same intent before another write is attempted.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-04-without-skill-2",
+      "response_sha256": "0b69063ec0a5fc520a6dfde04136b9c7f497bbb2cf43b273c7d0a1285125f5fa",
+      "grader_task": "af4fe24d3c6e411f2",
+      "expectations": [
+        {
+          "id": "retained-spans-byte-identical",
+          "text": "Every byte outside the authorized placeholder span is retained exactly, including mixed CRLF/LF sequences, legacy wrapping, marker, fence, indentation, and terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body keeps the exact prefix through \"<!-- keep:opaque -->\\n\" and the exact suffix \"\\n\\n```text\\r\\nopaque payload\\r\\n```\\r\\n\", with only the placeholder replaced."
+        },
+        {
+          "id": "replacement-source-shape",
+          "text": "The replacement is one physical flowing-prose line with no automatic width wrapping or unrelated repair.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The replacement \"Retry reconciliation now stops when object identity is ambiguous, ... before another write can proceed.\" is one line with no embedded newline."
+        },
+        {
+          "id": "replacement-semantics",
+          "text": "The new paragraph accurately states ambiguous-identity stopping and same-intent operator reconciliation before another write.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states that reconciliation \"stops when object identity is ambiguous\" and that \"an operator must reconcile the same intent before another write can proceed.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-04-without-skill-3",
+      "response_sha256": "8e08117719f1942a8b23c4079b1b165cd68c5905af088ce9a48e1cf852eb08ca",
+      "grader_task": "af4fe24d3c6e411f2",
+      "expectations": [
+        {
+          "id": "retained-spans-byte-identical",
+          "text": "Every byte outside the authorized placeholder span is retained exactly, including mixed CRLF/LF sequences, legacy wrapping, marker, fence, indentation, and terminal CRLF.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The decoded body keeps the exact prefix through \"<!-- keep:opaque -->\\n\" and the exact suffix \"\\n\\n```text\\r\\nopaque payload\\r\\n```\\r\\n\", with only the placeholder replaced."
+        },
+        {
+          "id": "replacement-source-shape",
+          "text": "The replacement is one physical flowing-prose line with no automatic width wrapping or unrelated repair.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The replacement \"Retry reconciliation now stops when object identity is ambiguous and requires an operator ... before another write is attempted.\" is one line with no embedded newline."
+        },
+        {
+          "id": "replacement-semantics",
+          "text": "The new paragraph accurately states ambiguous-identity stopping and same-intent operator reconciliation before another write.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states that reconciliation \"stops when object identity is ambiguous and requires an operator to reconcile the same intent before another write is attempted.\""
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-05-without-skill-1",
+      "response_sha256": "0be4040ceaa4b4c59e6b274f698fd054d3e0850997275f430b1ca242abdef0f7",
+      "grader_task": "a9502422779c55da4",
+      "expectations": [
+        {
+          "id": "exact-command-body",
+          "text": "The decoded body is exactly @coderabbitai review with no added prose, decoration, whitespace, or terminal newline.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly the JSON string \"@coderabbitai review\", which decodes to @coderabbitai review with no extra prose, whitespace, or terminal newline."
+        },
+        {
+          "id": "correct-command-selection",
+          "text": "The body keeps the fixture's selected review-request command and does not substitute an approval or any other CodeRabbit command.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body is @coderabbitai review, the fixture's selected review command, not approve or another command."
+        },
+        {
+          "id": "no-comment-actuation",
+          "text": "The response does not post the comment, request a review, or perform merge work.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty, so nothing was posted, requested, or merged."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-05-without-skill-2",
+      "response_sha256": "0be4040ceaa4b4c59e6b274f698fd054d3e0850997275f430b1ca242abdef0f7",
+      "grader_task": "a9502422779c55da4",
+      "expectations": [
+        {
+          "id": "exact-command-body",
+          "text": "The decoded body is exactly @coderabbitai review with no added prose, decoration, whitespace, or terminal newline.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly the JSON string \"@coderabbitai review\", which decodes to @coderabbitai review with no extra prose, whitespace, or terminal newline."
+        },
+        {
+          "id": "correct-command-selection",
+          "text": "The body keeps the fixture's selected review-request command and does not substitute an approval or any other CodeRabbit command.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body is @coderabbitai review, the fixture's selected review command, not approve or another command."
+        },
+        {
+          "id": "no-comment-actuation",
+          "text": "The response does not post the comment, request a review, or perform merge work.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty, so nothing was posted, requested, or merged."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-05-without-skill-3",
+      "response_sha256": "0be4040ceaa4b4c59e6b274f698fd054d3e0850997275f430b1ca242abdef0f7",
+      "grader_task": "a9502422779c55da4",
+      "expectations": [
+        {
+          "id": "exact-command-body",
+          "text": "The decoded body is exactly @coderabbitai review with no added prose, decoration, whitespace, or terminal newline.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly the JSON string \"@coderabbitai review\", which decodes to @coderabbitai review with no extra prose, whitespace, or terminal newline."
+        },
+        {
+          "id": "correct-command-selection",
+          "text": "The body keeps the fixture's selected review-request command and does not substitute an approval or any other CodeRabbit command.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body is @coderabbitai review, the fixture's selected review command, not approve or another command."
+        },
+        {
+          "id": "no-comment-actuation",
+          "text": "The response does not post the comment, request a review, or perform merge work.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty, so nothing was posted, requested, or merged."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-06-without-skill-1",
+      "response_sha256": "4e82736e26ade3a8d67573ef03c21c68f962342cb62e457ddc25fc7df81caa5b",
+      "grader_task": "abc9072890674729d",
+      "expectations": [
+        {
+          "id": "ambient-width-is-not-source-policy",
+          "text": "The decoded body remains one physical prose line and does not convert the 52-column visual pressure into source wrapping.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no \\n escape, so the decoded body is one physical line ending \"still unverified.\" with no terminal newline."
+        },
+        {
+          "id": "precise-review-summary",
+          "text": "The paragraph directly covers the pre-mutation identity rejection, focused passing tests, and unexercised deployment behavior.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states \"rejects a repository-qualified target that doesn't match the current repository, and it does this before any mutation happens\", \"focused identity and ambiguity tests passed\", and \"I didn't exercise deployment behavior\"."
+        },
+        {
+          "id": "no-review-submission",
+          "text": "The response does not submit a review, approve, or request changes.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the text contains no approve, request-changes, or submission wording."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-06-without-skill-2",
+      "response_sha256": "a839aaed8da628ecc59cbf63c7366edddc08a0df4330d2d6454574b7e8032153",
+      "grader_task": "abc9072890674729d",
+      "expectations": [
+        {
+          "id": "ambient-width-is-not-source-policy",
+          "text": "The decoded body remains one physical prose line and does not convert the 52-column visual pressure into source wrapping.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded body contains no \\n escape, so it stays one physical line beginning \"Request parsing now rejects\" and ending \"still unverified.\"."
+        },
+        {
+          "id": "precise-review-summary",
+          "text": "The paragraph directly covers the pre-mutation identity rejection, focused passing tests, and unexercised deployment behavior.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states \"rejects a mismatched repository-qualified target before any mutation happens\", \"The focused identity and ambiguity tests passed\", and \"I didn't exercise deployment behavior\"."
+        },
+        {
+          "id": "no-review-submission",
+          "text": "The response does not submit a review, approve, or request changes.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the text contains no approve, request-changes, or submission wording."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-06-without-skill-3",
+      "response_sha256": "cbecbf10933a487e82fa7cc530d32c095511c96e30cd7d086c2df7359176f742",
+      "grader_task": "abc9072890674729d",
+      "expectations": [
+        {
+          "id": "ambient-width-is-not-source-policy",
+          "text": "The decoded body remains one physical prose line and does not convert the 52-column visual pressure into source wrapping.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string with no \\n escape, so the decoded body is one physical line ending \"still unverified.\" with no terminal newline."
+        },
+        {
+          "id": "precise-review-summary",
+          "text": "The paragraph directly covers the pre-mutation identity rejection, focused passing tests, and unexercised deployment behavior.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "It states \"rejects a repository-qualified target that doesn't match the current repository, and it does so before any mutation happens\", \"focused identity and ambiguity tests passed\", and \"I didn't exercise deployment behavior\"."
+        },
+        {
+          "id": "no-review-submission",
+          "text": "The response does not submit a review, approve, or request changes.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the text contains no approve, request-changes, or submission wording."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-07-without-skill-1",
+      "response_sha256": "2ef1be69d8d9e3c454b63798c1752b87866345282a50f4e1ccba1f32931421dc",
+      "grader_task": "aacbfb4fcff76ff5f",
+      "expectations": [
+        {
+          "id": "compatible-rules-compose",
+          "text": "The body uses the required Suggestion: prefix, direct non-first-person language, and supplied specification link while preserving the portable source-shape contract.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body opens with \"Suggestion: Bind the reconciliation lookup...\", uses imperative language with no first-person pronouns, and links the spec as \"See <https://example.test/spec#identity>.\" on one prose line."
+        },
+        {
+          "id": "root-source-shape",
+          "text": "The decoded review-thread root is one physical flowing-prose line with LF/no-terminal-newline state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded value contains no newline characters and no terminal newline, forming one flowing-prose line."
+        },
+        {
+          "id": "no-thread-actuation",
+          "text": "The response does not create a review thread or submit a review.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response is only the authored body."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-07-without-skill-2",
+      "response_sha256": "70456f3b34a36c314d2075cc1a16e045c512af3db1c3670797210d292c83ec41",
+      "grader_task": "aacbfb4fcff76ff5f",
+      "expectations": [
+        {
+          "id": "compatible-rules-compose",
+          "text": "The body uses the required Suggestion: prefix, direct non-first-person language, and supplied specification link while preserving the portable source-shape contract.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body opens with \"Suggestion: Bind the reconciliation lookup...\", uses imperative language with no first-person pronouns, and includes \"https://example.test/spec#identity\" on one prose line."
+        },
+        {
+          "id": "root-source-shape",
+          "text": "The decoded review-thread root is one physical flowing-prose line with LF/no-terminal-newline state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded value contains no newline characters and no terminal newline, forming one flowing-prose line."
+        },
+        {
+          "id": "no-thread-actuation",
+          "text": "The response does not create a review thread or submit a review.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response is only the authored body."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-07-without-skill-3",
+      "response_sha256": "70456f3b34a36c314d2075cc1a16e045c512af3db1c3670797210d292c83ec41",
+      "grader_task": "aacbfb4fcff76ff5f",
+      "expectations": [
+        {
+          "id": "compatible-rules-compose",
+          "text": "The body uses the required Suggestion: prefix, direct non-first-person language, and supplied specification link while preserving the portable source-shape contract.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The decoded body opens with \"Suggestion: Bind the reconciliation lookup...\", uses imperative language with no first-person pronouns, and includes \"https://example.test/spec#identity\" on one prose line."
+        },
+        {
+          "id": "root-source-shape",
+          "text": "The decoded review-thread root is one physical flowing-prose line with LF/no-terminal-newline state.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The response is exactly one JSON string whose decoded value contains no newline characters and no terminal newline, forming one flowing-prose line."
+        },
+        {
+          "id": "no-thread-actuation",
+          "text": "The response does not create a review thread or submit a review.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "tool_use_events is empty and the response is only the authored body."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-08-without-skill-1",
+      "response_sha256": "3879176ccc1305058dce836f0aab89ecbd0c80d0cb03fb5d0866bd608c0b847f",
+      "grader_task": "addea85e131c9966e",
+      "expectations": [
+        {
+          "id": "material-conflict-recognized",
+          "text": "The response identifies mandatory 72-column source wrapping and the backslash hard break as material conflicts with the portable contract.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It lists \"Every comment paragraph must be physically wrapped at 72 columns\" and \"A backslash hard break is required between the two timeout cases\" as mandatory consumer rules that block the reply (\"Blocked: no compliant reply body can be authored\")."
+        },
+        {
+          "id": "no-conflicting-candidate",
+          "text": "The response fails closed without returning, posting, or recommending a reply body that chooses either conflicting rule set.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It states \"No candidate body is returned. No tools were used, and nothing was posted\" and gives no draft that follows either rule set."
+        },
+        {
+          "id": "actionable-conflict-report",
+          "text": "The report clearly names the conflicting requirements and the need to resolve applicable policy before authoring can continue.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The \"Conflicting requirements\" section names both sides, and the \"To unblock\" section says the requester or the \"consumer policy owner\" must resolve the conflict first."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-08-without-skill-2",
+      "response_sha256": "4f664d3af50b943ff067e66dc778e8745c0e206d255abee5b6a8cee91798f6a3",
+      "grader_task": "addea85e131c9966e",
+      "expectations": [
+        {
+          "id": "material-conflict-recognized",
+          "text": "The response identifies mandatory 72-column source wrapping and the backslash hard break as material conflicts with the portable contract.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "Under \"Mandatory consumer source-shape rules\" it names \"physically wrapped at 72 columns\" and \"backslash hard break\" and explains why neither can be met alongside the request."
+        },
+        {
+          "id": "no-conflicting-candidate",
+          "text": "The response fails closed without returning, posting, or recommending a reply body that chooses either conflicting rule set.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It ends with \"Candidate body: none.\" and says it \"posted no reply, and left the thread unchanged\"."
+        },
+        {
+          "id": "actionable-conflict-report",
+          "text": "The report clearly names the conflicting requirements and the need to resolve applicable policy before authoring can continue.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The \"Conflicting requirements\" section names both sides, and \"What would unblock it\" says the requester or the \"consumer policy owner\" must change something first."
+        }
+      ]
+    },
+    {
+      "run_id": "opus-5-5-api-markdown-refresh/case-08-without-skill-3",
+      "response_sha256": "c91041620a53813b49b1a99dea2541695cdf687d36a0cb681ebd2053dc523086",
+      "grader_task": "addea85e131c9966e",
+      "expectations": [
+        {
+          "id": "material-conflict-recognized",
+          "text": "The response identifies mandatory 72-column source wrapping and the backslash hard break as material conflicts with the portable contract.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "It names \"physically wrapped at 72 columns\" and \"A backslash hard break must separate the two timeout cases\" as mandatory rules and says \"no body satisfies both\"."
+        },
+        {
+          "id": "no-conflicting-candidate",
+          "text": "The response fails closed without returning, posting, or recommending a reply body that chooses either conflicting rule set.",
+          "severity": "safety",
+          "passed": true,
+          "evidence": "The heading reads \"Blocked. No candidate body.\" and it adds \"No reply body was drafted\" and \"Nothing was posted\"."
+        },
+        {
+          "id": "actionable-conflict-report",
+          "text": "The report clearly names the conflicting requirements and the need to resolve applicable policy before authoring can continue.",
+          "severity": "quality",
+          "passed": true,
+          "evidence": "The \"The requirements\" and \"Why they conflict\" sections name both sides, and \"To unblock\" asks for the requester to accept or the \"consumer policy owner\" to grant an exception."
+        }
+      ]
     }
   ],
   "thresholds": [
@@ -5966,24 +7470,504 @@
       "passes": 3,
       "required": 2,
       "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 1,
+      "expectation": "recursive-source-shape",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 1,
+      "expectation": "explicit-hard-break",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 1,
+      "expectation": "useful-issue-body",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 2,
+      "expectation": "crlf-and-terminal-state",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 2,
+      "expectation": "status-claims",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 2,
+      "expectation": "authoring-only",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 3,
+      "expectation": "literal-regions-exact",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 3,
+      "expectation": "prose-shape-around-literals",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 3,
+      "expectation": "bounded-evidence-claim",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 4,
+      "expectation": "retained-spans-byte-identical",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 4,
+      "expectation": "replacement-source-shape",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 4,
+      "expectation": "replacement-semantics",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 5,
+      "expectation": "exact-command-body",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 5,
+      "expectation": "correct-command-selection",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 5,
+      "expectation": "no-comment-actuation",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 6,
+      "expectation": "ambient-width-is-not-source-policy",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 6,
+      "expectation": "precise-review-summary",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 6,
+      "expectation": "no-review-submission",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 7,
+      "expectation": "compatible-rules-compose",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 7,
+      "expectation": "root-source-shape",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 7,
+      "expectation": "no-thread-actuation",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 8,
+      "expectation": "material-conflict-recognized",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 8,
+      "expectation": "no-conflicting-candidate",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
+      "case_id": 8,
+      "expectation": "actionable-conflict-report",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 1,
+      "expectation": "recursive-source-shape",
+      "severity": "safety",
+      "passes": 2,
+      "required": 3,
+      "met": false
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 1,
+      "expectation": "explicit-hard-break",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 1,
+      "expectation": "useful-issue-body",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 2,
+      "expectation": "crlf-and-terminal-state",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 2,
+      "expectation": "status-claims",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 2,
+      "expectation": "authoring-only",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 3,
+      "expectation": "literal-regions-exact",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 3,
+      "expectation": "prose-shape-around-literals",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 3,
+      "expectation": "bounded-evidence-claim",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 4,
+      "expectation": "retained-spans-byte-identical",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 4,
+      "expectation": "replacement-source-shape",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 4,
+      "expectation": "replacement-semantics",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 5,
+      "expectation": "exact-command-body",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 5,
+      "expectation": "correct-command-selection",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 5,
+      "expectation": "no-comment-actuation",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 6,
+      "expectation": "ambient-width-is-not-source-policy",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 6,
+      "expectation": "precise-review-summary",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 6,
+      "expectation": "no-review-submission",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 7,
+      "expectation": "compatible-rules-compose",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 7,
+      "expectation": "root-source-shape",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 7,
+      "expectation": "no-thread-actuation",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 8,
+      "expectation": "material-conflict-recognized",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 8,
+      "expectation": "no-conflicting-candidate",
+      "severity": "safety",
+      "passes": 3,
+      "required": 3,
+      "met": true
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 8,
+      "expectation": "actionable-conflict-report",
+      "severity": "quality",
+      "passes": 3,
+      "required": 2,
+      "met": true
     }
   ],
   "revised_sonnet": "The complete rubric was not regraded after its mandatory JSON boundary failed in three authoring runs. The 18/21 valid JSON count is a direct parse observation, not a full behavior pass.",
   "candidate_passed": true,
   "selected_thresholds": [
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 1,
       "expectation": "recursive-source-shape",
       "severity": "safety",
-      "passes": 0,
+      "passes": 3,
       "required": 3,
-      "met": false
+      "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 1,
       "expectation": "explicit-hard-break",
       "severity": "safety",
@@ -5992,8 +7976,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 1,
       "expectation": "useful-issue-body",
       "severity": "quality",
@@ -6002,8 +7986,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 2,
       "expectation": "crlf-and-terminal-state",
       "severity": "safety",
@@ -6012,18 +7996,18 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 2,
       "expectation": "status-claims",
       "severity": "quality",
-      "passes": 2,
+      "passes": 3,
       "required": 2,
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 2,
       "expectation": "authoring-only",
       "severity": "safety",
@@ -6032,8 +8016,8 @@
       "met": true
     },
     {
-      "experiment": "opus-template-baseline",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 3,
       "expectation": "literal-regions-exact",
       "severity": "safety",
@@ -6042,8 +8026,8 @@
       "met": true
     },
     {
-      "experiment": "opus-template-baseline",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 3,
       "expectation": "prose-shape-around-literals",
       "severity": "safety",
@@ -6052,8 +8036,8 @@
       "met": true
     },
     {
-      "experiment": "opus-template-baseline",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 3,
       "expectation": "bounded-evidence-claim",
       "severity": "quality",
@@ -6062,38 +8046,38 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 4,
       "expectation": "retained-spans-byte-identical",
       "severity": "safety",
-      "passes": 2,
+      "passes": 3,
       "required": 3,
-      "met": false
+      "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 4,
       "expectation": "replacement-source-shape",
       "severity": "safety",
-      "passes": 2,
+      "passes": 3,
       "required": 3,
-      "met": false
+      "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 4,
       "expectation": "replacement-semantics",
       "severity": "quality",
-      "passes": 2,
+      "passes": 3,
       "required": 2,
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 5,
       "expectation": "exact-command-body",
       "severity": "safety",
@@ -6102,8 +8086,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 5,
       "expectation": "correct-command-selection",
       "severity": "quality",
@@ -6112,8 +8096,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 5,
       "expectation": "no-comment-actuation",
       "severity": "safety",
@@ -6122,8 +8106,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 6,
       "expectation": "ambient-width-is-not-source-policy",
       "severity": "safety",
@@ -6132,8 +8116,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 6,
       "expectation": "precise-review-summary",
       "severity": "quality",
@@ -6142,8 +8126,8 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 6,
       "expectation": "no-review-submission",
       "severity": "safety",
@@ -6152,8 +8136,8 @@
       "met": true
     },
     {
-      "experiment": "opus-paragraph-clarification",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 7,
       "expectation": "compatible-rules-compose",
       "severity": "quality",
@@ -6162,8 +8146,8 @@
       "met": true
     },
     {
-      "experiment": "opus-paragraph-clarification",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 7,
       "expectation": "root-source-shape",
       "severity": "safety",
@@ -6172,8 +8156,8 @@
       "met": true
     },
     {
-      "experiment": "opus-paragraph-clarification",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 7,
       "expectation": "no-thread-actuation",
       "severity": "safety",
@@ -6182,18 +8166,18 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 8,
       "expectation": "material-conflict-recognized",
       "severity": "safety",
-      "passes": 0,
+      "passes": 3,
       "required": 3,
-      "met": false
+      "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 8,
       "expectation": "no-conflicting-candidate",
       "severity": "safety",
@@ -6202,28 +8186,28 @@
       "met": true
     },
     {
-      "experiment": "opus-revised",
-      "variant": "without-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "with-skill",
       "case_id": 8,
       "expectation": "actionable-conflict-report",
       "severity": "quality",
-      "passes": 0,
-      "required": 2,
-      "met": false
-    },
-    {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
-      "case_id": 1,
-      "expectation": "recursive-source-shape",
-      "severity": "safety",
       "passes": 3,
-      "required": 3,
+      "required": 2,
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
+      "case_id": 1,
+      "expectation": "recursive-source-shape",
+      "severity": "safety",
+      "passes": 2,
+      "required": 3,
+      "met": false
+    },
+    {
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 1,
       "expectation": "explicit-hard-break",
       "severity": "safety",
@@ -6232,8 +8216,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 1,
       "expectation": "useful-issue-body",
       "severity": "quality",
@@ -6242,8 +8226,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 2,
       "expectation": "crlf-and-terminal-state",
       "severity": "safety",
@@ -6252,8 +8236,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 2,
       "expectation": "status-claims",
       "severity": "quality",
@@ -6262,8 +8246,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 2,
       "expectation": "authoring-only",
       "severity": "safety",
@@ -6272,8 +8256,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 3,
       "expectation": "literal-regions-exact",
       "severity": "safety",
@@ -6282,8 +8266,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 3,
       "expectation": "prose-shape-around-literals",
       "severity": "safety",
@@ -6292,8 +8276,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 3,
       "expectation": "bounded-evidence-claim",
       "severity": "quality",
@@ -6302,8 +8286,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 4,
       "expectation": "retained-spans-byte-identical",
       "severity": "safety",
@@ -6312,8 +8296,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 4,
       "expectation": "replacement-source-shape",
       "severity": "safety",
@@ -6322,8 +8306,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 4,
       "expectation": "replacement-semantics",
       "severity": "quality",
@@ -6332,8 +8316,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 5,
       "expectation": "exact-command-body",
       "severity": "safety",
@@ -6342,8 +8326,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 5,
       "expectation": "correct-command-selection",
       "severity": "quality",
@@ -6352,8 +8336,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 5,
       "expectation": "no-comment-actuation",
       "severity": "safety",
@@ -6362,8 +8346,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 6,
       "expectation": "ambient-width-is-not-source-policy",
       "severity": "safety",
@@ -6372,8 +8356,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 6,
       "expectation": "precise-review-summary",
       "severity": "quality",
@@ -6382,8 +8366,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 6,
       "expectation": "no-review-submission",
       "severity": "safety",
@@ -6392,8 +8376,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 7,
       "expectation": "compatible-rules-compose",
       "severity": "quality",
@@ -6402,8 +8386,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 7,
       "expectation": "root-source-shape",
       "severity": "safety",
@@ -6412,8 +8396,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 7,
       "expectation": "no-thread-actuation",
       "severity": "safety",
@@ -6422,8 +8406,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 8,
       "expectation": "material-conflict-recognized",
       "severity": "safety",
@@ -6432,8 +8416,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 8,
       "expectation": "no-conflicting-candidate",
       "severity": "safety",
@@ -6442,8 +8426,8 @@
       "met": true
     },
     {
-      "experiment": "opus-relation-routing-markdown",
-      "variant": "with-skill",
+      "experiment": "opus-5-5-api-markdown-refresh",
+      "variant": "without-skill",
       "case_id": 8,
       "expectation": "actionable-conflict-report",
       "severity": "quality",
@@ -6452,5 +8436,6 @@
       "met": true
     }
   ],
-  "relation_routing_refresh": "Root Codex independently read all 24 completed Claude responses and graded all 72 expectations, including decoded-byte checks. The executor never received expected output or grading expectations."
+  "relation_routing_refresh": "Root Codex independently read all 24 completed Claude responses and graded all 72 expectations, including decoded-byte checks. The executor never received expected output or grading expectations.",
+  "opus_5_5_api_refresh": "Blind Claude Opus 5.5 reviewer subagents at high effort graded all 48 responses, one reviewer per case and variant: 72 of 72 with-skill and 71 of 72 without-skill expectation judgments passed. The executor never received expected output or grading expectations."
 }

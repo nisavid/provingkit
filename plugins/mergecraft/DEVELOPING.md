@@ -386,12 +386,16 @@ failed or insufficiently isolated runs remain recorded as unqualified history.
 The Markdown writer's [experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
 retains exact requests and responses, source hashes, and runtime observations;
 its [grading](skills/writing-github-issue-and-pr-markdown/evals/grading.json)
-records independent judgments and selected repetitions. The selected runs
-pass all 72 expectations across eight cases and three isolated, tools-denied
-runs per case with Claude Code 2.1.273 and `claude-opus-5` at high effort,
-using case 5's earlier fixture. The validator pins `claude-opus-5-5` at high
-effort for the behavior executor. The retained runs are pending replacement at
-that pin. Unchanged baseline inputs reuse their retained controls. Native loading and
+records independent judgments and selected repetitions. The selected runs use
+`claude-opus-5-5` at high effort, the validator's pin, with three runs per case
+for each of eight cases with and without the skill. Each run is one Messages
+API request with adaptive thinking and no tools. The API has no session init
+event, so each run's init record is built from the request configuration, and
+the response's model field records the served model. Blind Claude Opus 5.5
+reviewer subagents at high effort graded each case and variant. With the skill,
+all 72 expectations pass. Without it, 71 of 72 pass: case 1's recursive source
+shape held in two of three runs. Earlier Claude Code 2.1.273 runs with
+`claude-opus-5` remain recorded history. Native loading and
 11-trigger observations from the earlier source remain historical evidence,
 not a current-source discovery claim. Failed and superseded executions remain
 recorded. These are unsigned development observations for the tested
