@@ -126,6 +126,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         self.retirement_ledger = self.repo / RETIREMENT_LEDGER
         self.restore_retained_evidence_inputs()
         self.construct_relation_evidence()
+        self.construct_markdown_evidence()
         VALIDATE_MERGECRAFT.write_content_lock(self.repo, self.plugin)
 
     def tearDown(self) -> None:
@@ -181,6 +182,25 @@ class ValidateMergecraftTests(unittest.TestCase):
                 continue
             model = models[group]
             self.set_relation_executor(run, model)
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+
+    def construct_markdown_evidence(self, model: str = "claude-opus-5-5") -> None:
+        # Bind the selected writer runs to one executor without depending on the
+        # checked-in pin.
+        folder = self.repo / MARKDOWN_EVIDENCE
+        selected = {
+            (row["experiment"], row["variant"], row["case_id"])
+            for row in json.loads((folder / "grading.json").read_bytes())[
+                "selected_thresholds"
+            ]
+        }
+        path = folder / "experiment.json"
+        experiment = json.loads(path.read_bytes())
+        for run in experiment["behavior_runs"]:
+            group = (run["id"].split("/")[0], run["variant"], run["case_id"])
+            if run["variant"] == "with-skill" and group in selected:
+                run["model_requested"] = run["init"]["model"] = model
+                run["assistant_models"] = [model]
         path.write_text(json.dumps(experiment), encoding="utf-8")
 
     def set_relation_executor(self, run: dict, model: str) -> None:
@@ -744,6 +764,30 @@ class ValidateMergecraftTests(unittest.TestCase):
             "trigger executor claude-opus-5 -> claude-opus-5-5", result.stdout
         )
         self.assert_rejected("actual executor identity")
+
+    def test_bound_markdown_evidence_is_pending_only_at_source_stage(self) -> None:
+        self.construct_markdown_evidence("claude-opus-5")
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
+
+        result = self.run_validator("--source-stage", "--write-content-lock")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "writing-github-issue-and-pr-markdown release-pending: "
+            "behavior executor claude-opus-5 -> claude-opus-5-5",
+            result.stdout,
+        )
+        self.assert_rejected("Markdown authoring executor identity drift")
+
+    def test_markdown_previous_executor_needs_a_pending_record(self) -> None:
+        self.construct_markdown_evidence("claude-opus-5")
+        self.assert_rejected(
+            "Markdown authoring executor identity drift", "--source-stage"
+        )
+
+    def test_pending_markdown_accepts_no_other_executor(self) -> None:
+        self.construct_markdown_evidence("claude-sonnet-5-5")
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
+        self.assert_pending_rejected("Markdown authoring executor identity drift")
 
     def write_pending_evidence(
         self,
@@ -1922,7 +1966,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
         case["expectations"][0]["text"] = "A revised grading criterion."
         manifest.write_text(json.dumps(corpus), encoding="utf-8")
-        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5", retained)
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5", retained)
 
         result = self.run_validator("--source-stage", "--write-content-lock")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1932,7 +1976,7 @@ class ValidateMergecraftTests(unittest.TestCase):
 
         case["expectations"].pop()
         manifest.write_text(json.dumps(corpus), encoding="utf-8")
-        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5", retained)
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5", retained)
         self.assert_pending_rejected("Markdown authoring eval expectation count drift")
         self.assert_rejected("Markdown authoring eval expectation count drift")
 
@@ -1944,8 +1988,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         ).hexdigest()
         path = self.repo / suite / "experiment.json"
         path.write_text(json.dumps(experiment), encoding="utf-8")
-        model = "claude-opus-5" if suite == MARKDOWN_EVIDENCE else "claude-opus-5-5"
-        return self.write_pending_evidence(suite, model, {relative: content})
+        return self.write_pending_evidence(suite, "claude-opus-5-5", {relative: content})
 
     def test_pending_relations_cannot_rebind_an_empty_retained_rubric(self) -> None:
         folder = self.repo / RELATION_EVIDENCE
@@ -2056,7 +2099,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         coverage["cases"][0]["fields"] = [[]]
         pending = self.write_pending_evidence(
             MARKDOWN_EVIDENCE,
-            "claude-opus-5",
+            "claude-opus-5-5",
             {"evals/coverage.json": json.dumps(coverage)},
         )
         self.assert_pending_rejected(
@@ -2624,7 +2667,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         old_skill = skill.read_text()
         skill.write_text(old_skill + "\nAdditional instruction.\n")
         self.write_pending_evidence(
-            MARKDOWN_EVIDENCE, "claude-opus-5", {"SKILL.md": old_skill}
+            MARKDOWN_EVIDENCE, "claude-opus-5-5", {"SKILL.md": old_skill}
         )
         self.assert_pending_rejected("Markdown authoring candidate did not pass")
 

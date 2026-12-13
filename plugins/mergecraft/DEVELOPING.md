@@ -386,10 +386,12 @@ failed or insufficiently isolated runs remain recorded as unqualified history.
 The Markdown writer's [experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
 retains exact requests and responses, source hashes, and runtime observations;
 its [grading](skills/writing-github-issue-and-pr-markdown/evals/grading.json)
-records independent judgments and selected repetitions. The current source
-passes all 72 expectations across eight cases and three isolated, tools-denied
-runs per case with Claude Code 2.1.273 and `claude-opus-5` at high effort.
-Unchanged baseline inputs reuse their retained controls. Native loading and
+records independent judgments and selected repetitions. The selected runs
+pass all 72 expectations across eight cases and three isolated, tools-denied
+runs per case with Claude Code 2.1.273 and `claude-opus-5` at high effort,
+using case 5's earlier fixture. The validator pins `claude-opus-5-5` at high
+effort for the behavior executor. The retained runs are pending replacement at
+that pin. Unchanged baseline inputs reuse their retained controls. Native loading and
 11-trigger observations from the earlier source remain historical evidence,
 not a current-source discovery claim. Failed and superseded executions remain
 recorded. These are unsigned development observations for the tested
