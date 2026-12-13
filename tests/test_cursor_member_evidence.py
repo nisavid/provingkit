@@ -1573,6 +1573,27 @@ class ShadowingTests(unittest.TestCase):
             {"workspace": str(self.workspace), "file": ".claude/settings.json",
              "error": "ValueError"}])
 
+    def test_json_nested_more_than_256_levels_makes_its_file_unreadable(self):
+        # The parser takes 2000 levels, but Python 3.12 cannot write them out, so
+        # without the limit the whole scan would be refused there.
+        def settings(levels):
+            """An object whose enabledPlugins makes the file nest levels deep."""
+            return '{"enabledPlugins": ' + "[" * (levels - 1) + "]" * (levels - 1) + "}"
+
+        deep, edge = self.root / "deep", self.root / "edge"
+        write(deep / ".claude/settings.json", settings(2000))
+        write(deep / ".claude/settings.local.json", settings(257))
+        write(edge / ".claude/settings.json", settings(256))
+
+        observed = self.shadowing(workspaces=[deep, edge])
+
+        self.assertEqual(observed["workspace_claude_settings"], [
+            {"workspace": str(deep), "file": ".claude/settings.json", "error": "ValueError"},
+            {"workspace": str(deep), "file": ".claude/settings.local.json",
+             "error": "ValueError"},
+            {"workspace": str(edge), "file": ".claude/settings.json",
+             "enabledPlugins": json.loads(settings(256))["enabledPlugins"]}])
+
     @unittest.skipIf(os.geteuid() == 0, "root searches folders whatever their mode")
     def test_a_link_whose_target_cannot_be_read_is_recorded_as_unreadable(self):
         # A folder that can be listed but not searched shows its links' names but not
@@ -1806,6 +1827,24 @@ class InstalledMemberTests(unittest.TestCase):
             {"path": "skills/", "installed_mode": installed_mode,
              "candidate_mode": candidate_mode}])
 
+    def test_a_folder_whose_files_all_match_can_differ_only_in_mode_and_the_notes_say_why(self):
+        # As an installer that drops the exec bit would leave it.
+        self.install_copy()
+        (self.installed / RUN).chmod(0o644)
+
+        observed = self.check(expect=3)
+
+        entries = observed["entries"]
+        for key in ("changed", "missing", "extra", "kind_changed"):
+            self.assertEqual(entries[key], [], key)
+        self.assertEqual(entries["mode_changed"], [
+            {"path": RUN, "installed_mode": "0644", "candidate_mode": "0755"}])
+        notes = " ".join(observed["notes"])
+        for phrase in ("The installer, not the record, sets an installed folder's modes",
+                       "how the Claude marketplace sets them has not been observed",
+                       "a folder whose files all match can still differ in mode_changed"):
+            self.assertIn(phrase, notes)
+
     def test_the_member_folders_own_mode_is_reported_beside_the_comparison(self):
         self.install_copy()
         candidate_mode = f"{stat.S_IMODE(self.source.stat().st_mode):04o}"
@@ -2010,13 +2049,12 @@ class ProjectionInstallTests(unittest.TestCase):
                          ("different", "unknown"))
         entries = observed["entries"]
         missing = [item["path"] for item in entries["missing"]]
-        # The Cursor projection leaves out each Skill's agents/openai.yaml, and with
-        # it any agents/ folder that holds nothing else.
+        extra = [item["path"] for item in entries["extra"]]
+        # Entries only one projection holds are missing or extra, such as each Skill's
+        # agents/openai.yaml, which the Cursor projection leaves out.
         self.assertEqual(missing, sorted(tree(agent) - tree(installed)))
-        self.assertTrue(missing)
-        for path in missing:
-            self.assertRegex(path, r"^skills/[^/]+/agents/(openai\.yaml)?$")
-        self.assertEqual(entries["extra"], [])
+        self.assertEqual(extra, sorted(tree(installed) - tree(agent)))
+        self.assertTrue(missing or extra)
         # Files present in both are still compared, and match.
         self.assertEqual((entries["changed"], entries["mode_changed"]), ([], []))
         self.assertEqual(entries["matching"], len(tree(agent) & tree(installed)) + 1)

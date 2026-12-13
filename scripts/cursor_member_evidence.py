@@ -266,19 +266,42 @@ def no_constant(name):
     raise ValueError(f"not a JSON value: {name}")
 
 
+JSON_DEPTH_LIMIT = 256
+
+
+def nests_too_deeply(value):
+    """Whether value's arrays and objects nest more than JSON_DEPTH_LIMIT levels deep.
+
+    The walk keeps its own stack, so a deep value cannot exhaust Python's.
+    """
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            if depth > JSON_DEPTH_LIMIT:
+                return True
+            children = item.values() if isinstance(item, dict) else item
+            stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def read_json(path):
     """A regular file's JSON value; OSError or ValueError when it is not one.
 
     NaN and Infinity are not JSON, and a number with a fraction or exponent too
     large for a float would read as an infinity, so a file holding any of them is
-    unreadable rather than a source of output that is not JSON. So is a value
-    nested too deeply for the parser.
+    unreadable rather than a source of output that is not JSON. So is a value whose
+    arrays and objects nest more than 256 levels deep, a limit set well below the
+    depth at which the parser or the output can fail.
     """
     text = read_regular(path).decode("utf-8")
     try:
-        return json.loads(text, parse_constant=no_constant, parse_float=finite_number)
+        value = json.loads(text, parse_constant=no_constant, parse_float=finite_number)
     except RecursionError as error:
         raise ValueError("JSON nested too deeply") from error
+    if nests_too_deeply(value):
+        raise ValueError("JSON nested too deeply")
+    return value
 
 
 def walk_tree(top):
@@ -1168,6 +1191,9 @@ INSTALLED_NOTES = (
     "Agent Plugins or Claude target, and equal is true only when the folder holds that "
     "ZIP's files with their modes. The check is meant for folders installed from that ZIP "
     "or, with the Claude ZIP's record, from the Claude marketplace.",
+    "The installer, not the record, sets an installed folder's modes, and how the Claude "
+    "marketplace sets them has not been observed, so a folder whose files all match can "
+    "still differ in mode_changed.",
     "A folder that holds .cursor-plugin/ is taken as installed from the Cursor "
     "projection, the one projection that adds that folder. Neither ZIP holds it, so such a "
     "folder could never equal the record, and it is not graded: verdict says so, equal "
