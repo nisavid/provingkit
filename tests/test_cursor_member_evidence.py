@@ -17,6 +17,7 @@ call (``{"readToolCall": {"args": {"path": ...}, "result": ...}}``); and a
 written, so field shapes beyond what the bundle shows remain unproved.
 """
 
+import errno
 import hashlib
 import json
 import os
@@ -30,8 +31,17 @@ import unittest
 import unittest.mock
 
 
-CLI = Path(__file__).resolve().parent.parent / "scripts" / "cursor_member_evidence.py"
+REPOSITORY = Path(__file__).resolve().parent.parent
+CLI = REPOSITORY / "scripts" / "cursor_member_evidence.py"
+PROJECTOR = REPOSITORY / "scripts" / "build_release_artifacts.py"
 GIT = shutil.which("git")
+EACCES = os.strerror(errno.EACCES)
+ENOENT = os.strerror(errno.ENOENT)
+NOT_GRADED = "not graded: install route not supported"
+# What check-shadowing records of git rev-parse: a repository found, or git's fatal
+# "not a git repository" status.
+GIT_FOUND_REPOSITORY = {"exit_status": 0, "error": None}
+GIT_FOUND_NO_REPOSITORY = {"exit_status": 128, "error": None}
 SESSION = "11111111-2222-4333-8444-555555555555"
 SKILL = "configuring-repositories"
 SKILL_BODY = "---\nname: configuring-repositories\ndescription: Configure.\n---\n\n# Body\n"
@@ -89,7 +99,8 @@ def make_member(root, *, version="0.1.0-alpha.1", skill_body=SKILL_BODY,
     return root
 
 
-def derivative(folder, member_dir, *, member="mergecraft", version="0.1.0-alpha.1"):
+def derivative(folder, member_dir, *, member="mergecraft", version="0.1.0-alpha.1",
+               target="agent-plugins"):
     """A DERIVATIVE.json in member_zip.py's shape, describing member_dir's tree."""
     entries = []
     for path in sorted(member_dir.rglob("*")):
@@ -103,7 +114,7 @@ def derivative(folder, member_dir, *, member="mergecraft", version="0.1.0-alpha.
                         "mode": f"{stat.S_IMODE(status.st_mode):04o}", "bytes": len(data),
                         "sha256": None if directory else sha(data)})
     entries.sort(key=lambda entry: entry["path"].rstrip("/"))
-    record = {"schema": "provingkit-member-zip-derivative-v1", "target": "agent-plugins",
+    record = {"schema": "provingkit-member-zip-derivative-v1", "target": target,
               "member": member, "identity": {"version": version},
               "member_root": {"path": f"plugins/{member}",
                               "mode": f"{stat.S_IMODE(member_dir.stat().st_mode):04o}"},
@@ -392,6 +403,9 @@ class StreamReaderTests(unittest.TestCase):
                             for note in observed["notes"]), observed["notes"])
         self.assertTrue(any("SKILL.md" in item for item in observed["open_items"]),
                         observed["open_items"])
+        # What the notes say of Cursor names the build it was read from.
+        self.assertTrue(any("Cursor Agent CLI 2026.12.02-5c6ebdc" in note
+                            for note in observed["notes"]), observed["notes"])
 
     def test_relative_read_paths_resolve_against_the_start_directory(self):
         path = transcript(self.root / "run.jsonl", init(self.installed),
@@ -434,8 +448,29 @@ class StreamReaderTests(unittest.TestCase):
         note = next((note for note in observed["notes"] if "Only read-tool calls" in note), None)
         self.assertIsNotNone(note, observed["notes"])
         for phrase in ("shell_commands", "path_evidence", "tool_inventory", "names none",
-                       "files_not_read_by_read_tool", "read_from_installed"):
+                       "files_not_read_by_read_tool", "read_from_installed",
+                       "listed in symlinks, special, and unreadable"):
             self.assertIn(phrase, note)
+
+    def test_lists_the_installed_skills_links_special_and_unreadable_entries(self):
+        references = self.skill_dir / "references"
+        (references / "link.md").symlink_to("rulesets.md")
+        os.mkfifo(references / "pipe")
+        write(references / "locked.md", "locked\n", mode=0)
+        path = transcript(self.root / "run.jsonl", init(self.workspace),
+                          read(self.skill_dir / "SKILL.md", "c1", content=SKILL_BODY), result())
+
+        observed = self.read_stream(path)
+
+        loaded = observed["installed_skill"]
+        self.assertEqual(loaded["symlinks"], ["references/link.md"])
+        self.assertEqual(loaded["special"], ["references/pipe"])
+        if os.geteuid() == 0:  # root reads files whatever their mode
+            self.assertEqual(loaded["unreadable"], [])
+        else:
+            self.assertEqual(loaded["unreadable"],
+                             [{"path": "references/locked.md", "error": EACCES}])
+            self.assertEqual(loaded["files_not_read_by_read_tool"], ["references/rulesets.md"])
 
     def test_a_run_without_a_result_is_incomplete(self):
         path = transcript(self.root / "run.jsonl", init(self.workspace),
@@ -525,6 +560,13 @@ class StreamReaderTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 2, completed.stdout)
         self.assertIn("--client", completed.stderr)
+        self.assertEqual(completed.stdout, "")
+        # The description --help prints names every exit status.
+        described = " ".join(run("--help").stdout.split())
+        for status in ("0 when the observation was made", "3 when ``check-installed`` finds",
+                       "4 when ``check-installed`` does not grade", "1 when an input is refused",
+                       "2 when the command line is malformed"):
+            self.assertIn(status, described)
 
     def test_reports_linked_parent_folders_of_the_installed_root(self):
         link = self.root / "linked-home"
@@ -1244,7 +1286,8 @@ class ShadowingTests(unittest.TestCase):
         observed = self.shadowing(workspaces=[self.workspace, other])
 
         self.assertEqual(observed["deeper_search"], [
-            {"workspace": str(workspace), "runs": True} for workspace in (self.workspace, other)])
+            {"workspace": str(workspace), "runs": True, "git": GIT_FOUND_REPOSITORY}
+            for workspace in (self.workspace, other)])
         copy = self.copy_for(observed, expected[0] / SKILL)
         self.assertEqual((copy["family"], copy["scope"], copy["kind"]),
                          (".cursor/rules", "workspace", "standalone-skill"))
@@ -1267,7 +1310,8 @@ class ShadowingTests(unittest.TestCase):
             observed = self.shadowing()
 
         self.assertEqual(observed["deeper_search"],
-                         [{"workspace": str(self.workspace), "runs": False}])
+                         [{"workspace": str(self.workspace), "runs": False,
+                           "git": GIT_FOUND_NO_REPOSITORY}])
         copy = self.copy_for(observed, stale)
         self.assertEqual((copy["family"], copy["kind"]), (".cursor/plugins", "plugin-skill"))
         self.assertEqual(self.roots_of(copy), [(str(stale), str(plugins)),
@@ -1277,7 +1321,8 @@ class ShadowingTests(unittest.TestCase):
         observed = self.shadowing()
 
         self.assertEqual(observed["deeper_search"],
-                         [{"workspace": str(self.workspace), "runs": True}])
+                         [{"workspace": str(self.workspace), "runs": True,
+                           "git": GIT_FOUND_REPOSITORY}])
         copy = self.copy_for(observed, linked)
         self.assertEqual((copy["family"], copy["kind"]), (".claude/skills", "standalone-skill"))
         self.assertEqual(self.roots_of(copy), [(str(linked), str(linked.parent)),
@@ -1291,8 +1336,18 @@ class ShadowingTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"PATH": str(no_git)}):
             observed = self.shadowing()
 
-        self.assertEqual(observed["deeper_search"],
-                         [{"workspace": str(self.workspace), "runs": False}])
+        self.assertEqual(observed["deeper_search"], [
+            {"workspace": str(self.workspace), "runs": False,
+             "git": {"exit_status": None, "error": f"{ENOENT}: git"}}])
+
+    def test_a_missing_workspace_is_named_as_why_git_could_not_run(self):
+        missing = self.root / "no-such-workspace"
+
+        observed = self.shadowing(workspaces=[missing])
+
+        self.assertEqual(observed["deeper_search"], [
+            {"workspace": str(missing), "runs": False,
+             "git": {"exit_status": None, "error": f"{ENOENT}: {missing}"}}])
 
     def test_cursor_does_not_search_the_home_folder_below_its_root(self):
         self.git_init(self.home)
@@ -1306,7 +1361,8 @@ class ShadowingTests(unittest.TestCase):
 
         observed = self.shadowing(workspaces=[self.home])
 
-        self.assertEqual(observed["deeper_search"], [{"workspace": str(self.home), "runs": False}])
+        self.assertEqual(observed["deeper_search"],
+                         [{"workspace": str(self.home), "runs": False, "git": None}])
         self.assert_each_path_listed_once(observed)
         copy = self.copy_for(observed, stale)
         self.assertEqual(copy["family"], ".cursor/plugins")
@@ -1506,6 +1562,44 @@ class ShadowingTests(unittest.TestCase):
                          {"file": ".claude-plugin/plugin.json", "error": "unreadable manifest"})
         self.assertIsNone(observed["cursor_settings_enabled_plugins"])
 
+    def test_json_nested_too_deeply_makes_its_file_unreadable_not_the_scan(self):
+        nested = "[" * 200000 + "]" * 200000
+        write(self.home / ".cursor/plugins/other/plugin.json", nested)
+        write(self.workspace / ".claude/settings.json", nested)
+
+        observed = self.shadowing()
+
+        self.assertEqual(observed["workspace_claude_settings"], [
+            {"workspace": str(self.workspace), "file": ".claude/settings.json",
+             "error": "ValueError"}])
+
+    @unittest.skipIf(os.geteuid() == 0, "root searches folders whatever their mode")
+    def test_a_link_whose_target_cannot_be_read_is_recorded_as_unreadable(self):
+        # A folder that can be listed but not searched shows its links' names but not
+        # their targets. The installed member moves out of the folder that is locked.
+        local = self.home / ".cursor/plugins/local"
+        shutil.rmtree(self.installed)
+        self.installed = make_member(self.root / "installed/mergecraft")
+        locked = self.home / ".cursor/skills/locked"
+        locked.mkdir(parents=True)
+        (locked / "alink").symlink_to("/nonexistent-target")
+        (local / "linked").symlink_to(self.root / "elsewhere")
+        for folder in (locked, local):
+            folder.chmod(0o644)
+        try:
+            observed = self.shadowing()
+        finally:
+            for folder in (locked, local):
+                folder.chmod(0o755)
+
+        for link in (locked / "alink", local / "linked"):
+            self.assertIn({"path": str(link), "error": EACCES}, observed["unreadable"])
+            self.assertIn({"link": str(link), "target": None, "resolved": None,
+                           "outside_root": None, "followed": False}, observed["symlinks"])
+        self.assertEqual(
+            [(record["name"], record["symlink_target"], record["target_outside_local"])
+             for record in observed["local_plugins"]], [("linked", None, None)])
+
     def test_never_waits_on_a_fifo(self):
         fifos = self.root / "fifos"
         fifos.mkdir()
@@ -1565,12 +1659,28 @@ class ShadowingTests(unittest.TestCase):
         self.assertEqual(snapshot(), before)
 
 
+RUN = f"skills/{SKILL}/scripts/run.py"
+OPENAI = f"skills/{SKILL}/agents/openai.yaml"
+# The member root and the 12 entries of the Agent Plugins member ZIP that
+# InstalledMemberTests' candidate stands for.
+CANDIDATE_ENTRIES = 13
+
+
+def make_agent_plugins_member(root, **options):
+    """A member laid out as member_zip.py's Agent Plugins ZIP holds it: a root
+    plugin.json, a Skill's agents/openai.yaml, scripts inside a Skill, and no
+    .cursor-plugin/."""
+    make_member(root, manifests=("plugin.json",), **options)
+    write(root / OPENAI, "interface:\n  display_name: Configuring repositories\n")
+    write(root / RUN, "print('x')\n", mode=0o755)
+    return root
+
+
 class InstalledMemberTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
-        self.source = make_member(self.root / "candidate/plugins/mergecraft")
-        write(self.source / "scripts/run.py", "print('x')\n", mode=0o755)
+        self.source = make_agent_plugins_member(self.root / "candidate/plugins/mergecraft")
         self.record = derivative(self.root / "derivative", self.source)
         self.installed = self.root / "home/.cursor/plugins/local/mergecraft"
 
@@ -1594,8 +1704,11 @@ class InstalledMemberTests(unittest.TestCase):
         observed = self.check(expect=0)
 
         self.assertTrue(observed["equal"])
+        self.assertEqual(observed["verdict"], "equal")
+        # Matching files say nothing of the route that installed them.
+        self.assertEqual(observed["install_route"], "unknown")
         self.assertEqual(observed["contract"], "cursor-member-installed-v1")
-        self.assertEqual(observed["entries"]["matching"], 12)
+        self.assertEqual(observed["entries"]["matching"], CANDIDATE_ENTRIES)
         for key in ("changed", "missing", "extra", "mode_changed", "kind_changed",
                     "symlinks", "special", "unreadable"):
             self.assertEqual(observed["entries"][key], [], key)
@@ -1604,21 +1717,31 @@ class InstalledMemberTests(unittest.TestCase):
             "schema": "provingkit-member-zip-derivative-v1", "target": "agent-plugins",
             "member": "mergecraft", "version": "0.1.0-alpha.1",
             "zip_name": "provingkit-mergecraft-0.1.0-alpha.1.zip", "zip_sha256": "ab" * 32,
-            "entries": 12})
+            "entries": CANDIDATE_ENTRIES})
         self.assertEqual(observed["installed"]["manifest"],
-                         {"file": ".cursor-plugin/plugin.json", "name": "mergecraft",
+                         {"file": "plugin.json", "name": "mergecraft",
                           "version": "0.1.0-alpha.1"})
+        notes = " ".join(observed["notes"])
+        for phrase in ("Agent Plugins or Claude target", "holds that ZIP's files with their modes",
+                       "not graded", "install_route is unknown",
+                       "Files present in both the folder and the record are compared",
+                       "compare candidate.record_sha256", "member_zip.py derive",
+                       "member_zip.py verify"):
+            self.assertIn(phrase, notes)
 
     def test_reports_changed_missing_and_extra_files(self):
         self.install_copy()
         (self.installed / "skills" / SKILL / "SKILL.md").write_text("stale\n")
         (self.installed / "skills" / SKILL / "references/rulesets.md").unlink()
-        write(self.installed / "skills" / SKILL / "agents/openai.yaml", "x: 1\n")
+        write(self.installed / "skills" / SKILL / "notes/extra.md", "x: 1\n")
 
         observed = self.check(expect=3)
 
         entries = observed["entries"]
         self.assertFalse(observed["equal"])
+        self.assertEqual(observed["verdict"], "different")
+        # Without .cursor-plugin/ the check does not guess which route installed it.
+        self.assertEqual(observed["install_route"], "unknown")
         self.assertEqual(entries["changed"], [{
             "path": f"skills/{SKILL}/SKILL.md", "installed_sha256": sha("stale\n"),
             "candidate_sha256": sha(SKILL_BODY)}])
@@ -1626,18 +1749,31 @@ class InstalledMemberTests(unittest.TestCase):
                                                "kind": "file",
                                                "candidate_sha256": sha(REFERENCE_BODY)}])
         self.assertEqual(entries["extra"], [
-            {"path": f"skills/{SKILL}/agents/", "kind": "directory", "installed_sha256": None},
-            {"path": f"skills/{SKILL}/agents/openai.yaml", "kind": "file",
+            {"path": f"skills/{SKILL}/notes/", "kind": "directory", "installed_sha256": None},
+            {"path": f"skills/{SKILL}/notes/extra.md", "kind": "file",
              "installed_sha256": sha("x: 1\n")}])
+
+    def test_a_folder_that_holds_the_cursor_projection_marker_is_not_graded(self):
+        # Every other entry matches; .cursor-plugin/ alone marks the Cursor projection.
+        self.install_copy()
+        write(self.installed / ".cursor-plugin/plugin.json",
+              json.dumps({"name": "mergecraft", "version": "0.1.0-alpha.1"}))
+
+        observed = self.check(expect=4)
+
+        self.assertEqual(observed["verdict"], NOT_GRADED)
+        self.assertEqual(observed["install_route"], "cursor-projection")
+        self.assertIsNone(observed["equal"])
+        self.assertIsNone(observed["entries"])
 
     def test_a_lost_exec_bit_a_setuid_bit_and_an_extra_empty_folder_are_each_detected(self):
         cases = {
-            "lost exec bit": (lambda: (self.installed / "scripts/run.py").chmod(0o644),
-                              "mode_changed", {"path": "scripts/run.py",
+            "lost exec bit": (lambda: (self.installed / RUN).chmod(0o644),
+                              "mode_changed", {"path": RUN,
                                                "installed_mode": "0644",
                                                "candidate_mode": "0755"}),
-            "setuid bit": (lambda: (self.installed / "scripts/run.py").chmod(0o4755),
-                           "mode_changed", {"path": "scripts/run.py",
+            "setuid bit": (lambda: (self.installed / RUN).chmod(0o4755),
+                           "mode_changed", {"path": RUN,
                                             "installed_mode": "4755",
                                             "candidate_mode": "0755"}),
             "extra empty folder": (lambda: (self.installed / "skills/empty").mkdir(),
@@ -1654,7 +1790,8 @@ class InstalledMemberTests(unittest.TestCase):
                 observed = self.check(expect=3)
 
                 self.assertEqual(observed["entries"][key], [expected])
-                self.assertEqual(observed["entries"]["matching"], 12 if key == "extra" else 11)
+                self.assertEqual(observed["entries"]["matching"],
+                                 CANDIDATE_ENTRIES if key == "extra" else CANDIDATE_ENTRIES - 1)
 
     def test_a_changed_folder_mode_is_detected(self):
         self.install_copy()
@@ -1679,7 +1816,7 @@ class InstalledMemberTests(unittest.TestCase):
 
         self.assertTrue(observed["equal"])
         self.assertEqual(observed["entries"]["mode_changed"], [])
-        self.assertEqual(observed["entries"]["matching"], 12)
+        self.assertEqual(observed["entries"]["matching"], CANDIDATE_ENTRIES)
         self.assertEqual(observed["root_mode"],
                          {"installed": installed_mode, "candidate": candidate_mode})
 
@@ -1702,6 +1839,7 @@ class InstalledMemberTests(unittest.TestCase):
         self.assertIsNotNone(note, seen["notes"])
         self.assertIn("does not change between the two runs", note)
         self.assertIn("skill_reads", note)
+        self.assertIn("does not grade one installed from the Cursor projection", note)
         self.assertNotIn("binds that copy", note)
         self.assertEqual(observed["entries"]["changed"], [{
             "path": f"skills/{SKILL}/SKILL.md", "installed_sha256": sha(stale),
@@ -1709,16 +1847,15 @@ class InstalledMemberTests(unittest.TestCase):
 
     def test_a_different_candidate_version_does_not_match(self):
         self.install_copy()
-        other = make_member(self.root / "other/mergecraft", version="0.1.0-alpha.2",
-                            skill_body=SKILL_BODY + "new\n")
-        write(other / "scripts/run.py", "print('x')\n", mode=0o755)
+        other = make_agent_plugins_member(self.root / "other/mergecraft", version="0.1.0-alpha.2",
+                                          skill_body=SKILL_BODY + "new\n")
         record = derivative(self.root / "other-derivative", other, version="0.1.0-alpha.2")
 
         observed = self.check(expect=3, record=record)
 
         self.assertEqual(observed["candidate"]["version"], "0.1.0-alpha.2")
         self.assertEqual([item["path"] for item in observed["entries"]["changed"]],
-                         [".cursor-plugin/plugin.json", f"skills/{SKILL}/SKILL.md"])
+                         ["plugin.json", f"skills/{SKILL}/SKILL.md"])
 
     def test_reports_symlinks_in_the_installed_folder_without_following_them(self):
         self.install_copy()
@@ -1738,12 +1875,12 @@ class InstalledMemberTests(unittest.TestCase):
     def test_an_installed_path_that_is_absent_a_file_or_a_link_is_reported(self):
         observed = self.check(expect=3)
         self.assertEqual(observed["installed"]["kind"], "absent")
-        self.assertEqual(len(observed["entries"]["missing"]), 12)
+        self.assertEqual(len(observed["entries"]["missing"]), CANDIDATE_ENTRIES)
 
         write(self.installed, "not a folder\n")
         observed = self.check(expect=3)
         self.assertEqual(observed["installed"]["kind"], "file")
-        self.assertEqual(len(observed["entries"]["missing"]), 12)
+        self.assertEqual(len(observed["entries"]["missing"]), CANDIDATE_ENTRIES)
 
         self.installed.unlink()
         self.installed.symlink_to(self.source)
@@ -1754,7 +1891,7 @@ class InstalledMemberTests(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, "root reads files whatever their mode")
     def test_unreadable_installed_entries_are_differences_not_refusals(self):
         for label, target, recorded in (
-                ("file", "scripts/run.py", "scripts/run.py"),
+                ("file", RUN, RUN),
                 ("folder", f"skills/{SKILL}/references", f"skills/{SKILL}/references/"),
                 ("member folder", ".", "./")):
             with self.subTest(label):
@@ -1792,6 +1929,97 @@ class InstalledMemberTests(unittest.TestCase):
 
                 self.assertEqual(completed.returncode, 1, completed.stdout)
                 self.assertEqual(json.loads(completed.stdout)["status"], "rejected")
+
+
+def tree(folder):
+    """Every entry under folder as check-installed names it: folders end in "/"."""
+    return {path.relative_to(folder).as_posix() + ("/" if path.is_dir() else "")
+            for path in folder.rglob("*")}
+
+
+class ProjectionInstallTests(unittest.TestCase):
+    """check-installed against one member as the release projector lays it out for
+    each target, with records in member_zip.py's shape for the two ZIP targets."""
+
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.root = Path(directory.name)
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in ("GIT_DIR", "GIT_WORK_TREE")}
+        cls.members = {}
+        for target in ("agent-plugins", "claude", "cursor"):
+            output = cls.root / f"projection-{target}"
+            completed = subprocess.run(
+                [sys.executable, "-B", str(PROJECTOR), "--source", str(REPOSITORY),
+                 "--output", str(output), "--target", target, "--slate", "mergecraft"],
+                env=environment, capture_output=True, text=True, check=False, timeout=300)
+            if completed.returncode != 0:
+                raise AssertionError(f"projecting {target} failed:\n{completed.stderr}")
+            cls.members[target] = output / "plugins/mergecraft"
+        cls.records = {target: derivative(cls.root / f"record-{target}", cls.members[target],
+                                          target=target)
+                       for target in ("agent-plugins", "claude")}
+
+    def install(self, target):
+        installed = Path(tempfile.mkdtemp(dir=self.root)) / "mergecraft"
+        shutil.copytree(self.members[target], installed)
+        return installed
+
+    def check(self, installed, target, expect):
+        return observe("check-installed", "--installed", str(installed),
+                       "--candidate", str(self.records[target]), expect=expect)
+
+    def test_only_the_cursor_projection_holds_the_marker(self):
+        agent = self.members["agent-plugins"]
+        self.assertTrue((agent / "plugin.json").is_file())
+        self.assertTrue(list(agent.glob("skills/*/agents/openai.yaml")))
+        for target in ("agent-plugins", "claude"):
+            self.assertFalse((self.members[target] / ".cursor-plugin").exists(), target)
+        self.assertTrue((self.members["cursor"] / ".cursor-plugin").is_dir())
+
+    def test_a_folder_installed_from_a_zip_targets_projection_can_equal_its_record(self):
+        for target in ("agent-plugins", "claude"):
+            with self.subTest(target):
+                observed = self.check(self.install(target), target, expect=0)
+
+                self.assertEqual((observed["verdict"], observed["install_route"]),
+                                 ("equal", "unknown"))
+                self.assertEqual(observed["candidate"]["target"], target)
+
+    def test_a_folder_installed_from_the_cursor_projection_is_not_graded(self):
+        installed = self.install("cursor")
+        for target in ("agent-plugins", "claude"):
+            with self.subTest(target):
+                observed = self.check(installed, target, expect=4)
+
+                self.assertEqual(observed["verdict"], NOT_GRADED)
+                self.assertEqual(observed["install_route"], "cursor-projection")
+                self.assertIsNone(observed["equal"])
+                self.assertIsNone(observed["entries"])
+
+    def test_without_its_marker_a_cursor_projection_differs_and_its_route_is_unknown(self):
+        installed = self.install("cursor")
+        shutil.rmtree(installed / ".cursor-plugin")
+        agent = self.members["agent-plugins"]
+
+        observed = self.check(installed, "agent-plugins", expect=3)
+
+        self.assertEqual((observed["verdict"], observed["install_route"]),
+                         ("different", "unknown"))
+        entries = observed["entries"]
+        missing = [item["path"] for item in entries["missing"]]
+        # The Cursor projection leaves out each Skill's agents/openai.yaml, and with
+        # it any agents/ folder that holds nothing else.
+        self.assertEqual(missing, sorted(tree(agent) - tree(installed)))
+        self.assertTrue(missing)
+        for path in missing:
+            self.assertRegex(path, r"^skills/[^/]+/agents/(openai\.yaml)?$")
+        self.assertEqual(entries["extra"], [])
+        # Files present in both are still compared, and match.
+        self.assertEqual((entries["changed"], entries["mode_changed"]), ([], []))
+        self.assertEqual(entries["matching"], len(tree(agent) & tree(installed)) + 1)
 
 
 if __name__ == "__main__":

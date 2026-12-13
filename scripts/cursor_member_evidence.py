@@ -10,6 +10,7 @@ Cursor Agent CLI run of an installed Provingkit member.
     fields, the result, every ``SKILL.md`` the run read with the read tool
     and which copy it came from, which files of the installed Skill it read
     with the read tool and whether those bytes match the installed copy, the
+    installed Skill's links, special entries, and unreadable entries, the
     tools the run used, and its shell commands, which are listed, not
     analyzed. Cursor's start event lists no Skills, plugins, or tools, so
     reads and tool use come only from tool-call events.
@@ -27,19 +28,29 @@ Cursor Agent CLI run of an installed Provingkit member.
     kind of the first root that reaches it and lists the other routes the
     walks took to it; the output's notes say how to read this. It runs
     ``git rev-parse --show-toplevel`` in each workspace, as Cursor does, to
-    tell whether Cursor searches the workspace below its root.
+    tell whether Cursor searches the workspace below its root, and records
+    git's outcome.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
-    Compares the member folder Cursor reads with the candidate that a
-    ``member_zip.py`` record describes: each file's SHA-256 digest, each
-    file's and subfolder's full mode, and missing, extra, linked, and
-    unreadable entries. Of the member folder itself only the kind is
-    compared; its mode and the record's member root mode are reported
-    beside the comparison, since the installer, not the candidate, sets it.
+    Compares the member folder Cursor reads with the member ZIP that
+    ``member_zip.py`` builds for the Agent Plugins or Claude target, as the
+    ZIP's record describes it: each file's SHA-256 digest, each file's and
+    subfolder's full mode, and missing, extra, linked, and unreadable
+    entries. Of the member folder itself only the kind is compared; its mode
+    and the record's member root mode are reported beside the comparison,
+    since the installer, not the candidate, sets it. It is meant for folders
+    installed from that ZIP or, with the Claude ZIP's record, from the Claude
+    marketplace. A folder installed from the Cursor projection is not
+    graded: it holds .cursor-plugin/, which neither ZIP has, so it could
+    never equal the record. Without that folder the check cannot tell which
+    route installed a folder, and its output says so.
 
 Exit status: 0 when the observation was made (for ``check-installed``, when
-the folders match); 3 when ``check-installed`` finds a difference; 1 when an
-input is refused, with ``{"status": "rejected", "reason": ...}`` on stdout.
+the folder equals the record); 3 when ``check-installed`` finds a
+difference; 4 when ``check-installed`` does not grade the folder because it
+was installed from the Cursor projection; 1 when an input is refused, with
+``{"status": "rejected", "reason": ...}`` on stdout; 2 when the command
+line is malformed, with usage on stderr and nothing on stdout.
 
 Nothing here starts Cursor or writes to the folders it reads. The event
 shapes are those Cursor Agent CLI 2026.12.02-5c6ebdc writes, read statically
@@ -130,13 +141,18 @@ STREAM_NOTES = (
     "names none, like calls of other tools, appears only in tool_inventory. A file in "
     "files_not_read_by_read_tool had no delivered read-tool read in the transcript, "
     "which is why read_from_installed is null rather than false when SKILL.md is in "
-    "that list: the file may still have reached the model another way.",
+    "that list: the file may still have reached the model another way. That list holds "
+    "only regular files that could be read; the installed Skill's links, special "
+    "entries, and unreadable entries are listed in symlinks, special, and unreadable.",
     "Delivered bytes are compared with the installed copy as it is when read-stream runs, "
     "and check-installed compares the installed copy with the candidate as it is when "
     "check-installed runs. Together they bind the delivered bytes to the candidate only "
-    "if the installed copy does not change between the two runs. For a complete read of "
-    "the installed SKILL.md without line numbers, the content_sha256 in its skill_reads "
-    "entry can also be compared with the candidate record's digest for that file.",
+    "if the installed copy does not change between the two runs and check-installed finds "
+    "it equal. check-installed is meant for folders installed from the Agent Plugins or "
+    "Claude member ZIP or from the Claude marketplace, and does not grade one installed "
+    "from the Cursor projection. For a complete read of the installed SKILL.md without "
+    "line numbers, the content_sha256 in its skill_reads entry can also be compared with "
+    "the candidate record's digest for that file.",
     "The transcript does not name the client that wrote it; client records the "
     "executable the grader named, its resolved path, and its SHA-256. The launcher's "
     "bytes are the same across Cursor builds, so its digest does not name the build; "
@@ -145,6 +161,8 @@ STREAM_NOTES = (
     "no tools, Skills, or plugins.",
     "Paths are compared as written in the transcript, after resolving relative paths "
     "against the start event's cwd; symbolic links are not resolved.",
+    "What these notes say of Cursor, and the event shapes read here, come from a static "
+    "read of Cursor Agent CLI 2026.12.02-5c6ebdc; another build can change them.",
 )
 STREAM_OPEN_ITEMS = (
     "Whether the model reads SKILL.md through the read tool at all, rather than "
@@ -174,8 +192,17 @@ def skipped(name, mode):
     return name.startswith(".") or name in CURSOR_SKIPPED_NAMES
 
 
+def read_link(path):
+    """A symbolic link's target and None, or None and why it could not be read."""
+    try:
+        return os.readlink(path), None
+    except OSError as error:
+        return None, error.strerror
+
+
 def linked_components(path):
-    """Each component of an absolute path that is a symbolic link, with its target.
+    """Each component of an absolute path that is a symbolic link, with its target
+    (None when it cannot be read).
 
     Empty when the path resolves to itself.
     """
@@ -186,7 +213,7 @@ def linked_components(path):
         if part:
             current = os.path.join(current, part)
             if os.path.islink(current):
-                links.append({"path": current, "target": os.readlink(current)})
+                links.append({"path": current, "target": read_link(current)[0]})
     return links
 
 
@@ -244,10 +271,14 @@ def read_json(path):
 
     NaN and Infinity are not JSON, and a number with a fraction or exponent too
     large for a float would read as an infinity, so a file holding any of them is
-    unreadable rather than a source of output that is not JSON.
+    unreadable rather than a source of output that is not JSON. So is a value
+    nested too deeply for the parser.
     """
-    return json.loads(read_regular(path).decode("utf-8"),
-                      parse_constant=no_constant, parse_float=finite_number)
+    text = read_regular(path).decode("utf-8")
+    try:
+        return json.loads(text, parse_constant=no_constant, parse_float=finite_number)
+    except RecursionError as error:
+        raise ValueError("JSON nested too deeply") from error
 
 
 def walk_tree(top):
@@ -551,10 +582,10 @@ def read_stream(arguments):
     else:
         body = None
     if os.path.isdir(skill_directories[0]):
-        on_disk = sorted(skill_tree(skill_directories[0])[0])
-        files_not_read = [relative for relative in on_disk if relative not in delivered]
+        on_disk, links, special, unreadable = skill_tree(skill_directories[0])
+        files_not_read = [relative for relative in sorted(on_disk) if relative not in delivered]
     else:
-        files_not_read = None
+        files_not_read = links = special = unreadable = None
 
     unrecognized = []
     for event in events:
@@ -587,6 +618,9 @@ def read_stream(arguments):
             "other_copies_read_by_read_tool": other_copies,
             "files_read": files_read,
             "files_not_read_by_read_tool": files_not_read,
+            "symlinks": links,
+            "special": special,
+            "unreadable": unreadable,
         },
         "skill_reads": skill_reads,
         "path_evidence": evidence,
@@ -634,9 +668,10 @@ SHADOW_NOTES = (
     "and Skill folders at its root, the user's Skill folders and .cursor/skills-cursor, and "
     "the Skill folders below the root of each workspace where deeper_search says Cursor's "
     "search runs. That search runs unless the workspace is the home folder or git, run in "
-    "the workspace, finds no repository there. All other roots follow, so a copy that any of "
-    "those folders reaches takes its family and kind. Each path is listed once, as the first "
-    "root at that path.",
+    "the workspace, finds no repository there; deeper_search's git gives git's exit status "
+    "or why it could not run, and is null where git is not run. All other roots follow, so "
+    "a copy that any of those folders reaches takes its family and kind. Each path is "
+    "listed once, as the first root at that path.",
     "via_symlinks lists each link on a route's own path, from its root's parent folders "
     "down, as that root's walk took it. A link whose target passes through further links "
     "lists only its own target; its resolved path is in symlinks.",
@@ -726,19 +761,29 @@ class ShadowScan:
                     paths.add(os.path.normpath(entry["installPath"]))
         return paths
 
+    def link_target(self, link):
+        """A link's target, or None after recording the link as unreadable."""
+        target, error = read_link(link)
+        if error is not None:
+            self.unreadable.append({"path": link, "error": error})
+        return target
+
     def note_link(self, link, root_real, followed):
-        target = os.readlink(link)
-        resolved = os.path.realpath(link)
+        """Record a link. One whose target cannot be read is also recorded as
+        unreadable, with a null target, resolved path, and outside_root."""
+        target = self.link_target(link)
+        resolved = os.path.realpath(link) if target is not None else None
+        outside = not within(resolved, root_real) if resolved is not None else None
         record = {"link": link, "target": target, "resolved": resolved,
-                  "outside_root": not within(resolved, root_real), "followed": followed}
+                  "outside_root": outside, "followed": followed}
         self.symlinks.append(record)
-        return record, {"link": link, "target": target, "outside_root": record["outside_root"]}
+        return record, {"link": link, "target": target, "outside_root": outside}
 
     def add_root(self, scope, family, path):
         present = os.path.isdir(path)
         components = linked_components(path)
         entry = {"scope": scope, "family": family, "path": path, "present": present,
-                 "symlink_target": os.readlink(path) if os.path.islink(path) else None,
+                 "symlink_target": self.link_target(path) if os.path.islink(path) else None,
                  "linked_components": components}
         self.roots.append(entry)
         if not present:
@@ -987,12 +1032,15 @@ class ShadowScan:
         records = []
         for entry in self.entries(local) if os.path.isdir(local) else []:
             linked = entry.is_symlink()
+            # The walk of .cursor/plugins records a link here whose target cannot be read.
+            target = read_link(entry.path)[0] if linked else None
             directory = os.path.isdir(entry.path)
             records.append({
                 "name": entry.name, "path": entry.path,
-                "symlink_target": os.readlink(entry.path) if linked else None,
-                "target_outside_local": (not within(os.path.realpath(entry.path), local_real)
-                                         if linked else False),
+                "symlink_target": target,
+                "target_outside_local": (False if not linked else None if target is None
+                                         else not within(os.path.realpath(entry.path),
+                                                         local_real)),
                 "is_directory": directory,
                 "manifest": manifest_of(entry.path) if directory else None,
             })
@@ -1031,10 +1079,11 @@ class ShadowScan:
 
     def deeper_search_runs(self, workspace):
         """Whether Cursor 2026.12.02 searches a workspace for family folders below its
-        root: not when the workspace is the home folder, and not when git, run in the
-        workspace, finds no repository there."""
+        root (not when the workspace is the home folder, and not when git, run in the
+        workspace, finds no repository there), and git's outcome: its exit status or
+        why it could not run, or None when it is not run."""
         if workspace == self.home:
-            return False
+            return False, None
         environment = {name: value for name, value in os.environ.items()
                        if name != GIT_REDIRECT}
         try:
@@ -1042,9 +1091,13 @@ class ShadowScan:
                 ["git", "rev-parse", "--show-toplevel"], cwd=workspace, env=environment,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        return completed.returncode == 0
+        except subprocess.TimeoutExpired:
+            return False, {"exit_status": None, "error": f"timed out after {GIT_TIMEOUT} s"}
+        except OSError as error:
+            reason = (error.strerror if error.filename is None
+                      else f"{error.strerror}: {error.filename}")
+            return False, {"exit_status": None, "error": reason}
+        return completed.returncode == 0, {"exit_status": completed.returncode, "error": None}
 
     def run(self):
         roots = [("workspace", family, os.path.join(workspace, family))
@@ -1066,8 +1119,10 @@ class ShadowScan:
         roots += [("claude-install-record", ".claude/plugins", path)
                   for path in sorted(self.claude_install_paths or ())
                   if not within(os.path.realpath(path), plugins_real)]
-        deeper_search = [{"workspace": workspace, "runs": self.deeper_search_runs(workspace)}
-                         for workspace in self.workspaces]
+        deeper_search = []
+        for workspace in self.workspaces:
+            runs, git = self.deeper_search_runs(workspace)
+            deeper_search.append({"workspace": workspace, "runs": runs, "git": git})
         for search in deeper_search:
             deeper = [("workspace", family, path)
                       for family, path in self.workspace_roots(search["workspace"])]
@@ -1104,6 +1159,26 @@ class ShadowScan:
 
 DERIVATIVE_SCHEMA = "provingkit-member-zip-derivative-v1"
 ROOT_ENTRY = "./"
+# The folder the Cursor projection adds to every member, and neither member ZIP has.
+CURSOR_MARKER = ".cursor-plugin"
+NOT_GRADED = "not graded: install route not supported"
+NOT_GRADED_STATUS = 4
+INSTALLED_NOTES = (
+    "The candidate record describes the member ZIP that member_zip.py builds for the "
+    "Agent Plugins or Claude target, and equal is true only when the folder holds that "
+    "ZIP's files with their modes. The check is meant for folders installed from that ZIP "
+    "or, with the Claude ZIP's record, from the Claude marketplace.",
+    "A folder that holds .cursor-plugin/ is taken as installed from the Cursor "
+    "projection, the one projection that adds that folder. Neither ZIP holds it, so such a "
+    "folder could never equal the record, and it is not graded: verdict says so, equal "
+    "and entries are null, and the exit status is 4.",
+    "Without .cursor-plugin/ the check cannot tell which route installed the folder, so "
+    "install_route is unknown, and a difference can come from changed files or from an "
+    "install route the check does not grade. Files present in both the folder and the "
+    "record are compared whatever else differs.",
+    "To tie the result to the ZIP, compare candidate.record_sha256 with the record digest "
+    "kept from member_zip.py derive and checked by member_zip.py verify.",
+)
 
 
 def octal_mode(value, where):
@@ -1151,10 +1226,19 @@ def load_derivative(path):
     return summary, expected
 
 
+def holds_cursor_marker(folder):
+    """Whether folder holds .cursor-plugin/ as a folder of its own, not a link."""
+    try:
+        return stat.S_ISDIR(os.lstat(os.path.join(folder, CURSOR_MARKER)).st_mode)
+    except OSError:
+        return False
+
+
 def check_installed(arguments):
     summary, expected = load_derivative(arguments.candidate)
     installed = os.path.normpath(os.path.abspath(arguments.installed))
     linked = os.path.islink(installed)
+    target, link_error = read_link(installed) if linked else (None, None)
     try:
         status = os.stat(installed)
         kind = ("directory" if stat.S_ISDIR(status.st_mode)
@@ -1164,12 +1248,29 @@ def check_installed(arguments):
     problems, found, unreadable = [], {}, []
     if linked:
         problems.append("installed folder is a symbolic link")
+    if link_error is not None:
+        problems.append(f"installed folder's link target cannot be read: {link_error}")
+    if kind != "directory":
+        problems.append(f"installed path is not a folder ({kind})")
+    document = {
+        "contract": "cursor-member-installed-v1",
+        "installed": {"path": installed, "kind": kind, "symlink_target": target,
+                      "manifest": manifest_of(installed) if kind == "directory" else None},
+        "candidate": summary,
+        "root_mode": {
+            "installed": f"{stat.S_IMODE(status.st_mode):04o}" if kind == "directory" else None,
+            "candidate": f"{expected[ROOT_ENTRY]['mode']:04o}",
+        },
+        "problems": problems,
+        "notes": list(INSTALLED_NOTES),
+    }
+    if kind == "directory" and holds_cursor_marker(installed):
+        return NOT_GRADED_STATUS, {**document, "install_route": "cursor-projection",
+                                   "verdict": NOT_GRADED, "equal": None, "entries": None}
     if kind == "directory":
         found, unreadable = walk_tree(installed)
         found[ROOT_ENTRY] = {"kind": "directory", "mode": stat.S_IMODE(status.st_mode),
                              "sha256": None}
-    else:
-        problems.append(f"installed path is not a folder ({kind})")
     entries = {"matching": 0, "changed": [], "missing": [], "extra": [], "mode_changed": [],
                "kind_changed": [], "symlinks": [], "special": [], "unreadable": unreadable}
     for path in sorted(set(expected) | set(found)):
@@ -1204,20 +1305,9 @@ def check_installed(arguments):
         if same and (want["kind"] == "directory" or have["sha256"] is not None):
             entries["matching"] += 1
     equal = not problems and all(not value for key, value in entries.items() if key != "matching")
-    return (0 if equal else 3), {
-        "contract": "cursor-member-installed-v1",
-        "installed": {"path": installed, "kind": kind,
-                      "symlink_target": os.readlink(installed) if linked else None,
-                      "manifest": manifest_of(installed) if kind == "directory" else None},
-        "candidate": summary,
-        "equal": equal,
-        "root_mode": {
-            "installed": f"{found[ROOT_ENTRY]['mode']:04o}" if ROOT_ENTRY in found else None,
-            "candidate": f"{expected[ROOT_ENTRY]['mode']:04o}",
-        },
-        "problems": problems,
-        "entries": entries,
-    }
+    return (0 if equal else 3), {**document, "install_route": "unknown",
+                                 "verdict": "equal" if equal else "different",
+                                 "equal": equal, "entries": entries}
 
 
 def main(argv=None):
@@ -1239,10 +1329,17 @@ def main(argv=None):
                         help="the installed member's plugin folder, as Cursor sees it")
     shadow.add_argument("--home", help="the profile's home folder (default: $HOME)")
     shadow.add_argument("--workspace", action="append", default=[])
-    installed = commands.add_parser("check-installed", help="compare installed member bytes")
-    installed.add_argument("--installed", required=True)
-    installed.add_argument("--candidate", required=True, metavar="DERIVATIVE.json",
-                           help="the record member_zip.py verify checked")
+    installed = commands.add_parser(
+        "check-installed", help="compare an installed member with its member ZIP's record")
+    installed.add_argument(
+        "--installed", required=True, metavar="DIR",
+        help="the member folder Cursor reads, installed from the Agent Plugins or Claude "
+             "member ZIP or from the Claude marketplace; a folder installed from the "
+             "Cursor projection is not graded")
+    installed.add_argument(
+        "--candidate", required=True, metavar="DERIVATIVE.json",
+        help="the record of that Agent Plugins or Claude member ZIP, as member_zip.py "
+             "verify checked it")
     arguments = parser.parse_args(argv)
     operations = {"read-stream": read_stream,
                   "check-shadowing": lambda value: ShadowScan(value).run(),
