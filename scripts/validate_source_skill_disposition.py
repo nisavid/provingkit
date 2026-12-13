@@ -91,7 +91,7 @@ WORKFLOW_STEPS = [
     "capture-final-refresh-and-qualification-receipts",
 ]
 DISPOSITION_INVENTORY_SHA256 = (
-    "sha256:d74ca0ae418381289c8a54dc97648aba8592a7cf954d7a8a172d261b8f816496"
+    "sha256:c0d7679e837b4d5168031566249b4ca5bc1f965763ca28d24da5018ab2e0c254"
 )
 FRESHNESS = {
     "maximum_age_seconds": 86400,
