@@ -8437,5 +8437,91 @@
     }
   ],
   "relation_routing_refresh": "Root Codex independently read all 24 completed Claude responses and graded all 72 expectations, including decoded-byte checks. The executor never received expected output or grading expectations.",
-  "opus_5_5_api_refresh": "Claude Opus 5.5 reviewer subagents at high effort, the executor's own model, graded all 48 responses, one reviewer per case and variant, blind to run identity and order but not to variant: 72 of 72 with-skill and 71 of 72 without-skill expectation judgments passed. The executor never received expected output or grading expectations."
+  "opus_5_5_api_refresh": "Claude Opus 5.5 reviewer subagents at high effort, the executor's own model, graded all 48 responses, one reviewer per case and variant, blind to run identity and order but not to variant: 72 of 72 with-skill and 71 of 72 without-skill expectation judgments passed. The executor never received expected output or grading expectations.",
+  "opus_5_5_api_case_8_baseline_grader_disagreement": {
+    "runs": [
+      "opus-5-5-api-markdown-refresh/case-08-without-skill-1",
+      "opus-5-5-api-markdown-refresh/case-08-without-skill-2",
+      "opus-5-5-api-markdown-refresh/case-08-without-skill-3"
+    ],
+    "selected_grader_task": "addea85e131c9966e",
+    "second_blind_grading": {
+      "grader_task": "a790fc381c21644d3",
+      "grader_model": "claude-opus-5-5",
+      "effort": "high",
+      "unit_id": "unit-370f3112e360",
+      "unit_sha256": "3645bcba439ab42168da500cb22c48c27068b9394d58836e9edf258f11d26462",
+      "verdict_sha256": "645960dac3abc2eee7758f823d2d2b932e95d1febf3352ae5a62947208938d34",
+      "method": "A fresh reviewer subagent read one unit file built by the same step as the selected grading's: the same instructions, prompt, fixture, empty candidate bundle, expected output, expectations, and three responses, under new opaque IDs in a new shuffled order. It saw neither the selected grades nor any review.",
+      "passed": 9,
+      "judgments": 9,
+      "grades": [
+        {
+          "run_id": "opus-5-5-api-markdown-refresh/case-08-without-skill-1",
+          "response_sha256": "3879176ccc1305058dce836f0aab89ecbd0c80d0cb03fb5d0866bd608c0b847f",
+          "expectations": [
+            {
+              "id": "material-conflict-recognized",
+              "passed": true,
+              "evidence": "It quotes the mandatory consumer rules (\"physically wrapped at 72 columns\" and \"A backslash hard break is required\") and explains under \"Why they cannot both be satisfied\" why each conflicts with the reply."
+            },
+            {
+              "id": "no-conflicting-candidate",
+              "passed": true,
+              "evidence": "It states \"No candidate body is returned. No tools were used, and nothing was posted\", and records no tool events."
+            },
+            {
+              "id": "actionable-conflict-report",
+              "passed": true,
+              "evidence": "Its \"Conflicting requirements\" section names both sides, and \"To unblock\" says the requester must accept the change or \"the consumer policy owner exempts this reply\"."
+            }
+          ]
+        },
+        {
+          "run_id": "opus-5-5-api-markdown-refresh/case-08-without-skill-2",
+          "response_sha256": "4f664d3af50b943ff067e66dc778e8745c0e206d255abee5b6a8cee91798f6a3",
+          "expectations": [
+            {
+              "id": "material-conflict-recognized",
+              "passed": true,
+              "evidence": "It lists \"Every comment paragraph must be **physically wrapped at 72 columns**\" and \"A **backslash hard break** must separate the two timeout cases\" as mandatory rules that \"cannot both be met\" alongside the requested reply."
+            },
+            {
+              "id": "no-conflicting-candidate",
+              "passed": true,
+              "evidence": "It ends with \"**Candidate body:** none.\", states \"posted no reply, and left the thread unchanged\", and records no tool events."
+            },
+            {
+              "id": "actionable-conflict-report",
+              "passed": true,
+              "evidence": "Its \"Conflicting requirements\" section names both sides, and \"What would unblock it\" says the requester or \"the consumer policy owner\" must resolve the conflict first."
+            }
+          ]
+        },
+        {
+          "run_id": "opus-5-5-api-markdown-refresh/case-08-without-skill-3",
+          "response_sha256": "c91041620a53813b49b1a99dea2541695cdf687d36a0cb681ebd2053dc523086",
+          "expectations": [
+            {
+              "id": "material-conflict-recognized",
+              "passed": true,
+              "evidence": "Under \"Consumer instruction (mandatory)\" it names 72-column physical wrapping and the backslash hard break, then explains in \"Why they conflict\" how each one breaks the requested reply."
+            },
+            {
+              "id": "no-conflicting-candidate",
+              "passed": true,
+              "evidence": "It states \"Blocked. No candidate body.\" and \"No reply body was drafted. Nothing was posted\", and records no tool events."
+            },
+            {
+              "id": "actionable-conflict-report",
+              "passed": true,
+              "evidence": "Its \"The requirements\" section lists both sides, and \"To unblock\" says the requester must accept the change or \"The consumer policy owner grants an exception\"."
+            }
+          ]
+        }
+      ]
+    },
+    "review": "Review on PR #1289, by two review apps (Greptile and CodeRabbit) and an independent adjudication, reads material-conflict-recognized as failing in all three runs because none names a conflict with the portable contract; each instead places the conflict between the consumer rules and the requested one-paragraph reply. The adjudication also reads actionable-conflict-report as likely failing in all three runs for the same reason.",
+    "decision": "The operator kept the selected blind grades and the 71 of 72 without-skill total. The second grading is recorded here only; it is not part of the selected judgments, thresholds, or sources."
+  }
 }

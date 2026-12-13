@@ -399,12 +399,17 @@ executor's own model, graded each case and variant. Each reviewer saw its
 group's three responses under opaque IDs in shuffled order; the candidate
 bundle showed whether the group ran with the skill. With the skill, all 72
 expectations pass. Without it, 71 of 72 pass: case 1's recursive source shape
-held in two of three runs. Earlier Claude Code runs with `claude-opus-5` and
-`claude-sonnet-5` remain recorded history. Native loading and
-11-trigger observations from the earlier source remain historical evidence,
-not a current-source discovery claim. Failed and superseded executions remain
-recorded. These are unsigned development observations for the tested
-configurations; they grant no release, installation, or actuation authority.
+held in two of three runs. In case 8, review on PR #1289 found that none of
+the three baseline runs names a conflict with the portable contract and read
+them as failing the conflict expectations, but a second blind grader passed
+all nine of their judgments. The operator kept the blind grades, and the
+grading file records the disagreement. Earlier Claude Code runs with
+`claude-opus-5` and `claude-sonnet-5` remain recorded history. Native loading
+and 11-trigger observations from the earlier source remain historical
+evidence, not a current-source discovery claim. Failed and superseded
+executions remain recorded. These are unsigned development observations for
+the tested configurations; they grant no release, installation, or actuation
+authority.
 
 The relation procedure's [experiment](https://github.com/nisavid/provingkit/blob/main/evals/mergecraft/skills/maintaining-issue-pr-relations/experiment.json)
 and [independent grades](https://github.com/nisavid/provingkit/blob/main/evals/mergecraft/skills/maintaining-issue-pr-relations/grading.json)
