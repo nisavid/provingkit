@@ -77,6 +77,13 @@ EXTERNAL_TOPOLOGY_RELATIVES = (
 CONTENT_LOCK_EXCLUSIONS = {"CHANGELOG.md", "LICENSE"}
 RELATION_EXECUTOR = "claude-opus-5-5"
 PREVIOUS_RELATION_EXECUTOR = "claude-opus-5"
+RELATION_TRIGGER_CANDIDATE_PLUGIN = {
+    "name": "mergecraft-scope-eval",
+    "path": "<CANDIDATE_PLUGIN>",
+    "source": "mergecraft-scope-eval@inline",
+    "version": "0.0.0",
+}
+PLUGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5"
 RELEASE_PENDING = "release-pending.json"
 PUBLIC_SKILLS = (
@@ -1827,6 +1834,25 @@ def is_plain_argument(value: Any) -> bool:
     return isinstance(value, str) and bool(value) and not value.startswith("-")
 
 
+def builtin_plugin_name(entry: Any) -> str | None:
+    """Return a built-in plugin's name from its init entry, or None for any other.
+
+    Claude Code lists a built-in plugin with exactly its name, the path
+    "builtin", and the source "<name>@builtin". It lists a plugin directory with
+    that directory's path and an "@inline" source, and it reserves the
+    marketplace name "builtin", so neither can produce this entry. Telling
+    built-in plugins apart by this shape needs no list of their names.
+    """
+    if not isinstance(entry, dict):
+        return None
+    name = entry.get("name")
+    if not isinstance(name, str) or PLUGIN_NAME.fullmatch(name) is None:
+        return None
+    if entry != {"name": name, "path": "builtin", "source": f"{name}@builtin"}:
+        return None
+    return name
+
+
 def validate_relation_opus_output(run: dict, model: str | None) -> None:
     message = f"Opus output attribution drift: {run['id']}"
     usage = run.get("model_usage")
@@ -1989,6 +2015,15 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             declared_models[name] == model, f"declared experiment model drift: {name}"
         )
 
+    def client_version(run: dict, run_id: str) -> str:
+        version = run["init"].get("claude_code_version")
+        require(
+            isinstance(version, str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is not None,
+            f"Claude Code version not recorded: {run_id}",
+        )
+        return version
+
     bind_invocation_and_usage = evidence.pending is None
     compact_invocation_fields = {
         "argv",
@@ -2053,6 +2088,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 run, "behavior", "actual executor identity", PREVIOUS_RELATION_EXECUTOR
             )
             require_experiment_model(selected_behavior, model)
+            client_version(run, run_id)
             validate_relation_opus_output(
                 run, model if bind_invocation_and_usage else None
             )
@@ -2196,6 +2232,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         f"{skill}/references/relation-contract.md",
         f"{skill}/references/command.md",
     ]
+    builtin_plugins_loaded: dict[tuple[str, tuple[str, ...]], int] = {}
     for index, case in enumerate(triggers):
         run_id = f"{selected_trigger}/case-{index:02d}"
         selected_ids.add(run_id)
@@ -2220,16 +2257,20 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         )
         require_experiment_model(selected_trigger, model)
         validate_relation_opus_output(run, model if bind_invocation_and_usage else None)
+        # The probe runs the client as shipped: its built-in plugins load
+        # beside the candidate, and no other plugin may.
+        plugins = run["init"]["plugins"]
+        require(isinstance(plugins, list), "native plugin exclusivity")
+        builtin_names = [
+            builtin_plugin_name(plugin)
+            for plugin in plugins
+            if plugin != RELATION_TRIGGER_CANDIDATE_PLUGIN
+        ]
         require(
-            run["init"]["plugins"]
-            == [
-                {
-                    "name": "mergecraft-scope-eval",
-                    "path": "<CANDIDATE_PLUGIN>",
-                    "source": "mergecraft-scope-eval@inline",
-                    "version": "0.0.0",
-                }
-            ]
+            plugins.count(RELATION_TRIGGER_CANDIDATE_PLUGIN) == 1
+            and None not in builtin_names
+            and len(set(builtin_names)) == len(builtin_names)
+            and RELATION_TRIGGER_CANDIDATE_PLUGIN["name"] not in builtin_names
             and target in run["init"]["skills"],
             "native plugin exclusivity",
         )
@@ -2243,6 +2284,10 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             and run["metadata_redactions"],
             "native invocation/redaction binding",
         )
+        client = client_version(run, run_id)
+        if builtin_names:
+            key = (client, tuple(sorted(builtin_names)))
+            builtin_plugins_loaded[key] = builtin_plugins_loaded.get(key, 0) + 1
         expected_argv = [
             "claude",
             "-p",
@@ -2381,7 +2426,10 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         require(
             observed["claudeMdExcludes"] == ["**"]
             and observed["skill_directory_commands"] == 0
-            and observed["loaded_plugin_names"] == ["mergecraft-scope-eval"]
+            and isinstance(observed["loaded_plugin_names"], list)
+            and all(isinstance(name, str) for name in observed["loaded_plugin_names"])
+            and sorted(observed["loaded_plugin_names"])
+            == sorted(plugin["name"] for plugin in plugins)
             and observed["tools"] == ["Skill"]
             and observed["mcp_servers"] == []
             and observed["candidate_plugin_skills"] == 1
@@ -2428,7 +2476,12 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         "extra selected trigger run",
     )
     require(grading["candidate_passed"] is True, "candidate not passed")
-    return evidence.pending_diagnostics()
+    builtin_plugin_report = [
+        f"{evidence.suite} trigger probes on Claude Code {client} loaded built-in"
+        f" plugins {', '.join(names)} ({count} probe{'' if count == 1 else 's'})"
+        for (client, names), count in sorted(builtin_plugins_loaded.items())
+    ]
+    return evidence.pending_diagnostics() + builtin_plugin_report
 
 
 def validate_relation_evidence(
@@ -6290,7 +6343,7 @@ def validate(
     emit_success: bool = True,
 ) -> None:
     root = locate_plugin(repo_root)
-    pending_diagnostics = []
+    diagnostics = []
     validate_tree_entries(root)
     validate_topology(root)
     validate_no_compatibility_shims(root)
@@ -6300,7 +6353,7 @@ def validate(
     validate_serialized_files(root, source_stage=source_stage)
     validate_markdown_authoring_eval_corpus(root)
     if check_markdown_evidence:
-        pending_diagnostics.extend(
+        diagnostics.extend(
             validate_markdown_authoring_evidence(root, source_stage=source_stage)
         )
     validate_manifests(root)
@@ -6314,7 +6367,7 @@ def validate(
     validate_atlas_split(repo_root, root)
     validate_external_eval_tree(repo_root, source_stage=source_stage)
     if check_relation_evidence:
-        pending_diagnostics.extend(
+        diagnostics.extend(
             validate_relation_evidence(repo_root, source_stage=source_stage)
         )
     validate_retirement_contribution_ledger(repo_root, root)
@@ -6333,7 +6386,7 @@ def validate(
     if check_content_lock:
         validate_content_lock(repo_root, root)
     if emit_success:
-        for diagnostic in pending_diagnostics:
+        for diagnostic in diagnostics:
             print(diagnostic)
     if selected_skill is not None and emit_success:
         require(selected_skill in PUBLIC_SKILLS, "unknown public skill")
