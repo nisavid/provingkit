@@ -134,9 +134,9 @@ STREAM_NOTES = (
     "Delivered bytes are compared with the installed copy as it is when read-stream runs, "
     "and check-installed compares the installed copy with the candidate as it is when "
     "check-installed runs. Together they bind the delivered bytes to the candidate only "
-    "if the installed copy does not change between the two runs. For a complete read "
-    "without line numbers, content_sha256 can also be compared with the candidate "
-    "record's digest for the same file.",
+    "if the installed copy does not change between the two runs. For a complete read of "
+    "the installed SKILL.md without line numbers, the content_sha256 in its skill_reads "
+    "entry can also be compared with the candidate record's digest for that file.",
     "The transcript does not name the client that wrote it; client records the "
     "executable the grader named, its resolved path, and its SHA-256. The launcher's "
     "bytes are the same across Cursor builds, so its digest does not name the build; "
@@ -242,8 +242,9 @@ def no_constant(name):
 def read_json(path):
     """A regular file's JSON value; OSError or ValueError when it is not one.
 
-    NaN, Infinity, and a number too large for a float are not JSON values, so a
-    file holding one is unreadable rather than a source of output that is not JSON.
+    NaN and Infinity are not JSON, and a number with a fraction or exponent too
+    large for a float would read as an infinity, so a file holding any of them is
+    unreadable rather than a source of output that is not JSON.
     """
     return json.loads(read_regular(path).decode("utf-8"),
                       parse_constant=no_constant, parse_float=finite_number)
@@ -605,7 +606,7 @@ SHADOW_NOTES = (
     "Each root is walked on its own, entering each real folder once per root, as Cursor "
     "2026.12.02 walks its Skill folders at user level and at a workspace's root. A copy "
     "takes the family and kind of the first root that reaches it, and the other routes the "
-    "walks took to it are listed in also_reached_via. Only a path whose own name, or the "
+    "walks took to it are listed in also_reached_via. Only a path whose name, or the "
     "copy's frontmatter, names the Skill counts as the copy's own path or a route to it. "
     "The copy and each route give, in root, the path of the root whose walk took them, as "
     "roots lists it. Since one root's walk enters each real folder once, by the first route "
@@ -641,7 +642,8 @@ SHADOW_NOTES = (
     "lists only its own target; its resolved path is in symlinks.",
     "Cursor Agent CLI 2026.12.02 refers to .cursor/cloud-skills only to label reads of "
     "files there and loads no Skills from that folder, so a cloud-skill copy is one a run "
-    "could read; it is named by the same rule as other copies.",
+    "could read. A SKILL.md there takes the name of the folder the walk entered it through, "
+    "and any other .md file its stem.",
 )
 
 

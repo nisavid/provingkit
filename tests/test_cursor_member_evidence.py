@@ -1404,7 +1404,9 @@ class ShadowingTests(unittest.TestCase):
             with self.subTest(f"check-shadowing {path.relative_to(self.home)}"):
                 copy_path = str(path if path.is_relative_to(cloud) else path.parent)
                 (self.assertIn if names else self.assertNotIn)(copy_path, listed)
-        self.assertTrue(any("cloud-skills" in note for note in observed["notes"]), observed["notes"])
+        cloud_note = next((note for note in observed["notes"] if "cloud-skills" in note), None)
+        self.assertIsNotNone(cloud_note, observed["notes"])
+        self.assertIn("folder the walk entered", cloud_note)
         client = write(self.root / "bin/agent", CLIENT_BODY, mode=0o755)
         run_path = transcript(self.root / "run.jsonl", init(self.workspace),
                               *[read(path, f"c{number}", content=path.read_text())
@@ -1699,6 +1701,7 @@ class InstalledMemberTests(unittest.TestCase):
                      if "check-installed" in note and "content_sha256" in note), None)
         self.assertIsNotNone(note, seen["notes"])
         self.assertIn("does not change between the two runs", note)
+        self.assertIn("skill_reads", note)
         self.assertNotIn("binds that copy", note)
         self.assertEqual(observed["entries"]["changed"], [{
             "path": f"skills/{SKILL}/SKILL.md", "installed_sha256": sha(stale),
