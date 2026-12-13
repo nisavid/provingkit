@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
+import unittest.mock
 
 
 CLI = Path(__file__).resolve().parent.parent / "scripts" / "cursor_member_evidence.py"
@@ -590,6 +590,27 @@ class StreamReaderTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 1)
         self.assertIn("line 2", json.loads(completed.stdout)["reason"])
 
+    def test_refuses_a_transcript_that_is_not_a_regular_file_without_waiting_on_it(self):
+        # A named pipe that no process writes to would block a plain read forever.
+        fifo = self.root / "run.jsonl"
+        os.mkfifo(fifo)
+
+        completed = run(*self.stream_arguments(fifo), timeout=20)
+
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertEqual(json.loads(completed.stdout), {
+            "status": "rejected", "reason": "cannot read transcript: not a regular file"})
+
+    def test_refuses_a_number_that_json_cannot_carry_rather_than_printing_it(self):
+        path = transcript(self.root / "run.jsonl", init(self.workspace), result())
+        path.write_text(path.read_text().replace('"duration_ms": 1200', '"duration_ms": 1e400'))
+
+        completed = self.run_stream(path)
+
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertEqual(json.loads(completed.stdout)["status"], "rejected")
+        self.assertNotIn("Infinity", completed.stdout)
+
 
 class ShadowingTests(unittest.TestCase):
     def setUp(self):
@@ -599,7 +620,7 @@ class ShadowingTests(unittest.TestCase):
         self.workspace = self.root / "workspace"
         self.installed = make_member(self.home / ".cursor/plugins/local/mergecraft")
         # git finds no repository above the temporary folder, wherever that lies.
-        ceiling = mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root)})
+        ceiling = unittest.mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root)})
         ceiling.start()
         self.addCleanup(ceiling.stop)
 
@@ -631,7 +652,7 @@ class ShadowingTests(unittest.TestCase):
             for alias in copy["also_reached_via"]:
                 if alias["path"] == str(skill_dir):
                     return copy, alias
-        self.fail(f"no copy reached at {skill_dir}")
+        raise self.failureException(f"no copy reached at {skill_dir}")
 
     def git_init(self, folder):
         if GIT is None:
@@ -982,9 +1003,10 @@ class ShadowingTests(unittest.TestCase):
 
                 self.assertEqual(self.copy_for(observed, skills / SKILL)["also_reached_via"], [])
 
-    def test_every_root_that_reaches_a_copy_lists_its_route_whatever_the_walk_order(self):
-        # The plugins root is walked before the root that holds the copy's link, or after it.
-        for order in ("plugins-first", "plugins-last"):
+    def test_every_root_that_reaches_a_copy_lists_its_route_from_either_plugin_family(self):
+        # The copy's standalone route is walked first; a user or a workspace plugin root
+        # reaches the copy after it.
+        for order in ("user-plugins", "workspace-plugins"):
             with self.subTest(order):
                 base = self.root / order
                 self.home = base / "home"
@@ -995,7 +1017,7 @@ class ShadowingTests(unittest.TestCase):
                 (self.home / ".claude/skills").symlink_to(shared)
                 (self.home / ".agents/skills").mkdir(parents=True)
                 (self.home / ".agents/skills" / SKILL).symlink_to(shared / ".kept" / SKILL)
-                if order == "plugins-first":
+                if order == "user-plugins":
                     plugins, family = self.home / ".claude/plugins/pack", ".claude/plugins"
                 else:
                     plugins, family = base / "workspace/.cursor/plugins", ".cursor/plugins"
@@ -1153,7 +1175,7 @@ class ShadowingTests(unittest.TestCase):
         self.assertEqual([(item["family"], item["scope"]) for item in copy["also_reached_via"]],
                          [(".cursor/plugins", "user")])
         walked = [root["path"] for root in observed["roots"]]
-        self.assertTrue({str(skills), str(plugins)} <= set(walked))
+        self.assertLessEqual({str(skills), str(plugins)}, set(walked))
 
     def test_a_cloud_skill_folder_that_two_links_lead_to_is_entered_once(self):
         shared = self.root / "shared"
@@ -1241,7 +1263,7 @@ class ShadowingTests(unittest.TestCase):
         linked.parent.mkdir(parents=True)
         linked.symlink_to(stale)
 
-        with mock.patch.dict(os.environ, {"GIT_DIR": str(hook_repository / ".git")}):
+        with unittest.mock.patch.dict(os.environ, {"GIT_DIR": str(hook_repository / ".git")}):
             observed = self.shadowing()
 
         self.assertEqual(observed["deeper_search"],
@@ -1266,7 +1288,7 @@ class ShadowingTests(unittest.TestCase):
         no_git = self.root / "no-git"
         no_git.mkdir()
 
-        with mock.patch.dict(os.environ, {"PATH": str(no_git)}):
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(no_git)}):
             observed = self.shadowing()
 
         self.assertEqual(observed["deeper_search"],
@@ -1366,6 +1388,8 @@ class ShadowingTests(unittest.TestCase):
             (cloud / "Configuring-Repositories.md", "something-else", True),
             (cloud / "getting-prs-merged.md", "getting-prs-merged", False),
             (cloud / "old-config.md", "Configuring Repositories", True),
+            # A SKILL.md in a cloud-skill folder is named by that folder, as a read of it is.
+            (cloud / "Configuring-Repositories/SKILL.md", "something-else", True),
             (skills / " Configuring  Repositories!/SKILL.md", "something-else", True),
             (skills / "configuring-repositories./SKILL.md", "something-else", False),
             (skills / "repo-config/SKILL.md", "Configuring Repositories", True),
@@ -1378,7 +1402,7 @@ class ShadowingTests(unittest.TestCase):
         listed = [copy["skill_dir"] for copy in observed["copies"]]
         for path, _, names in files:
             with self.subTest(f"check-shadowing {path.relative_to(self.home)}"):
-                copy_path = str(path if path.parent == cloud else path.parent)
+                copy_path = str(path if path.is_relative_to(cloud) else path.parent)
                 (self.assertIn if names else self.assertNotIn)(copy_path, listed)
         self.assertTrue(any("cloud-skills" in note for note in observed["notes"]), observed["notes"])
         client = write(self.root / "bin/agent", CLIENT_BODY, mode=0o755)
@@ -1432,6 +1456,15 @@ class ShadowingTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 1, completed.stdout)
             self.assertIn("installed Skill contains symbolic links",
                           json.loads(completed.stdout)["reason"])
+        with self.subTest("special entry"):
+            # Otherwise a copy without the named pipe would compare as equal to this one.
+            pipe = references / "pipe"
+            os.mkfifo(pipe)
+            completed = refused()
+            pipe.unlink()
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertEqual(json.loads(completed.stdout)["reason"],
+                             "installed Skill contains a special entry: references/pipe")
         with self.subTest("not fully readable"):
             if os.geteuid() == 0:
                 self.skipTest("root reads files whatever their mode")
@@ -1451,6 +1484,25 @@ class ShadowingTests(unittest.TestCase):
 
         self.assertEqual(observed["claude_installed_plugins"], [])
         self.assertEqual(observed["workspace_claude_settings"][0]["enabledPlugins"], None)
+
+    def test_a_number_that_json_cannot_carry_makes_its_file_unreadable_not_the_scan(self):
+        synced = make_member(self.home / ".claude/plugins/synced/a/mergecraft",
+                             manifests=(".claude-plugin/plugin.json",))
+        write(synced / ".claude-plugin/plugin.json", '{"name": "mergecraft", "version": NaN}')
+        write(self.home / ".cursor/settings.json", '{"enabled_plugins": {"mergecraft": 1e400}}')
+
+        completed = run("check-shadowing", "--skill", SKILL, "--plugin", "mergecraft",
+                        "--installed-root", str(self.installed), "--home", str(self.home))
+
+        self.assertEqual(completed.returncode, 0, completed.stdout)
+
+        def not_json(name):
+            raise AssertionError(f"the output holds {name}")
+
+        observed = json.loads(completed.stdout, parse_constant=not_json)
+        self.assertEqual(self.copy_for(observed, synced / "skills" / SKILL)["manifest"],
+                         {"file": ".claude-plugin/plugin.json", "error": "unreadable manifest"})
+        self.assertIsNone(observed["cursor_settings_enabled_plugins"])
 
     def test_never_waits_on_a_fifo(self):
         fifos = self.root / "fifos"
@@ -1604,13 +1656,16 @@ class InstalledMemberTests(unittest.TestCase):
 
     def test_a_changed_folder_mode_is_detected(self):
         self.install_copy()
-        (self.installed / "skills").chmod(0o700)
+        # The candidate's mode follows the umask, so pick a mode that differs from it.
+        candidate_mode = f"{stat.S_IMODE(self.source.joinpath('skills').stat().st_mode):04o}"
+        installed_mode = "0700" if candidate_mode != "0700" else "0750"
+        (self.installed / "skills").chmod(int(installed_mode, 8))
 
         observed = self.check(expect=3)
 
         self.assertEqual(observed["entries"]["mode_changed"], [
-            {"path": "skills/", "installed_mode": "0700",
-             "candidate_mode": f"{stat.S_IMODE(self.source.joinpath('skills').stat().st_mode):04o}"}])
+            {"path": "skills/", "installed_mode": installed_mode,
+             "candidate_mode": candidate_mode}])
 
     def test_the_member_folders_own_mode_is_reported_beside_the_comparison(self):
         self.install_copy()
@@ -1640,8 +1695,11 @@ class InstalledMemberTests(unittest.TestCase):
         observed = self.check(expect=3)
 
         self.assertIs(seen["installed_skill"]["installed_body_read"], True)
-        self.assertTrue(any("grading time" in note and "check-installed" in note
-                            for note in seen["notes"]), seen["notes"])
+        note = next((note for note in seen["notes"]
+                     if "check-installed" in note and "content_sha256" in note), None)
+        self.assertIsNotNone(note, seen["notes"])
+        self.assertIn("does not change between the two runs", note)
+        self.assertNotIn("binds that copy", note)
         self.assertEqual(observed["entries"]["changed"], [{
             "path": f"skills/{SKILL}/SKILL.md", "installed_sha256": sha(stale),
             "candidate_sha256": sha(SKILL_BODY)}])

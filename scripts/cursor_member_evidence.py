@@ -5,26 +5,29 @@ Each operation prints one JSON document for the person or agent grading a
 Cursor Agent CLI run of an installed Provingkit member.
 
 ``read-stream TRANSCRIPT --installed-root ROOT --skill NAME --client EXECUTABLE``
-    Reads one ``cursor-agent -p --output-format stream-json`` transcript.
-    Reports the start event's fields, the result, every ``SKILL.md`` the run
-    read with the read tool and which copy it came from, which files of the
-    installed Skill it read with the read tool and whether those bytes match
-    the installed copy, the tools the run used, and its shell commands, which
-    are listed, not analyzed. Cursor's start event lists no Skills, plugins,
-    or tools, so reads and tool use come only from tool-call events.
+    Reads one ``cursor-agent -p --output-format stream-json`` transcript,
+    saved as a regular file; a pipe is refused. Reports the start event's
+    fields, the result, every ``SKILL.md`` the run read with the read tool
+    and which copy it came from, which files of the installed Skill it read
+    with the read tool and whether those bytes match the installed copy, the
+    tools the run used, and its shell commands, which are listed, not
+    analyzed. Cursor's start event lists no Skills, plugins, or tools, so
+    reads and tool use come only from tool-call events.
 
 ``check-shadowing --skill NAME --plugin NAME --installed-root ROOT [--home DIR] [--workspace DIR ...]``
     Lists every copy of the Skill and every folder of the member under the
     path families Cursor recognizes, at user level and anywhere in each
     workspace, and every copy of the Skill in each workspace's .cursor/rules,
     where Cursor also loads Skills, with its version and whether its bytes
-    equal the installed copy. Symbolic links are followed only after they are
-    reported. Each root is walked on its own, as Cursor 2026.12.02 walks its
-    Skill folders at user level and at a workspace's root, so a copy takes the
-    family and kind of the first root that reaches it and lists the other
-    routes the walks took to it; the output's notes say how to read this. It
-    runs ``git rev-parse --show-toplevel`` in each workspace, as Cursor does,
-    to tell whether Cursor searches the workspace below its root.
+    equal the installed copy. Symbolic links that its folder walks meet are
+    followed only after they are reported; the settings files and Claude's
+    installed_plugins.json are read through links without a record. Each
+    root is walked on its own, as Cursor 2026.12.02 walks its Skill folders
+    at user level and at a workspace's root, so a copy takes the family and
+    kind of the first root that reaches it and lists the other routes the
+    walks took to it; the output's notes say how to read this. It runs
+    ``git rev-parse --show-toplevel`` in each workspace, as Cursor does, to
+    tell whether Cursor searches the workspace below its root.
 
 ``check-installed --installed DIR --candidate DERIVATIVE.json``
     Compares the member folder Cursor reads with the candidate that a
@@ -47,8 +50,8 @@ import argparse
 import errno
 import hashlib
 import json
+import math
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
@@ -75,7 +78,8 @@ RULES = ".cursor/rules"
 # a folder as Cursor 2026.12.02 walks skill folders: up to SKILL_DEPTH levels,
 # following links, skipping dot-names and CURSOR_SKIPPED_NAMES. "plugins" walks
 # member folders more widely, dot-folders included. "cloud" lists .md files, each
-# named by its file stem and frontmatter under the rule other copies follow.
+# named as read-stream names a read of it (a SKILL.md by its folder, any other
+# file by its stem) and by its frontmatter, under the rule other copies follow.
 # The Skill folders come first, then .cursor/skills-cursor, which Cursor loads
 # Skills from after them, at user level only. .cursor/rules is a family only at a
 # workspace's root, the one place Cursor loads Skills from it, so it is not in
@@ -127,8 +131,12 @@ STREAM_NOTES = (
     "files_not_read_by_read_tool had no delivered read-tool read in the transcript, "
     "which is why read_from_installed is null rather than false when SKILL.md is in "
     "that list: the file may still have reached the model another way.",
-    "Delivered bytes are compared with the installed copy as it is at grading time; "
-    "check-installed, run in the same grading pass, binds that copy to the candidate.",
+    "Delivered bytes are compared with the installed copy as it is when read-stream runs, "
+    "and check-installed compares the installed copy with the candidate as it is when "
+    "check-installed runs. Together they bind the delivered bytes to the candidate only "
+    "if the installed copy does not change between the two runs. For a complete read "
+    "without line numbers, content_sha256 can also be compared with the candidate "
+    "record's digest for the same file.",
     "The transcript does not name the client that wrote it; client records the "
     "executable the grader named, its resolved path, and its SHA-256. The launcher's "
     "bytes are the same across Cursor builds, so its digest does not name the build; "
@@ -219,9 +227,26 @@ def read_regular(path, follow=True, limit=None):
         os.close(descriptor)
 
 
+def finite_number(text):
+    """A JSON number as a float; ValueError when it is too large for one."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"number out of range: {text}")
+    return value
+
+
+def no_constant(name):
+    raise ValueError(f"not a JSON value: {name}")
+
+
 def read_json(path):
-    """A regular file's JSON value; OSError or ValueError when it is not one."""
-    return json.loads(read_regular(path).decode("utf-8"))
+    """A regular file's JSON value; OSError or ValueError when it is not one.
+
+    NaN, Infinity, and a number too large for a float are not JSON values, so a
+    file holding one is unreadable rather than a source of output that is not JSON.
+    """
+    return json.loads(read_regular(path).decode("utf-8"),
+                      parse_constant=no_constant, parse_float=finite_number)
 
 
 def walk_tree(top):
@@ -290,7 +315,7 @@ def skill_tree(top):
 
 def parse_events(path):
     try:
-        raw = Path(path).read_bytes()
+        raw = read_regular(path)
     except OSError as error:
         raise Refusal(f"cannot read transcript: {error.strerror}") from error
     try:
@@ -670,9 +695,11 @@ class ShadowScan:
         self.installed_skill = os.path.join(self.installed_root, "skills", self.skill)
         if not os.path.isfile(os.path.join(self.installed_skill, "SKILL.md")):
             raise Refusal("installed root has no skills/<skill>/SKILL.md")
-        files, links, _, unreadable = skill_tree(self.installed_skill)
+        files, links, special, unreadable = skill_tree(self.installed_skill)
         if links:
             raise Refusal("installed Skill contains symbolic links")
+        if special:
+            raise Refusal(f"installed Skill contains a special entry: {special[0]}")
         if unreadable:
             raise Refusal(f"installed Skill is not fully readable: {unreadable[0]['path']}")
         self.installed_files = files
@@ -824,8 +851,8 @@ class ShadowScan:
     def consider(self, scope, family, skill_dir, chain, root_path, cloud=False):
         skill_file = skill_dir if cloud else os.path.join(skill_dir, "SKILL.md")
         declared = frontmatter_name(skill_file)
-        name = os.path.basename(skill_dir)
-        if not names_skill(self.skill, name[:-len(".md")] if cloud else name, declared):
+        name = skill_name(skill_dir) if cloud else os.path.basename(skill_dir)
+        if not names_skill(self.skill, name, declared):
             return
         real = os.path.realpath(skill_dir)
         if real in self.copy_by_real:
@@ -1220,6 +1247,7 @@ def main(argv=None):
                   "check-installed": check_installed}
     try:
         status, document = operations[arguments.command](arguments)
+        text = json.dumps(document, indent=2, sort_keys=True, allow_nan=False)
     except (Refusal, OSError) as error:
         reason = str(error) if isinstance(error, Refusal) else f"{error.filename}: {error.strerror}"
         print(json.dumps({"status": "rejected", "reason": reason}))
@@ -1227,7 +1255,7 @@ def main(argv=None):
     except Exception as error:  # noqa: BLE001 - any other failure is a refusal, not a traceback
         print(json.dumps({"status": "rejected", "reason": type(error).__name__}))
         return 1
-    print(json.dumps(document, indent=2, sort_keys=True))
+    print(text)
     return status
 
 
