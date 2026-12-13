@@ -1950,6 +1950,42 @@ class InstalledMemberTests(unittest.TestCase):
                                  [recorded])
                 self.assertEqual(observed["entries"]["missing"], [])
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads files whatever their mode")
+    def test_entries_under_a_folder_listed_but_not_searchable_are_unseen_not_missing(self):
+        # Read without search permission: the walk sees each name but not its kind.
+        self.install_copy()
+        skill = self.installed / "skills" / SKILL
+        skill.chmod(0o644)
+        try:
+            observed = self.check(expect=3)
+        finally:
+            skill.chmod(0o755)
+
+        entries = observed["entries"]
+        self.assertEqual([item["path"] for item in entries["unreadable"]],
+                         [f"skills/{SKILL}/{name}"
+                          for name in ("SKILL.md", "agents", "references", "scripts")])
+        self.assertEqual(entries["missing"], [])
+        self.assertEqual([item["path"] for item in entries["mode_changed"]], [f"skills/{SKILL}/"])
+
+    def test_a_manifest_in_a_linked_folder_is_not_read(self):
+        outside = write(self.root / "elsewhere/plugin.json",
+                        json.dumps({"name": "other", "version": "9.9.9"})).parent
+        for folder in (".cursor-plugin", ".claude-plugin"):
+            with self.subTest(folder):
+                if self.installed.exists():
+                    shutil.rmtree(self.installed)
+                self.install_copy()
+                (self.installed / folder).symlink_to(outside)
+
+                observed = self.check(expect=3)
+
+                self.assertEqual(observed["installed"]["manifest"],
+                                 {"file": "plugin.json", "name": "mergecraft",
+                                  "version": "0.1.0-alpha.1"})
+                self.assertEqual(observed["entries"]["symlinks"],
+                                 [{"path": folder, "target": str(outside)}])
+
     def test_refuses_a_candidate_that_is_not_a_derivative_record(self):
         self.install_copy()
         record = json.loads(self.record.read_text())

@@ -219,9 +219,16 @@ def linked_components(path):
     return links
 
 
-def manifest_of(directory):
+def manifest_of(directory, linked_folders=True):
+    """The first manifest in Cursor's order that is a regular file, not a link.
+
+    With linked_folders false, a manifest whose folder is a link is passed over too.
+    """
     for name in MANIFESTS:
         path = os.path.join(directory, name)
+        folder = os.path.dirname(name)
+        if folder and not linked_folders and os.path.islink(os.path.join(directory, folder)):
+            continue
         if os.path.isfile(path) and not os.path.islink(path):
             try:
                 value = read_json(path)
@@ -723,12 +730,14 @@ def frontmatter_name(path):
 
 
 def unseen(relative, unreadable):
-    """Whether a path could not be seen: it, or a folder holding it, was unreadable.
+    """Whether a path could not be seen: it, or an entry holding it, was unreadable.
 
-    walk_tree records an unreadable top folder as "./", which holds every path.
+    walk_tree records an unreadable top folder as "./", which holds every path,
+    and an entry it listed but could not stat without "/", since its kind is
+    unknown; nothing under either was seen.
     """
-    return any(relative == item["path"] or item["path"] == "./"
-               or (item["path"].endswith("/") and relative.startswith(item["path"]))
+    return any(item["path"] == "./" or relative == item["path"]
+               or relative.startswith(item["path"].rstrip("/") + "/")
                for item in unreadable)
 
 
@@ -1286,7 +1295,8 @@ def check_installed(arguments):
     document = {
         "contract": "cursor-member-installed-v1",
         "installed": {"path": installed, "kind": kind, "symlink_target": target,
-                      "manifest": manifest_of(installed) if kind == "directory" else None},
+                      "manifest": (manifest_of(installed, linked_folders=False)
+                                   if kind == "directory" else None)},
         "candidate": summary,
         "root_mode": {
             "installed": f"{stat.S_IMODE(status.st_mode):04o}" if kind == "directory" else None,
