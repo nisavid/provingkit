@@ -150,10 +150,11 @@ STREAM_NOTES = (
     "check-installed runs. Together they bind the delivered bytes to the candidate only "
     "if the installed copy does not change between the two runs and check-installed finds "
     "it equal. check-installed is meant for folders installed from the Agent Plugins or "
-    "Claude member ZIP or from the Claude marketplace, and does not grade one installed "
-    "from the Cursor projection. For a complete read of the installed SKILL.md without "
-    "line numbers, the content_sha256 in its skill_reads entry can also be compared with "
-    "the candidate record's digest for that file.",
+    "Claude member ZIP or from the Claude marketplace, and does not grade a folder that "
+    "holds .cursor-plugin/, as one installed from the Cursor projection does. For a "
+    "complete read of the installed SKILL.md without line numbers, the content_sha256 in "
+    "its skill_reads entry can also be compared with the candidate record's digest for "
+    "that file.",
     "The transcript does not name the client that wrote it; client records the "
     "executable the grader named, its resolved path, and its SHA-256. The launcher's "
     "bytes are the same across Cursor builds, so its digest does not name the build; "

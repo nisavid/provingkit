@@ -1878,7 +1878,8 @@ class InstalledMemberTests(unittest.TestCase):
         self.assertIsNotNone(note, seen["notes"])
         self.assertIn("does not change between the two runs", note)
         self.assertIn("skill_reads", note)
-        self.assertIn("does not grade one installed from the Cursor projection", note)
+        self.assertIn("does not grade a folder that holds .cursor-plugin/, as one installed "
+                      "from the Cursor projection does", note)
         self.assertNotIn("binds that copy", note)
         self.assertEqual(observed["entries"]["changed"], [{
             "path": f"skills/{SKILL}/SKILL.md", "installed_sha256": sha(stale),
