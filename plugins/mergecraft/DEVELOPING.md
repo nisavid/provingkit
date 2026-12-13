@@ -388,9 +388,9 @@ retains exact requests and responses, source hashes, and runtime observations;
 its [grading](skills/writing-github-issue-and-pr-markdown/evals/grading.json)
 records independent judgments and selected repetitions. Every selected run,
 with and without the skill, uses `claude-opus-5-5` at high effort, with three
-runs per case for each of eight cases; the validator checks that pin on the
-with-skill runs. Each run is one Messages API request with adaptive thinking
-and no tools. The API has no process or session init event, so the runner
+runs per case for each of eight cases; the validator checks that pin on every
+selected run. Each run is one Messages API request with adaptive thinking and
+no tools. The API has no process or session init event, so the runner
 builds each run's init record from the request configuration, assigns a random
 session ID, and derives the exit, stream, and result fields from the HTTP
 response, as the experiment records. The response's model field records the

@@ -1674,10 +1674,10 @@ def validate_markdown_authoring_evidence(
                 == {path: experiment["current_source_sha256"][path] for path in bundle},
                 f"Markdown authoring selected request binding drift: {run_id}",
             )
+            evidence.check_executor(
+                run, "behavior", "Markdown authoring executor identity drift"
+            )
             if variant == "with-skill":
-                evidence.check_executor(
-                    run, "behavior", "Markdown authoring executor identity drift"
-                )
                 require(
                     run.get("exit_code") == 0
                     and run.get("timed_out") is False

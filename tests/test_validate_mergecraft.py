@@ -184,7 +184,9 @@ class ValidateMergecraftTests(unittest.TestCase):
             self.set_relation_executor(run, model)
         path.write_text(json.dumps(experiment), encoding="utf-8")
 
-    def construct_markdown_evidence(self, model: str = "claude-opus-5-5") -> None:
+    def construct_markdown_evidence(
+        self, model: str = "claude-opus-5-5", variant: str = "with-skill"
+    ) -> None:
         # Bind the selected writer runs to one executor without depending on the
         # checked-in pin.
         folder = self.repo / MARKDOWN_EVIDENCE
@@ -198,7 +200,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         experiment = json.loads(path.read_bytes())
         for run in experiment["behavior_runs"]:
             group = (run["id"].split("/")[0], run["variant"], run["case_id"])
-            if run["variant"] == "with-skill" and group in selected:
+            if run["variant"] == variant and group in selected:
                 run["model_requested"] = run["init"]["model"] = model
                 run["assistant_models"] = [model]
         path.write_text(json.dumps(experiment), encoding="utf-8")
@@ -772,6 +774,12 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
         self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
         self.assert_pending_rejected("Markdown authoring executor identity drift")
+
+    def test_markdown_rejects_a_baseline_on_another_executor(self) -> None:
+        self.construct_markdown_evidence("claude-opus-5", variant="without-skill")
+        self.assert_rejected(
+            "Markdown authoring executor identity drift", "--source-stage"
+        )
 
     def test_pending_markdown_accepts_no_other_executor(self) -> None:
         self.construct_markdown_evidence("claude-sonnet-5-5")
