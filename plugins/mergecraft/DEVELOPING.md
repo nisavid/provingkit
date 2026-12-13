@@ -386,16 +386,21 @@ failed or insufficiently isolated runs remain recorded as unqualified history.
 The Markdown writer's [experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
 retains exact requests and responses, source hashes, and runtime observations;
 its [grading](skills/writing-github-issue-and-pr-markdown/evals/grading.json)
-records independent judgments and selected repetitions. The selected runs use
-`claude-opus-5-5` at high effort, the validator's pin, with three runs per case
-for each of eight cases with and without the skill. Each run is one Messages
-API request with adaptive thinking and no tools. The API has no session init
-event, so each run's init record is built from the request configuration, and
-the response's model field records the served model. Blind Claude Opus 5.5
-reviewer subagents at high effort graded each case and variant. With the skill,
-all 72 expectations pass. Without it, 71 of 72 pass: case 1's recursive source
-shape held in two of three runs. Earlier Claude Code 2.1.273 runs with
-`claude-opus-5` remain recorded history. Native loading and
+records independent judgments and selected repetitions. Every selected run,
+with and without the skill, uses `claude-opus-5-5` at high effort, with three
+runs per case for each of eight cases; the validator checks that pin on the
+with-skill runs. Each run is one Messages API request with adaptive thinking
+and no tools. The API has no process or session init event, so the runner
+builds each run's init record from the request configuration, assigns a random
+session ID, and derives the exit, stream, and result fields from the HTTP
+response, as the experiment records. The response's model field records the
+served model. Claude Opus 5.5 reviewer subagents at high effort, the
+executor's own model, graded each case and variant. Each reviewer saw its
+group's three responses under opaque IDs in shuffled order; the candidate
+bundle showed whether the group ran with the skill. With the skill, all 72
+expectations pass. Without it, 71 of 72 pass: case 1's recursive source shape
+held in two of three runs. Earlier Claude Code runs with `claude-opus-5` and
+`claude-sonnet-5` remain recorded history. Native loading and
 11-trigger observations from the earlier source remain historical evidence,
 not a current-source discovery claim. Failed and superseded executions remain
 recorded. These are unsigned development observations for the tested

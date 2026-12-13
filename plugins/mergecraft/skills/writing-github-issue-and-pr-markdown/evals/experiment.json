@@ -280,17 +280,18 @@
         "Standard-library HTTP client; key from ANTHROPIC_API_KEY, never recorded"
       ],
       "grading": {
-        "route": "blind reviewer subagents in the coordinating session",
+        "route": "reviewer subagents in the coordinating session, blind to run identity and order but not to variant",
         "model": "claude-opus-5-5",
         "effort": "high",
         "unit": "one case and variant: its three outputs, shuffled, with opaque IDs"
       },
       "working_directories": "None: each run is one stateless Messages API request from the runner.",
-      "isolation_observation": "Responses name ['claude-opus-5-5']; tool events: 0; fallbacks: 0; stop reasons: ['end_turn'].",
+      "run_record_fields": "The Messages API route has no process, session, or permission layer, so the runner fills the fields that Claude Code runs observe. session_id is a fresh random UUID per run, not a provider identifier. exit_code is 0 for HTTP 200 and 1 otherwise. stdout_sha256 is the digest of the HTTP response body, and stderr_sha256 is the digest of empty bytes. result_subtype is success and result_is_error is false only when stop_reason is end_turn. permission_denials is always empty, and num_turns is always 1. init comes from the request configuration. tool_use, stop_reason, and assistant_models come from the response; provider_request_ids and assistant_message_ids are the API's own identifiers.",
+      "isolation_observation": "Every response names claude-opus-5-5 as its model and stops with end_turn; no tool events or fallbacks occurred.",
       "repetitions": 3,
       "run_count": 48,
       "with_skill_json_bodies": 21,
-      "with_skill_json_bodies_required": 24
+      "with_skill_json_bodies_required": 21
     }
   ],
   "requests_by_sha256": {
@@ -22248,10 +22249,6 @@
     "route": "One Messages API request per run from the recorded runner, with adaptive thinking, high effort, no tools, and no client retries.",
     "native_evidence": "Earlier native discovery and trigger runs remain historical observations of their recorded source; this refresh does not requalify native discovery.",
     "graded_runs": 48,
-    "graded_expectations": 144,
-    "passed_expectations": 143,
-    "with_skill_passed_expectations": 72,
-    "without_skill_passed_expectations": 71,
-    "fragment_sha256": "a97ba78a0ce9928c4be1da4bdcc06b07c76bbbeb361449eb4db7fe2735d3f4e9"
+    "graded_expectations": 144
   }
 }

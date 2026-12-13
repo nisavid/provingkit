@@ -85,7 +85,6 @@ RELATION_TRIGGER_CANDIDATE_PLUGIN = {
 }
 PLUGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5-5"
-PREVIOUS_MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5"
 RELEASE_PENDING = "release-pending.json"
 PUBLIC_SKILLS = (
     "configuring-repositories",
@@ -1677,10 +1676,7 @@ def validate_markdown_authoring_evidence(
             )
             if variant == "with-skill":
                 evidence.check_executor(
-                    run,
-                    "behavior",
-                    "Markdown authoring executor identity drift",
-                    PREVIOUS_MARKDOWN_AUTHORING_EXECUTOR,
+                    run, "behavior", "Markdown authoring executor identity drift"
                 )
                 require(
                     run.get("exit_code") == 0

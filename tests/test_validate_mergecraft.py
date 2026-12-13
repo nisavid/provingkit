@@ -765,24 +765,13 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
         self.assert_rejected("actual executor identity")
 
-    def test_bound_markdown_evidence_is_pending_only_at_source_stage(self) -> None:
-        self.construct_markdown_evidence("claude-opus-5")
-        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
-
-        result = self.run_validator("--source-stage", "--write-content-lock")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(
-            "writing-github-issue-and-pr-markdown release-pending: "
-            "behavior executor claude-opus-5 -> claude-opus-5-5",
-            result.stdout,
-        )
-        self.assert_rejected("Markdown authoring executor identity drift")
-
-    def test_markdown_previous_executor_needs_a_pending_record(self) -> None:
+    def test_markdown_rejects_the_previous_executor(self) -> None:
         self.construct_markdown_evidence("claude-opus-5")
         self.assert_rejected(
             "Markdown authoring executor identity drift", "--source-stage"
         )
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
+        self.assert_pending_rejected("Markdown authoring executor identity drift")
 
     def test_pending_markdown_accepts_no_other_executor(self) -> None:
         self.construct_markdown_evidence("claude-sonnet-5-5")
