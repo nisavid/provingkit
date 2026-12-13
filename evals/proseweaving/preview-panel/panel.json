@@ -117,14 +117,16 @@
     "explicit-bundle"
   ],
   "model_panel": {
-    "status": "selected-metadata-verified",
+    "status": "partly-selected-metadata-partly-verified",
     "decision_url": "https://github.com/nisavid/provingkit/issues/75#issuecomment-5690487627",
     "entries": [
       {
-        "id": "opus5-cursor-high",
-        "subject": "Claude Opus 5",
+        "id": "opus55-cursor-high",
+        "subject": "Claude Opus 5.5",
+        "selection_status": "proposed",
         "harness": "Cursor Agent",
-        "selector": "claude-opus-5-thinking-high",
+        "selector": "claude-opus-5-5-thinking-high",
+        "selector_status": "unverified",
         "reasoning_effort": "high",
         "thinking": true,
         "fast": false
@@ -139,10 +141,11 @@
         "fast": false
       },
       {
-        "id": "sol56-codex-high",
-        "subject": "GPT 5.6 Sol",
+        "id": "sol62-codex-high",
+        "subject": "GPT 6.2 Sol",
         "harness": "Codex CLI",
-        "selector": "gpt-5.6-sol",
+        "selector": "gpt-6.2-sol",
+        "selector_status": "unverified",
         "reasoning_effort": "high",
         "thinking": "harness-default",
         "fast": false

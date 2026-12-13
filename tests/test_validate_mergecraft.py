@@ -1402,6 +1402,337 @@ class ValidateMergecraftTests(unittest.TestCase):
             }
         )
 
+    # Claude Code 2.1.346 reported these built-in plugins, in this order, when
+    # a probe ran it as shipped. The validator names none of them.
+    SHIPPED_BUILTIN_PLUGINS = (
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs",
+    )
+
+    @staticmethod
+    def candidate_plugin() -> dict:
+        return {
+            "name": "mergecraft-scope-eval",
+            "path": "<CANDIDATE_PLUGIN>",
+            "source": "mergecraft-scope-eval@inline",
+            "version": "0.0.0",
+        }
+
+    @staticmethod
+    def builtin_plugin(name: str) -> dict:
+        return {"name": name, "path": "builtin", "source": f"{name}@builtin"}
+
+    def run_with_builtin_plugins(
+        self, run: dict, names=SHIPPED_BUILTIN_PLUGINS, *, version: str = "2.1.346"
+    ) -> None:
+        """Make a selected probe look like one on a client that loads built-ins.
+
+        The init event lists each loaded built-in plugin, and the isolation
+        observation names every plugin the init event lists.
+        """
+        run["init"]["claude_code_version"] = version
+        run["init"]["plugins"].extend(self.builtin_plugin(name) for name in names)
+        run["isolation"]["loaded_plugin_names"] = [
+            plugin["name"] for plugin in run["init"]["plugins"]
+        ]
+
+    def every_selected_probe(self, experiment: dict) -> list[dict]:
+        selected = experiment["selection"]["trigger_experiment"] + "/"
+        return [
+            run
+            for run in experiment["native_and_trigger_runs"]
+            if run["id"].startswith(selected)
+        ]
+
+    def test_strict_relation_trigger_probes_run_with_builtin_plugins_on(
+        self,
+    ) -> None:
+        other = {
+            "name": "other-plugin",
+            "path": "<OTHER_PLUGIN>",
+            "source": "other-plugin@inline",
+            "version": "0.0.0",
+        }
+        verbs = self.builtin_plugin("cc-plugin-verbs")
+
+        def every_probe(experiment: dict) -> None:
+            for run in self.every_selected_probe(experiment):
+                self.run_with_builtin_plugins(run)
+            return None
+
+        def first_probe(diagnostic: str | None, *changes):
+            def mutate(experiment: dict) -> str | None:
+                run = self.selected_relation_run(experiment, 0)
+                for change in changes:
+                    change(run)
+                return diagnostic
+
+            return mutate
+
+        def shipped(run: dict) -> None:
+            self.run_with_builtin_plugins(run)
+
+        def loads(*entries):
+            # The client lists the plugin and the debug log names it, so only
+            # the entry's own shape can reject it.
+            def change(run: dict) -> None:
+                run["init"]["plugins"].extend(copy.deepcopy(entries))
+                run["isolation"]["loaded_plugin_names"].extend(
+                    entry["name"] if isinstance(entry, dict) else entry
+                    for entry in entries
+                )
+
+            return change
+
+        def observes(names):
+            def change(run: dict) -> None:
+                run["isolation"]["loaded_plugin_names"] = list(names)
+
+            return change
+
+        def settings(enabled_plugins: dict):
+            def change(run: dict) -> None:
+                argv = run["invocation"]["argv"]
+                argv[argv.index("--settings") + 1] = json.dumps(
+                    {
+                        "disableAllHooks": True,
+                        "autoMemoryEnabled": False,
+                        "enabledPlugins": enabled_plugins,
+                        "claudeMdExcludes": ["**"],
+                    },
+                    separators=(",", ":"),
+                )
+                self.hash_relation_command(run)
+
+            return change
+
+        candidate_names = ["mergecraft-scope-eval"]
+        exclusivity = "native plugin exclusivity"
+        observations = "native context isolation observations"
+        controls = "native configured controls"
+        self.assert_strict_relation_mutations(
+            {
+                "retained probes load no built-in plugin": lambda experiment: None,
+                "every probe runs the client as shipped": every_probe,
+                "probes load different built-in plugins": first_probe(
+                    None,
+                    lambda run: self.run_with_builtin_plugins(
+                        run, ("cc-plugin-privacy", "cc-plugin-verbs")
+                    ),
+                ),
+                "a built-in plugin the validator has never seen": first_probe(
+                    None,
+                    lambda run: self.run_with_builtin_plugins(
+                        run, ("agents-md", "telemetry", "a-later-built-in")
+                    ),
+                ),
+                "built-in plugins load before the candidate": first_probe(
+                    None,
+                    shipped,
+                    lambda run: run["init"]["plugins"].reverse(),
+                    lambda run: run["isolation"]["loaded_plugin_names"].reverse(),
+                ),
+                "a plugin directory reuses a built-in plugin's name": first_probe(
+                    exclusivity,
+                    shipped,
+                    loads(
+                        {
+                            "name": "cc-plugin-verbs",
+                            "path": "<OTHER_PLUGIN>",
+                            "source": "cc-plugin-verbs@inline",
+                            "version": "0.0.0",
+                        }
+                    ),
+                ),
+                "a plugin directory without a version": first_probe(
+                    exclusivity,
+                    loads(
+                        {
+                            "name": "cc-plugin-forged",
+                            "path": "<OTHER_PLUGIN>",
+                            "source": "cc-plugin-forged@inline",
+                        }
+                    ),
+                ),
+                "a built-in path with an inline source": first_probe(
+                    exclusivity,
+                    loads({**verbs, "source": "cc-plugin-verbs@inline"}),
+                ),
+                "a built-in source from a plugin directory": first_probe(
+                    exclusivity,
+                    loads({**verbs, "path": "<OTHER_PLUGIN>"}),
+                ),
+                "a built-in entry with a version": first_probe(
+                    exclusivity,
+                    loads({**verbs, "version": "0.0.0"}),
+                ),
+                "a built-in entry without a source": first_probe(
+                    exclusivity,
+                    loads({"name": "cc-plugin-verbs", "path": "builtin"}),
+                ),
+                "a marketplace that differs from builtin only in case": first_probe(
+                    exclusivity,
+                    loads({**verbs, "path": "Builtin", "source": "cc-plugin-verbs@Builtin"}),
+                ),
+                "a marketplace source on a built-in path": first_probe(
+                    exclusivity,
+                    loads({**verbs, "source": "cc-plugin-verbs@probe-market"}),
+                ),
+                "a built-in source that names another plugin": first_probe(
+                    exclusivity,
+                    loads({**verbs, "source": "cc-plugin-privacy@builtin"}),
+                ),
+                "a built-in entry with an empty name": first_probe(
+                    exclusivity, loads(self.builtin_plugin(""))
+                ),
+                "a built-in entry whose name holds a source": first_probe(
+                    exclusivity, loads(self.builtin_plugin("forged@inline"))
+                ),
+                "a built-in entry that is not an object": first_probe(
+                    exclusivity, loads("cc-plugin-verbs@builtin")
+                ),
+                "the same built-in plugin twice": first_probe(
+                    exclusivity, shipped, loads(verbs)
+                ),
+                "a built-in plugin named as the candidate": first_probe(
+                    exclusivity, loads(self.builtin_plugin("mergecraft-scope-eval"))
+                ),
+                "built-in plugins without the candidate": first_probe(
+                    exclusivity,
+                    shipped,
+                    lambda run: run["init"]["plugins"].pop(0),
+                    lambda run: run["isolation"]["loaded_plugin_names"].pop(0),
+                ),
+                "the candidate twice": first_probe(
+                    exclusivity,
+                    loads(self.candidate_plugin()),
+                ),
+                "another plugin beside the built-in plugins": first_probe(
+                    exclusivity, shipped, loads(other)
+                ),
+                "retained client loads another plugin": first_probe(
+                    exclusivity, loads(other)
+                ),
+                "retained client loads only another plugin": first_probe(
+                    exclusivity,
+                    lambda run: run["init"].update(plugins=[other]),
+                    observes(["other-plugin"]),
+                ),
+                "the debug log omits a loaded built-in plugin": first_probe(
+                    observations,
+                    shipped,
+                    lambda run: run["isolation"]["loaded_plugin_names"].remove(
+                        "cc-plugin-verbs"
+                    ),
+                ),
+                "the debug log names a plugin the client did not list": first_probe(
+                    observations, observes([*candidate_names, "cc-plugin-verbs"])
+                ),
+                "the debug log names a built-in plugin twice": first_probe(
+                    observations,
+                    shipped,
+                    lambda run: run["isolation"]["loaded_plugin_names"].append(
+                        "cc-plugin-verbs"
+                    ),
+                ),
+                "the probe turns every built-in plugin off": first_probe(
+                    controls,
+                    lambda run: run["init"].update(claude_code_version="2.1.346"),
+                    settings(
+                        {
+                            f"{name}@builtin": False
+                            for name in sorted(self.SHIPPED_BUILTIN_PLUGINS)
+                        }
+                    ),
+                ),
+                "the probe turns one built-in plugin off": first_probe(
+                    controls,
+                    shipped,
+                    settings({"cc-plugin-telemetry@builtin": False}),
+                ),
+                "the probe turns a built-in plugin on": first_probe(
+                    controls, settings({"cc-plugin-verbs@builtin": True})
+                ),
+            }
+        )
+
+    def test_relation_validation_reports_the_builtin_plugins_each_client_loaded(
+        self,
+    ) -> None:
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags, evidence="retained"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("built-in", result.stdout)
+
+        experiment = json.loads(path.read_bytes())
+        probes = self.every_selected_probe(experiment)
+        for run in probes[:-1]:
+            self.run_with_builtin_plugins(run)
+        self.run_with_builtin_plugins(
+            probes[-1],
+            ("cc-plugin-agents-md", "cc-plugin-privacy"),
+            version="2.1.347",
+        )
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+        expected = [
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
+            + "loaded built-in plugins cc-plugin-agents-md, cc-plugin-plugin-authoring, "
+            + "cc-plugin-privacy, cc-plugin-telemetry, cc-plugin-verbs (12 probes)",
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.347 "
+            + "loaded built-in plugins cc-plugin-agents-md, cc-plugin-privacy (1 probe)",
+        ]
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags, evidence="built-in plugins"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(
+                    [line for line in lines if "built-in" in line], expected
+                )
+                self.assertEqual(lines[-1], "Mergecraft contract validation passed")
+
+    def test_selected_relation_runs_record_their_claude_code_version(self) -> None:
+        def version(value: object, *, trigger: bool):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(
+                    experiment, 0, None if trigger else 1
+                )
+                if value is None:
+                    del run["init"]["claude_code_version"]
+                else:
+                    run["init"]["claude_code_version"] = value
+                return f"Claude Code version not recorded: {run['id']}"
+
+            return mutate
+
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        fresh = path.read_bytes()
+        self.assert_strict_relation_mutations(
+            {
+                "behavior missing": version(None, trigger=False),
+                "behavior empty": version("", trigger=False),
+                "behavior not a version": version("latest", trigger=False),
+                "trigger missing": version(None, trigger=True),
+                "trigger not a string": version(2, trigger=True),
+                "trigger not a version": version("2.1.346 (Claude Code)", trigger=True),
+            }
+        )
+
+        for trigger in (True, False):
+            with self.subTest(pending=True, trigger=trigger):
+                path.write_bytes(fresh)
+                self.construct_relation_evidence(trigger_model="claude-opus-5")
+                experiment = json.loads(path.read_bytes())
+                diagnostic = version(None, trigger=trigger)(experiment)
+                path.write_text(json.dumps(experiment), encoding="utf-8")
+                self.write_pending_evidence(RELATION_EVIDENCE, "claude-opus-5-5")
+                self.assert_pending_rejected(diagnostic)
+
     def test_selected_relation_runs_require_the_declared_experiment_model(self) -> None:
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
         for pending in (False, True):
