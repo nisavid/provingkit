@@ -40,15 +40,16 @@ Cursor Agent CLI run of an installed Provingkit member.
     and the record's member root mode are reported beside the comparison,
     since the installer, not the candidate, sets it. It is meant for folders
     installed from that ZIP or, with the Claude ZIP's record, from the Claude
-    marketplace. A folder installed from the Cursor projection is not
-    graded: it holds .cursor-plugin/, which neither ZIP has, so it could
-    never equal the record. Without that folder the check cannot tell which
-    route installed a folder, and its output says so.
+    marketplace. A folder that holds .cursor-plugin/, as every install from
+    the Cursor projection does and neither ZIP does, is taken as installed
+    from that projection and is not graded, since it could never equal the
+    record. The check sees only the folder, not how it was installed, so for
+    any other folder it reports the route as unknown.
 
 Exit status: 0 when the observation was made (for ``check-installed``, when
 the folder equals the record); 3 when ``check-installed`` finds a
 difference; 4 when ``check-installed`` does not grade the folder because it
-was installed from the Cursor projection; 1 when an input is refused, with
+holds .cursor-plugin/; 1 when an input is refused, with
 ``{"status": "rejected", "reason": ...}`` on stdout; 2 when the command
 line is malformed, with usage on stderr and nothing on stdout.
 
@@ -1197,8 +1198,10 @@ INSTALLED_NOTES = (
     "A folder that holds .cursor-plugin/ is taken as installed from the Cursor "
     "projection, the one projection that adds that folder. Neither ZIP holds it, so such a "
     "folder could never equal the record, and it is not graded: verdict says so, equal "
-    "and entries are null, and the exit status is 4.",
-    "Without .cursor-plugin/ the check cannot tell which route installed the folder, so "
+    "and entries are null, and the exit status is 4. The check sees only the folder, so a "
+    "folder installed from a ZIP that has since gained .cursor-plugin/ is not graded "
+    "either, and its other differences are not listed.",
+    "Without .cursor-plugin/ the folder shows no sign of its install route, so "
     "install_route is unknown, and a difference can come from changed files or from an "
     "install route the check does not grade. Files present in both the folder and the "
     "record are compared whatever else differs.",
@@ -1360,8 +1363,9 @@ def main(argv=None):
     installed.add_argument(
         "--installed", required=True, metavar="DIR",
         help="the member folder Cursor reads, installed from the Agent Plugins or Claude "
-             "member ZIP or from the Claude marketplace; a folder installed from the "
-             "Cursor projection is not graded")
+             "member ZIP or from the Claude marketplace; a folder that holds "
+             ".cursor-plugin/, as one installed from the Cursor projection does, is not "
+             "graded")
     installed.add_argument(
         "--candidate", required=True, metavar="DERIVATIVE.json",
         help="the record of that Agent Plugins or Claude member ZIP, as member_zip.py "
