@@ -84,6 +84,38 @@ RELATION_TRIGGER_CANDIDATE_PLUGIN = {
     "version": "0.0.0",
 }
 PLUGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# A relation behavior command; None marks the executable, session ID, model,
+# settings object, and system prompt, which vary.
+BEHAVIOR_ARGV = (
+    None,
+    "-p",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--no-session-persistence",
+    "--session-id",
+    None,
+    "--model",
+    None,
+    "--effort",
+    "high",
+    "--permission-mode",
+    "dontAsk",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--mcp-config",
+    '{"mcpServers":{}}',
+    "--no-chrome",
+    "--settings",
+    None,
+    "--safe-mode",
+    "--tools",
+    "",
+    "--disable-slash-commands",
+    "--system-prompt",
+    None,
+)
 MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5-5"
 RELEASE_PENDING = "release-pending.json"
 PUBLIC_SKILLS = (
@@ -2033,6 +2065,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
     }
     selected_ids = set()
     expected_thresholds = []
+    builtin_plugins_loaded: dict[tuple[str, str, tuple[str, ...]], int] = {}
     for case_id, case in cases.items():
         selected_behavior = behavior_by_case[str(case_id)]
         fixture = {
@@ -2088,7 +2121,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 run, "behavior", "actual executor identity", PREVIOUS_RELATION_EXECUTOR
             )
             require_experiment_model(selected_behavior, model)
-            client_version(run, run_id)
+            client = client_version(run, run_id)
             validate_relation_opus_output(
                 run, model if bind_invocation_and_usage else None
             )
@@ -2168,14 +2201,52 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                     and options[session_args[0] + 1] == run["session_id"],
                     f"behavior command session drift: {run_id}",
                 )
+            # A behavior command is a fixed argv, like a trigger probe's: only
+            # its executable, session ID, model, settings object, and system
+            # prompt vary. --setting-sources "" loads no user, project, or local
+            # settings file, and the settings object names no plugin, so
+            # built-in plugins stay on.
+            controls_error = f"behavior configured controls: {run_id}"
             require(
-                all(
-                    run["init"][k] == []
-                    for k in ("tools", "skills", "plugins", "mcp_servers")
+                len(argv) == len(BEHAVIOR_ARGV)
+                and all(
+                    actual == expected
+                    for actual, expected in zip(argv, BEHAVIOR_ARGV)
+                    if expected is not None
+                ),
+                controls_error,
+            )
+            settings = None
+            with contextlib.suppress(json.JSONDecodeError):
+                settings = strict_json(
+                    argv[BEHAVIOR_ARGV.index("--settings") + 1],
+                    f"behavior settings of {run_id}",
+                )
+            require(
+                isinstance(settings, dict) and settings.get("enabledPlugins") == {},
+                f"behavior plugin settings drift: {run_id}",
+            )
+            # A behavior run also runs the client as shipped: its built-in
+            # plugins may load, but no other plugin, and the init event must
+            # still list no tool, skill, or MCP server.
+            plugins = run["init"]["plugins"]
+            builtin_names = (
+                [builtin_plugin_name(plugin) for plugin in plugins]
+                if isinstance(plugins, list)
+                else [None]
+            )
+            require(
+                None not in builtin_names
+                and len(set(builtin_names)) == len(builtin_names)
+                and all(
+                    run["init"][k] == [] for k in ("tools", "skills", "mcp_servers")
                 )
                 and not run["tool_use"],
                 "behavior isolation",
             )
+            if builtin_names:
+                key = ("behavior", client, tuple(sorted(builtin_names)))
+                builtin_plugins_loaded[key] = builtin_plugins_loaded.get(key, 0) + 1
             require(
                 grade["response_sha256"] == run["response_sha256"]
                 and grade["grader_task"]
@@ -2232,7 +2303,6 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         f"{skill}/references/relation-contract.md",
         f"{skill}/references/command.md",
     ]
-    builtin_plugins_loaded: dict[tuple[str, tuple[str, ...]], int] = {}
     for index, case in enumerate(triggers):
         run_id = f"{selected_trigger}/case-{index:02d}"
         selected_ids.add(run_id)
@@ -2286,7 +2356,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         )
         client = client_version(run, run_id)
         if builtin_names:
-            key = (client, tuple(sorted(builtin_names)))
+            key = ("trigger", client, tuple(sorted(builtin_names)))
             builtin_plugins_loaded[key] = builtin_plugins_loaded.get(key, 0) + 1
         expected_argv = [
             "claude",
@@ -2476,10 +2546,15 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         "extra selected trigger run",
     )
     require(grading["candidate_passed"] is True, "candidate not passed")
+    units = {
+        "behavior": ("behavior runs", "run"),
+        "trigger": ("trigger probes", "probe"),
+    }
     builtin_plugin_report = [
-        f"{evidence.suite} trigger probes on Claude Code {client} loaded built-in"
-        f" plugins {', '.join(names)} ({count} probe{'' if count == 1 else 's'})"
-        for (client, names), count in sorted(builtin_plugins_loaded.items())
+        f"{evidence.suite} {units[kind][0]} on Claude Code {client} loaded built-in"
+        f" plugins {', '.join(names)}"
+        f" ({count} {units[kind][1]}{'' if count == 1 else 's'})"
+        for (kind, client, names), count in sorted(builtin_plugins_loaded.items())
     ]
     return evidence.pending_diagnostics() + builtin_plugin_report
 

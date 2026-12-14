@@ -329,9 +329,28 @@ The validator tells a built-in plugin by its init entry, which must hold
 exactly its name, the path `builtin`, and the source `<name>@builtin`. It names
 no built-in plugin, so a client that adds, renames, or drops one needs no
 validator change. The isolation observation must name the same plugins as the
-init entries. The validator reports which built-in plugins the selected probes
-loaded on each Claude Code version. The retained probes ran on Claude Code
-2.1.273, which loaded none.
+init entries.
+
+By the operator's ruling of 2026-12-13, recorded on #1228, built-in plugins
+are on in behavior runs too. A behavior command, like a trigger probe's, is a
+fixed argv: only its executable, session ID, model, settings object, and
+system prompt vary. Its `--settings` holds `"enabledPlugins":{}` and its
+`--setting-sources ""` loads no user, project, or local settings file, so it
+turns no plugin on or off. Endpoint-managed policy, server-managed settings,
+and the environment lie outside the command, and the validator cannot see
+them.
+
+A behavior run's init event may list built-in plugins, each once and told by
+the same entry shape, but no other plugin. It must still list no tool, skill,
+or MCP server, and the run must call no tool. The init event does not say
+which plugin added a skill or tool, so a built-in plugin never excuses one. On
+Claude Code 2.1.346 the behavior command's `--tools ""` and
+`--disable-slash-commands` keep both lists empty with built-in plugins on;
+without them, the client lists its tools or skills.
+
+The validator reports which built-in plugins the selected behavior runs and
+probes loaded on each Claude Code version. The retained runs and probes ran on
+Claude Code 2.1.273, which loaded none.
 
 The feedback-response [experiment](skills/interacting-with-pr-review-feedback/evals/response-evidence.json)
 binds the raw scenarios, delivered skill and reference bytes, source and test

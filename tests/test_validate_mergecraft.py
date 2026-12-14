@@ -1028,6 +1028,12 @@ class ValidateMergecraftTests(unittest.TestCase):
                 "behavior command model drift",
             ),
             (
+                "behavior setting sources",
+                "behavior_runs",
+                behavior_id,
+                "behavior configured controls",
+            ),
+            (
                 "trigger option operand",
                 "native_and_trigger_runs",
                 trigger_id,
@@ -1082,6 +1088,8 @@ class ValidateMergecraftTests(unittest.TestCase):
                 argv = run["invocation"]["argv"]
                 if case == "behavior option operand":
                     del argv[argv.index("--model") + 1]
+                elif case == "behavior setting sources":
+                    argv[argv.index("--setting-sources") + 1] = "user"
                 elif case == "trigger option operand":
                     argv[argv.index("--model") + 1] = "--"
                 elif case == "trigger hidden flag":
@@ -1700,6 +1708,342 @@ class ValidateMergecraftTests(unittest.TestCase):
             }
         )
 
+    def every_selected_behavior_run(self, experiment: dict) -> list[dict]:
+        return [
+            self.selected_relation_run(experiment, int(case), repetition)
+            for case in experiment["selection"]["behavior_by_case"]
+            for repetition in (1, 2, 3)
+        ]
+
+    def behavior_run_with_builtin_plugins(
+        self, run: dict, names=SHIPPED_BUILTIN_PLUGINS, *, version: str = "2.1.346"
+    ) -> None:
+        """Make a selected behavior run look like one on a client that loads built-ins.
+
+        A behavior run has no plugin directory and no isolation observation, so
+        its init event lists only the built-in plugins the client loaded.
+        """
+        run["init"]["claude_code_version"] = version
+        run["init"]["plugins"].extend(self.builtin_plugin(name) for name in names)
+
+    def test_strict_relation_behavior_runs_run_with_builtin_plugins_on(
+        self,
+    ) -> None:
+        def every_run(experiment: dict) -> None:
+            for run in self.every_selected_behavior_run(experiment):
+                self.behavior_run_with_builtin_plugins(run)
+            return None
+
+        other = {
+            "name": "other-plugin",
+            "path": "<OTHER_PLUGIN>",
+            "source": "other-plugin@inline",
+            "version": "0.0.0",
+        }
+        verbs = self.builtin_plugin("cc-plugin-verbs")
+
+        def first_run(diagnostic: str | None, *changes):
+            # Case 0 retains a compact argv and case 11 a full invocation.
+            def mutate(experiment: dict) -> str | None:
+                for case in (0, 11):
+                    run = self.selected_relation_run(experiment, case, 1)
+                    for change in changes:
+                        change(run)
+                return diagnostic
+
+            return mutate
+
+        def shipped(run: dict) -> None:
+            self.behavior_run_with_builtin_plugins(run)
+
+        def loads(*entries):
+            def change(run: dict) -> None:
+                run["init"]["plugins"].extend(copy.deepcopy(entries))
+
+            return change
+
+        def lists(key: str, value):
+            def change(run: dict) -> None:
+                run["init"][key] = [value]
+
+            return change
+
+        isolation = "behavior isolation"
+        self.assert_strict_relation_mutations(
+            {
+                "retained behavior runs load no built-in plugin": lambda experiment: None,
+                "every behavior run runs the client as shipped": every_run,
+                "runs load different built-in plugins": first_run(
+                    None,
+                    lambda run: self.behavior_run_with_builtin_plugins(
+                        run, ("cc-plugin-privacy", "cc-plugin-verbs")
+                    ),
+                ),
+                "a built-in plugin the validator has never seen": first_run(
+                    None,
+                    lambda run: self.behavior_run_with_builtin_plugins(
+                        run, ("agents-md", "a-later-built-in")
+                    ),
+                ),
+                "another plugin beside the built-in plugins": first_run(
+                    isolation, shipped, loads(other)
+                ),
+                "retained client loads another plugin": first_run(
+                    isolation, loads(other)
+                ),
+                "the relations candidate as a plugin": first_run(
+                    isolation, shipped, loads(self.candidate_plugin())
+                ),
+                "a plugin directory reuses a built-in plugin's name": first_run(
+                    isolation,
+                    loads(
+                        {
+                            "name": "cc-plugin-verbs",
+                            "path": "<OTHER_PLUGIN>",
+                            "source": "cc-plugin-verbs@inline",
+                            "version": "0.0.0",
+                        }
+                    ),
+                ),
+                "a built-in path with an inline source": first_run(
+                    isolation, loads({**verbs, "source": "cc-plugin-verbs@inline"})
+                ),
+                "a built-in entry with a version": first_run(
+                    isolation, loads({**verbs, "version": "0.0.0"})
+                ),
+                "a marketplace source on a built-in path": first_run(
+                    isolation, loads({**verbs, "source": "cc-plugin-verbs@probe-market"})
+                ),
+                "a built-in source that names another plugin": first_run(
+                    isolation, loads({**verbs, "source": "cc-plugin-privacy@builtin"})
+                ),
+                "a built-in entry whose name holds a source": first_run(
+                    isolation, loads(self.builtin_plugin("forged@inline"))
+                ),
+                "a built-in entry that is not an object": first_run(
+                    isolation, loads("cc-plugin-verbs@builtin")
+                ),
+                "the same built-in plugin twice": first_run(
+                    isolation, shipped, loads(verbs)
+                ),
+                "a plugin list that is not a list": first_run(
+                    isolation, lambda run: run["init"].update(plugins=verbs)
+                ),
+                # Claude Code 2.1.346 lists skills, among them one named like a
+                # built-in plugin, when a behavior command omits
+                # --disable-slash-commands, and client tools when it omits
+                # --tools "". The init event does not say which plugin added
+                # a skill or tool, so built-ins never excuse one.
+                "a skill beside the built-in plugins": first_run(
+                    isolation, shipped, lists("skills", "plugin-authoring")
+                ),
+                "a tool beside the built-in plugins": first_run(
+                    isolation, shipped, lists("tools", "Read")
+                ),
+                "an MCP server beside the built-in plugins": first_run(
+                    isolation, shipped, lists("mcp_servers", {"name": "probe"})
+                ),
+                "a tool call beside the built-in plugins": first_run(
+                    isolation,
+                    shipped,
+                    lambda run: run.update(tool_use=[{"name": "Skill", "input": {}}]),
+                ),
+            }
+        )
+
+    def test_strict_relation_behavior_commands_turn_no_plugin_off(self) -> None:
+        # A behavior command is a fixed argv, like a trigger probe's: only its
+        # executable, session ID, model, settings object, and system prompt
+        # vary. Its settings object holds "enabledPlugins":{} and its
+        # --setting-sources "" loads no user, project, or local settings file.
+        drift = "behavior plugin settings drift: "
+        duplicate = "duplicate JSON key in behavior settings of "
+        controls = "behavior configured controls: "
+        base = {"disableAllHooks": True, "autoMemoryEnabled": False}
+        builtins_off = {
+            f"{name}@builtin": False for name in sorted(self.SHIPPED_BUILTIN_PLUGINS)
+        }
+        one_off = json.dumps(
+            {**base, "enabledPlugins": {"cc-plugin-verbs@builtin": False}},
+            separators=(",", ":"),
+        )
+
+        def command(change, diagnostic: str | None, *, cases=None):
+            # Case 0 retains a compact argv and case 11 a full invocation. An
+            # accepted row changes both. The validator stops at the first run it
+            # refuses, so a refused row changes one run only (case 0 unless
+            # named) and claims no coverage of the other form.
+            if cases is None:
+                cases = (0, 11) if diagnostic is None else (0,)
+
+            def mutate(experiment: dict) -> str | None:
+                runs = [self.selected_relation_run(experiment, case, 1) for case in cases]
+                for run in runs:
+                    change(run["invocation"]["argv"])
+                    self.hash_relation_command(run)
+                return None if diagnostic is None else diagnostic + runs[0]["id"]
+
+            return mutate
+
+        def settings_value(text_or_object):
+            def change(argv: list) -> None:
+                argv[argv.index("--settings") + 1] = (
+                    text_or_object
+                    if isinstance(text_or_object, str)
+                    else json.dumps(text_or_object, separators=(",", ":"))
+                )
+
+            return change
+
+        def before_system_prompt(*words):
+            def change(argv: list) -> None:
+                position = argv.index("--system-prompt")
+                argv[position:position] = list(words)
+
+            return change
+
+        def replaced(old: list, new: list):
+            def change(argv: list) -> None:
+                for position in range(len(argv)):
+                    if argv[position : position + len(old)] == old:
+                        argv[position : position + len(old)] = new
+                        return
+                raise AssertionError(f"{old} not in the behavior argv")
+
+            return change
+
+        def removed(*words):
+            return replaced(list(words), [])
+
+        def settings_pair(argv: list) -> list:
+            position = argv.index("--settings")
+            return argv[position : position + 2]
+
+        def settings_replaced(build):
+            def change(argv: list) -> None:
+                old = settings_pair(argv)
+                replaced(old, build(old[1]))(argv)
+
+            return change
+
+        def wrapped_executable(argv: list) -> None:
+            argv[0:1] = [
+                "sh",
+                "-c",
+                f"exec claude \"$@\" --settings '{one_off}'",
+                "claude",
+            ]
+
+        self.assert_strict_relation_mutations(
+            {
+                "another setting beside no plugin overrides": command(
+                    settings_value(
+                        {**base, "enabledPlugins": {}, "claudeMdExcludes": ["**"]}
+                    ),
+                    None,
+                ),
+                "full invocation turns every built-in plugin off": command(
+                    settings_value({**base, "enabledPlugins": builtins_off}),
+                    drift,
+                    cases=(11,),
+                ),
+                "compact argv turns one built-in plugin off": command(
+                    settings_value(one_off), drift, cases=(0,)
+                ),
+                "a plugin turned on": command(
+                    settings_value(
+                        {**base, "enabledPlugins": {"other-plugin@market": True}}
+                    ),
+                    drift,
+                ),
+                "no plugin setting": command(settings_value(base), drift),
+                "plugin setting that is not an object": command(
+                    settings_value({**base, "enabledPlugins": []}), drift
+                ),
+                "settings that are not JSON": command(settings_value("{"), drift),
+                "settings that are not an object": command(
+                    settings_value("[]"), drift
+                ),
+                "a second plugin setting that turns a plugin off": command(
+                    settings_value(
+                        '{"enabledPlugins":{},'
+                        '"enabledPlugins":{"cc-plugin-verbs@builtin":false}}'
+                    ),
+                    duplicate,
+                ),
+                "a second plugin setting after one that turns a plugin off": command(
+                    settings_value(
+                        '{"enabledPlugins":{"cc-plugin-verbs@builtin":false},'
+                        '"enabledPlugins":{}}'
+                    ),
+                    duplicate,
+                ),
+                "no settings": command(
+                    settings_replaced(lambda value: []), controls
+                ),
+                "settings twice": command(
+                    settings_replaced(lambda value: ["--settings", value] * 2),
+                    controls,
+                ),
+                "settings joined to the option": command(
+                    settings_replaced(lambda value: ["--settings=" + value]),
+                    controls,
+                ),
+                "another option takes the settings word as its value": command(
+                    settings_replaced(
+                        lambda value: ["--append-system-prompt", "--settings", value]
+                    ),
+                    controls,
+                ),
+                "a valued -- hides a second settings object": command(
+                    before_system_prompt(
+                        "--append-system-prompt", "--", "--settings", one_off
+                    ),
+                    controls,
+                ),
+                "a trailing settings object turns a plugin off": command(
+                    lambda argv: argv.extend(["--settings", one_off]),
+                    controls,
+                    cases=(11,),
+                ),
+                "a variadic -- hides a second settings object": command(
+                    before_system_prompt("--add-dir", "--", "--settings", one_off),
+                    controls,
+                ),
+                "setting sources not restricted": command(
+                    removed("--setting-sources", ""), controls
+                ),
+                "setting sources load the user settings": command(
+                    replaced(["--setting-sources", ""], ["--setting-sources", "user"]),
+                    controls,
+                ),
+                "setting sources joined to the option": command(
+                    replaced(["--setting-sources", ""], ["--setting-sources="]),
+                    controls,
+                ),
+                "setting sources twice": command(
+                    replaced(
+                        ["--setting-sources", ""],
+                        ["--setting-sources", "", "--setting-sources", ""],
+                    ),
+                    controls,
+                ),
+                "a shell wrapper turns a plugin off": command(
+                    wrapped_executable, controls
+                ),
+                "a different effort": command(
+                    replaced(["--effort", "high"], ["--effort", "medium"]), controls
+                ),
+                "tools allowed": command(
+                    replaced(["--tools", ""], ["--tools", "Read"]), controls
+                ),
+                "slash commands allowed": command(
+                    removed("--disable-slash-commands"), controls
+                ),
+                "safe mode off": command(removed("--safe-mode"), controls),
+            }
+        )
+
     def test_relation_validation_reports_the_builtin_plugins_each_client_loaded(
         self,
     ) -> None:
@@ -1729,6 +2073,49 @@ class ValidateMergecraftTests(unittest.TestCase):
         ]
         for flags in ((), ("--source-stage",)):
             with self.subTest(flags=flags, evidence="built-in plugins"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(
+                    [line for line in lines if "built-in" in line], expected
+                )
+                self.assertEqual(lines[-1], "Mergecraft contract validation passed")
+
+    def test_relation_validation_reports_the_builtin_plugins_behavior_runs_loaded(
+        self,
+    ) -> None:
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        experiment = json.loads(path.read_bytes())
+        behavior = self.every_selected_behavior_run(experiment)
+        on_2_1_346 = (
+            "cc-plugin-agents-md",
+            "cc-plugin-privacy",
+            "cc-plugin-plugin-authoring",
+            "cc-plugin-verbs",
+        )
+        for run in behavior[:-1]:
+            self.behavior_run_with_builtin_plugins(run, on_2_1_346)
+        self.behavior_run_with_builtin_plugins(
+            behavior[-1], ("cc-plugin-privacy",), version="2.1.347"
+        )
+        for run in self.every_selected_probe(experiment):
+            self.run_with_builtin_plugins(run, on_2_1_346)
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+        # The report names each client's built-in plugins in sorted order.
+        names = (
+            "cc-plugin-agents-md, cc-plugin-plugin-authoring, cc-plugin-privacy, "
+            + "cc-plugin-verbs"
+        )
+        expected = [
+            "maintaining-issue-pr-relations behavior runs on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (50 runs)",
+            "maintaining-issue-pr-relations behavior runs on Claude Code 2.1.347 "
+            + "loaded built-in plugins cc-plugin-privacy (1 run)",
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (13 probes)",
+        ]
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags):
                 result = self.run_validator(*flags)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = result.stdout.splitlines()
