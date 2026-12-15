@@ -349,8 +349,11 @@ Claude Code 2.1.346 the behavior command's `--tools ""` and
 without them, the client lists its tools or skills.
 
 The validator reports which built-in plugins the selected behavior runs and
-probes loaded on each Claude Code version. The retained runs and probes ran on
-Claude Code 2.1.273, which loaded none.
+probes loaded on each Claude Code version. The selected runs and probes ran on
+Claude Code 2.1.346 with telemetry off and loaded four built-in plugins:
+`cc-plugin-agents-md`, `cc-plugin-privacy`, `cc-plugin-plugin-authoring`, and
+`cc-plugin-verbs`. With telemetry on, that version also loads
+`cc-plugin-telemetry`.
 
 The feedback-response [experiment](skills/interacting-with-pr-review-feedback/evals/response-evidence.json)
 binds the raw scenarios, delivered skill and reference bytes, source and test
@@ -438,17 +441,26 @@ The relation procedure's [experiment](https://github.com/nisavid/provingkit/blob
 and [independent grades](https://github.com/nisavid/provingkit/blob/main/evals/mergecraft/skills/maintaining-issue-pr-relations/grading.json)
 retain 51 behavior responses across 17 cases and 13 native discovery
 decisions. All 195 selected behavior expectations and
-13 discovery decisions pass with Claude Code 2.1.273 and `claude-opus-5` at
+13 discovery decisions pass with Claude Code 2.1.346 and `claude-opus-5-5` at
 high effort. The validator pins `claude-opus-5-5` at high effort for both the
-behavior executor and native trigger probes. The retained runs are pending
-replacement at that pin. Case 11 retains three independently graded Claude Code 2.1.273
-subscription-backed runs for the Graphite retained-digest guidance. Other case
-and discovery selections retain their original inputs. All 15 refreshed
-judgments pass. Prior runs and the noted supplementary response inaccuracies
-remain retained. Behavior runs expose no tools; discovery runs expose only `Skill`
-and retain the client's bundled runtime skill descriptions. Failed and
-superseded runs remain unselected, and supplementary response inaccuracies
-remain recorded. These checks establish the stated expectations and observed
+behavior executor and native trigger probes. The selected runs are fresh,
+API-key-backed runs at that pin with built-in plugins on. Claude Opus 5.5
+reviewer subagents at high effort graded each case's three responses blind,
+under opaque IDs and without the repetition or executor model. The graders
+are the executor's own model, so self-preference remains a risk. Trigger
+decisions are mechanical, and a separate blind grader confirmed them. One
+case 00 pass is borderline: a stricter reading would fail that repetition,
+and with it case 00; the grading file records why the grade stands. At this
+pin, case 11 first failed its three-of-three threshold: run against the
+earlier Graphite skill text, two of its three repetitions failed the
+expectation to retain the publication review selection through publication.
+Those three repetitions and their grades are not imported. Case 11 selects
+the case 11 rerun after the Graphite fix. Every selection binds the current
+inputs. The runs and grades of earlier evidence, failed and superseded ones
+included, remain retained and unselected, and supplementary response
+inaccuracies remain recorded. Behavior runs expose no tools; discovery runs
+expose only `Skill` and retain the client's bundled runtime skill
+descriptions. These checks establish the stated expectations and observed
 loading behavior, not universal response correctness or provider attestation.
 Publication validation rejects missing, stale, failed, or inconsistent selected
 evidence. Separate live qualifications cover the
