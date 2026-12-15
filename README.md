@@ -54,7 +54,8 @@ the available validation proves.
 - **Coordinate in Cloud:** use the [manual native-tree profile](docs/cloud-coordination/README.md)
   for one current thread and its child roles. Its pinned distribution and
   explicit invocation are separate from automatic startup or account-wide peers.
-- **Understand the design:** read the [plugin system design principles](docs/plugin-system/design-principles.md)
+- **Understand the design:** start with the [first principles](docs/first-principles.md),
+  then read the [plugin system design principles](docs/plugin-system/design-principles.md)
   and [project glossary](GLOSSARY.md).
 - **Publish under a permission classifier:** read [binding actuator authority](docs/plugin-system/actuator-authority-binding.md)
   before changing a skill that pushes, opens pull requests, or files tickets.
