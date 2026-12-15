@@ -285,8 +285,8 @@ class SourceSkillDispositionValidatorTests(unittest.TestCase):
         self.assertEqual(
             mergecraft["evidence_paths"],
             [
-                "docs/superpowers/research/2026-08-26-mergecraft-statline-source-resync.md",
-                "docs/superpowers/research/2026-09-01-review-writing-cluster-reconciliation.md",
+                "docs/research/2026-08-26-mergecraft-statline-source-resync.md",
+                "docs/research/2026-09-01-review-writing-cluster-reconciliation.md",
                 "plugins/mergecraft/skills/publishing-reviewable-prs/SKILL.md",
                 "plugins/mergecraft/skills/writing-reviewable-pr-descriptions/SKILL.md",
             ],
