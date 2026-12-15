@@ -182,6 +182,12 @@ class ValidateMergecraftTests(unittest.TestCase):
                 continue
             model = models[group]
             self.set_relation_executor(run, model)
+        # The selected runs retain compact argv records. The validator also
+        # accepts a full invocation, so the fixture gives case 11 one that
+        # holds only the fields the validator binds, to cover both forms.
+        for run in experiment["behavior_runs"]:
+            if run["id"].startswith(f"{selected['behavior_by_case']['11']}/case-11-"):
+                self.use_full_relation_invocation(run)
         path.write_text(json.dumps(experiment), encoding="utf-8")
 
     def construct_markdown_evidence(
@@ -220,6 +226,26 @@ class ValidateMergecraftTests(unittest.TestCase):
         argv = run["invocation"]["argv"]
         argv[argv.index("--model") + 1] = model
         self.hash_relation_command(run)
+
+    @classmethod
+    def use_full_relation_invocation(cls, run: dict) -> None:
+        """Give a behavior run with a compact argv record a full invocation.
+
+        A full invocation binds its own case, request digest, repetition,
+        session ID, and model, and its digest is the run's command digest.
+        """
+        invocation = run["invocation"]
+        if "retained_argv_sha256" not in invocation:
+            return
+        run["invocation"] = {
+            "argv": invocation["argv"],
+            "case_id": run["case_id"],
+            "repetition": run["repetition"],
+            "session_id": run["session_id"],
+            "model_requested": run["model_requested"],
+            "request_sha256": run["request_sha256"],
+        }
+        cls.hash_relation_command(run)
 
     @staticmethod
     def hash_relation_command(run: dict) -> None:
@@ -1176,14 +1202,20 @@ class ValidateMergecraftTests(unittest.TestCase):
             run_id = f"{group}/case-{case:02d}-with-skill-{repetition}"
         return next(row for row in experiment[collection] if row["id"] == run_id)
 
-    def assert_strict_relation_mutations(self, mutations: dict) -> None:
+    def assert_strict_relation_mutations(
+        self, mutations: dict, *, writer_only: tuple[str, ...] = ()
+    ) -> None:
         """Check strict validation and strict lock writing on each mutation.
 
         Each mutation edits a copy of the fresh fixture and returns the expected
         diagnostic, or None when both strict commands must accept the copy.
         A rejected command must leave the lock file itself in place, not only
         its bytes: the writer replaces the file, so a write shows as a new inode.
+        An accepted row named in writer_only runs only the lock writer. The
+        writer's last step is the plain command's strict validation, run on the
+        same bytes, because the lock it writes must match the lock in place.
         """
+        self.assertLessEqual(set(writer_only), set(mutations))
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
         lock = self.repo / CONTENT_LOCK
         original = json.loads(path.read_bytes())
@@ -1199,7 +1231,11 @@ class ValidateMergecraftTests(unittest.TestCase):
                 experiment = copy.deepcopy(original)
                 diagnostic = mutate(experiment)
                 path.write_text(json.dumps(experiment), encoding="utf-8")
-                for flags in ((), ("--write-content-lock",)):
+                commands = ((), ("--write-content-lock",))
+                if name in writer_only:
+                    self.assertIsNone(diagnostic)
+                    commands = (("--write-content-lock",),)
+                for flags in commands:
                     result = self.run_validator(*flags)
                     if diagnostic is None:
                         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1216,7 +1252,7 @@ class ValidateMergecraftTests(unittest.TestCase):
     ) -> None:
         def executable(command: str):
             def mutate(experiment: dict) -> None:
-                # Case 0 retains a compact argv and case 11 a full invocation.
+                # Case 0 has a compact argv and case 11 a full invocation.
                 for case in (0, 11):
                     run = self.selected_relation_run(experiment, case, 1)
                     run["invocation"]["argv"][0] = command
@@ -1347,6 +1383,8 @@ class ValidateMergecraftTests(unittest.TestCase):
             }
         )
 
+    AUXILIARY_USAGE_MODEL = "claude-haiku-4-5-20251001"
+
     def test_strict_relation_evidence_rejects_multi_model_usage_from_another_run(
         self,
     ) -> None:
@@ -1358,14 +1396,35 @@ class ValidateMergecraftTests(unittest.TestCase):
             )
             return output
 
+        def runs(experiment: dict, trigger: bool) -> tuple[dict, dict]:
+            if trigger:
+                return (
+                    self.selected_relation_run(experiment, 0),
+                    self.selected_relation_run(experiment, 1),
+                )
+            return (
+                self.selected_relation_run(experiment, 0, 1),
+                self.selected_relation_run(experiment, 0, 2),
+            )
+
+        def with_auxiliary_usage(*selected: dict) -> None:
+            # The selected runs report Opus usage only. Earlier clients also
+            # reported an auxiliary model's usage beside it.
+            for output, run in enumerate(selected, start=1):
+                run["model_usage"][self.AUXILIARY_USAGE_MODEL] = {
+                    "outputTokens": output,
+                    "canonicalModel": self.AUXILIARY_USAGE_MODEL,
+                }
+
+        def auxiliary_usage_accepted(experiment: dict) -> None:
+            for trigger in (False, True):
+                with_auxiliary_usage(*runs(experiment, trigger))
+            return None
+
         def from_another_run(change: str, *, trigger: bool = False):
             def mutate(experiment: dict) -> str:
-                if trigger:
-                    first = self.selected_relation_run(experiment, 0)
-                    second = self.selected_relation_run(experiment, 1)
-                else:
-                    first = self.selected_relation_run(experiment, 0, 1)
-                    second = self.selected_relation_run(experiment, 0, 2)
+                first, second = runs(experiment, trigger)
+                with_auxiliary_usage(first, second)
                 # Another model also reports usage, so a single-model check passes.
                 self.assertGreater(len(second["model_usage"]), 1)
                 self.assertNotEqual(
@@ -1384,6 +1443,7 @@ class ValidateMergecraftTests(unittest.TestCase):
 
         self.assert_strict_relation_mutations(
             {
+                "another model also reports usage": auxiliary_usage_accepted,
                 "behavior copied": from_another_run("copied"),
                 "behavior swapped": from_another_run("swapped"),
                 "trigger copied": from_another_run("copied", trigger=True),
@@ -1452,7 +1512,9 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
 
     # Claude Code 2.1.346 reported these built-in plugins, in this order, when
-    # a probe ran it as shipped. The validator names none of them.
+    # a probe ran it as shipped with telemetry on. With telemetry off, as in
+    # the selected runs, it loads all but cc-plugin-telemetry. The validator
+    # names none of them.
     SHIPPED_BUILTIN_PLUGINS = (
         "cc-plugin-agents-md",
         "cc-plugin-telemetry",
@@ -1488,6 +1550,22 @@ class ValidateMergecraftTests(unittest.TestCase):
             plugin["name"] for plugin in run["init"]["plugins"]
         ]
 
+    @staticmethod
+    def run_without_builtin_plugins(run: dict) -> None:
+        """Make a selected run look like one on a client that loads no built-in.
+
+        The selected runs ran on Claude Code 2.1.346 with its built-in plugins
+        on. Claude Code 2.1.273 loaded none. A probe's isolation observation
+        names every plugin its init event lists.
+        """
+        run["init"]["claude_code_version"] = "2.1.273"
+        plugins = run["init"]["plugins"]
+        plugins[:] = [plugin for plugin in plugins if plugin.get("path") != "builtin"]
+        if "isolation" in run:
+            run["isolation"]["loaded_plugin_names"] = [
+                plugin["name"] for plugin in plugins
+            ]
+
     def every_selected_probe(self, experiment: dict) -> list[dict]:
         selected = experiment["selection"]["trigger_experiment"] + "/"
         return [
@@ -1507,14 +1585,23 @@ class ValidateMergecraftTests(unittest.TestCase):
         }
         verbs = self.builtin_plugin("cc-plugin-verbs")
 
+        def no_probe_loads_a_builtin(experiment: dict) -> None:
+            for run in self.every_selected_probe(experiment):
+                self.run_without_builtin_plugins(run)
+            return None
+
         def every_probe(experiment: dict) -> None:
             for run in self.every_selected_probe(experiment):
+                self.run_without_builtin_plugins(run)
                 self.run_with_builtin_plugins(run)
             return None
 
         def first_probe(diagnostic: str | None, *changes):
+            # Each change starts from a probe on a client that loads no
+            # built-in plugin.
             def mutate(experiment: dict) -> str | None:
                 run = self.selected_relation_run(experiment, 0)
+                self.run_without_builtin_plugins(run)
                 for change in changes:
                     change(run)
                 return diagnostic
@@ -1564,7 +1651,10 @@ class ValidateMergecraftTests(unittest.TestCase):
         controls = "native configured controls"
         self.assert_strict_relation_mutations(
             {
-                "retained probes load no built-in plugin": lambda experiment: None,
+                "retained probes load their built-in plugins": (
+                    lambda experiment: None
+                ),
+                "no probe loads a built-in plugin": no_probe_loads_a_builtin,
                 "every probe runs the client as shipped": every_probe,
                 "probes load different built-in plugins": first_probe(
                     None,
@@ -1662,10 +1752,10 @@ class ValidateMergecraftTests(unittest.TestCase):
                 "another plugin beside the built-in plugins": first_probe(
                     exclusivity, shipped, loads(other)
                 ),
-                "retained client loads another plugin": first_probe(
+                "a client without built-ins loads another plugin": first_probe(
                     exclusivity, loads(other)
                 ),
-                "retained client loads only another plugin": first_probe(
+                "a client without built-ins loads only another plugin": first_probe(
                     exclusivity,
                     lambda run: run["init"].update(plugins=[other]),
                     observes(["other-plugin"]),
@@ -1705,7 +1795,8 @@ class ValidateMergecraftTests(unittest.TestCase):
                 "the probe turns a built-in plugin on": first_probe(
                     controls, settings({"cc-plugin-verbs@builtin": True})
                 ),
-            }
+            },
+            writer_only=("no probe loads a built-in plugin",),
         )
 
     def every_selected_behavior_run(self, experiment: dict) -> list[dict]:
@@ -1729,8 +1820,14 @@ class ValidateMergecraftTests(unittest.TestCase):
     def test_strict_relation_behavior_runs_run_with_builtin_plugins_on(
         self,
     ) -> None:
+        def no_run_loads_a_builtin(experiment: dict) -> None:
+            for run in self.every_selected_behavior_run(experiment):
+                self.run_without_builtin_plugins(run)
+            return None
+
         def every_run(experiment: dict) -> None:
             for run in self.every_selected_behavior_run(experiment):
+                self.run_without_builtin_plugins(run)
                 self.behavior_run_with_builtin_plugins(run)
             return None
 
@@ -1743,10 +1840,12 @@ class ValidateMergecraftTests(unittest.TestCase):
         verbs = self.builtin_plugin("cc-plugin-verbs")
 
         def first_run(diagnostic: str | None, *changes):
-            # Case 0 retains a compact argv and case 11 a full invocation.
+            # Case 0 has a compact argv and case 11 a full invocation. Each
+            # change starts from a run on a client that loads no built-in plugin.
             def mutate(experiment: dict) -> str | None:
                 for case in (0, 11):
                     run = self.selected_relation_run(experiment, case, 1)
+                    self.run_without_builtin_plugins(run)
                     for change in changes:
                         change(run)
                 return diagnostic
@@ -1771,7 +1870,10 @@ class ValidateMergecraftTests(unittest.TestCase):
         isolation = "behavior isolation"
         self.assert_strict_relation_mutations(
             {
-                "retained behavior runs load no built-in plugin": lambda experiment: None,
+                "retained behavior runs load their built-in plugins": (
+                    lambda experiment: None
+                ),
+                "no behavior run loads a built-in plugin": no_run_loads_a_builtin,
                 "every behavior run runs the client as shipped": every_run,
                 "runs load different built-in plugins": first_run(
                     None,
@@ -1788,7 +1890,7 @@ class ValidateMergecraftTests(unittest.TestCase):
                 "another plugin beside the built-in plugins": first_run(
                     isolation, shipped, loads(other)
                 ),
-                "retained client loads another plugin": first_run(
+                "a client without built-ins loads another plugin": first_run(
                     isolation, loads(other)
                 ),
                 "the relations candidate as a plugin": first_run(
@@ -1848,7 +1950,8 @@ class ValidateMergecraftTests(unittest.TestCase):
                     shipped,
                     lambda run: run.update(tool_use=[{"name": "Skill", "input": {}}]),
                 ),
-            }
+            },
+            writer_only=("no behavior run loads a built-in plugin",),
         )
 
     def test_strict_relation_behavior_commands_turn_no_plugin_off(self) -> None:
@@ -1869,7 +1972,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
 
         def command(change, diagnostic: str | None, *, cases=None):
-            # Case 0 retains a compact argv and case 11 a full invocation. An
+            # Case 0 has a compact argv and case 11 a full invocation. An
             # accepted row changes both. The validator stops at the first run it
             # refuses, so a refused row changes one run only (case 0 unless
             # named) and claims no coverage of the other form.
@@ -2048,14 +2151,38 @@ class ValidateMergecraftTests(unittest.TestCase):
         self,
     ) -> None:
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        names = (
+            "cc-plugin-agents-md, cc-plugin-plugin-authoring, cc-plugin-privacy, "
+            + "cc-plugin-verbs"
+        )
+        retained = [
+            "maintaining-issue-pr-relations behavior runs on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (51 runs)",
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (13 probes)",
+        ]
         for flags in ((), ("--source-stage",)):
             with self.subTest(flags=flags, evidence="retained"):
                 result = self.run_validator(*flags)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn("built-in", result.stdout)
+                lines = result.stdout.splitlines()
+                self.assertEqual(
+                    [line for line in lines if "built-in" in line], retained
+                )
 
         experiment = json.loads(path.read_bytes())
+        for run in self.every_selected_behavior_run(experiment):
+            self.run_without_builtin_plugins(run)
         probes = self.every_selected_probe(experiment)
+        for run in probes:
+            self.run_without_builtin_plugins(run)
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags, evidence="no built-in plugins"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("built-in", result.stdout)
+
         for run in probes[:-1]:
             self.run_with_builtin_plugins(run)
         self.run_with_builtin_plugins(
@@ -2087,6 +2214,8 @@ class ValidateMergecraftTests(unittest.TestCase):
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
         experiment = json.loads(path.read_bytes())
         behavior = self.every_selected_behavior_run(experiment)
+        for run in behavior + self.every_selected_probe(experiment):
+            self.run_without_builtin_plugins(run)
         on_2_1_346 = (
             "cc-plugin-agents-md",
             "cc-plugin-privacy",
@@ -2560,7 +2689,15 @@ class ValidateMergecraftTests(unittest.TestCase):
                 elif change == "wrong response":
                     grade["response_sha256"] = "0" * 64
                 else:
-                    grading["trigger_runs"][0]["passed"] = False
+                    trigger_id = (
+                        f"{original_experiment['selection']['trigger_experiment']}"
+                        "/case-00"
+                    )
+                    next(
+                        row
+                        for row in grading["trigger_runs"]
+                        if row["run_id"] == trigger_id
+                    )["passed"] = False
                 (folder / "experiment.json").write_text(json.dumps(experiment), encoding="utf-8")
                 (folder / "grading.json").write_text(json.dumps(grading), encoding="utf-8")
                 for flags in ((), ("--source-stage",)):
