@@ -11,6 +11,7 @@ import ast
 import contextlib
 import fcntl
 import importlib
+import inspect
 import io
 import json
 import os
@@ -203,6 +204,13 @@ def replace_program():
 
 
 if argv == ["--version"]:
+    with open(os.environ["FAKE_AGY_CALLS"]) as recorded:
+        reads = sum(json.loads(line)["argv"] == argv for line in recorded)
+    if reads <= scenario.get("version_failures", 0):
+        # The first reads of the version fail, as a CLI whose version cannot
+        # be read at that moment would.
+        print("error: the version could not be read", file=sys.stderr)
+        sys.exit(1)
     if os.path.exists(replaced_marker) and "version_after_replace" in scenario:
         print(scenario["version_after_replace"])
     else:
@@ -358,10 +366,12 @@ class Caller(unittest.TestCase):
         self.script(turn={"stdout": success("No factual errors found.")})
 
     def script(self, *, turn, signed_in=True, models=MODELS, models_sleep=0, version="1.5.28",
-               replaced=False, version_after_replace=None, help_text=HELP_TEXT):
+               replaced=False, version_after_replace=None, help_text=HELP_TEXT,
+               version_failures=0):
         scenario = {"signed_in": signed_in, "models": models, "turn": turn,
                     "models_sleep": models_sleep, "version": version,
-                    "replaced_during_check": replaced, "help": help_text}
+                    "replaced_during_check": replaced, "help": help_text,
+                    "version_failures": version_failures}
         if version_after_replace is not None:
             scenario["version_after_replace"] = version_after_replace
         self.scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
@@ -727,6 +737,32 @@ class ConsumerExamples(Caller):
                          ("1.5.29", "during_checks"))
         self.assertEqual([call["argv"] for call in self.calls()].count(["--version"]), 1)
 
+    def test_a_version_the_checks_could_not_read_is_read_after_the_run(self):
+        # The version could not be read during the checks, and nothing replaced
+        # the program. The helper reads the version of the program the worker
+        # started from once the run ends.
+        self.script(turn={"stdout": success("Done.")}, version="1.5.30", version_failures=1)
+        result = self.run_helper(self.request())
+
+        self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+        self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
+                         ("1.5.30", "after_run"))
+        self.assertEqual([call["argv"] for call in self.calls()].count(["--version"]), 2)
+        self.assertFalse(Path(str(self.calls_path) + ".replaced").exists())
+
+    def test_a_version_read_after_the_run_is_never_that_of_a_program_that_did_not_run(self):
+        # The version could not be read during the checks, and the worker's own
+        # start updated agy while it ran. The program there after the run is not
+        # the one that ran, so no version is recorded as the one that ran.
+        self.script(turn={"stdout": success("Done."), "update_during_run": True},
+                    version="1.5.29", version_after_replace="1.5.32", version_failures=1)
+        result = self.run_helper(self.request())
+
+        self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+        self.assertTrue(Path(str(self.calls_path) + ".replaced").exists())
+        self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
+                         (None, None))
+
     def test_a_run_whose_log_and_transcript_cannot_be_read_says_what_was_not_observed(self):
         # The CLI takes --log-file but writes nothing there, so the log cannot
         # be read, and without it no transcript can be found.
@@ -783,6 +819,39 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["reason"], "helper_failed")
         self.assertTrue(result["worker_process"]["started"])
         self.assert_extras_unread(result, worker_may_have_run=True)
+
+    def failed_after_the_start(self, step):
+        """The version a run records when its helper fails after the worker's
+        start, at the named step."""
+        def failing(*arguments):
+            raise RuntimeError("synthetic failure after the worker's start")
+
+        result = self.in_process(self.request(), **{step: failing})
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "helper_failed")
+        self.assertTrue(result["worker_process"]["started"])
+        return result["agy"]["version"], result["agy"]["version_read"]
+
+    def test_a_helper_failure_after_the_start_names_no_version_of_a_replaced_program(self):
+        # An update replaced agy between the checks and the start, and the
+        # helper failed before it settled the version. The version the checks
+        # read is not the version that ran, so the result names none.
+        self.script(turn={"stdout": success("Done.")}, version="1.5.29", replaced=True,
+                    version_after_replace="1.5.32")
+        self.assertEqual(self.failed_after_the_start("parse_report"), (None, None))
+
+    def test_a_helper_failure_after_the_start_keeps_the_version_the_records_tie_to_the_run(self):
+        # Nothing replaced agy, so the claim and worker records tie the version
+        # the checks read to the program the worker started from.
+        self.assertEqual(self.failed_after_the_start("parse_report"),
+                         ("1.5.28", "during_checks"))
+
+    def test_a_helper_failure_after_the_version_was_read_after_the_run_keeps_that_version(self):
+        # The helper read the replacement's version once the run ended, then
+        # failed while reading the log.
+        self.script(turn={"stdout": success("Done.")}, version="1.5.29", replaced=True,
+                    version_after_replace="1.5.32")
+        self.assertEqual(self.failed_after_the_start("read_log"), ("1.5.32", "after_run"))
 
     def test_an_option_the_installed_cli_lacks_is_its_own_outcome_before_anything_is_sent(self):
         self.script(turn={"stdout": success("unused")}, version="9.0.0",
@@ -915,6 +984,31 @@ class ConsumerExamples(Caller):
         # Nothing was planned or claimed for the follow-up, and only the first turn ran.
         self.assertIsNone(self.attempt(follow_up["message_id"]))
         self.assertEqual(len(self.turns()), 1)
+
+    def test_an_added_folder_on_a_cli_without_the_add_dir_option_sends_nothing(self):
+        # The turn passes --add-dir only for a request that adds a folder, so
+        # only such a request needs it.
+        added = self.base / "skills-a"
+        added.mkdir()
+        self.script(turn={"stdout": success("Done.")}, version="9.0.0",
+                    help_text=fixture("synthesized-help-without-add-dir.txt"))
+        request = self.request(additional_directories=[str(added)])
+        result = self.run_helper(request)
+
+        self.assert_not_sent(result, "cli_incompatible")
+        self.assertEqual(result["reason"], "option_missing")
+        self.assertEqual(result["cli_missing"], {"options": ["--add-dir"]})
+        for named in ("agy 9.0.0", "--add-dir", "Nothing was sent"):
+            self.assertIn(named, result["detail"])
+        self.assertEqual([call["argv"] for call in self.calls()], [["--version"], ["--help"]])
+        self.assertIsNone(self.attempt(request["message_id"]))
+
+        # The same help runs a turn whose request adds no folder.
+        alone = self.fresh("review-notes-without-added-folders")
+        self.assert_completed(self.run_helper(alone), response="Done.",
+                              conversation_id=NEW_CONVERSATION)
+        [turn] = self.turns()
+        self.assertNotIn("--add-dir", turn["argv"])
 
     def test_a_result_without_a_needed_field_is_its_own_outcome(self):
         report = fixture("synthesized-result-without-usage.json")
@@ -2559,8 +2653,8 @@ class ProcedureBinding(unittest.TestCase):
                 continue
             if start <= node.lineno <= end or own_flags.lineno <= node.lineno <= own_flags.end_lineno:
                 continue
-            # The CLI's flags, listing separator, task argument, and environment
-            # variables, such as the one that turns off its updater.
+            # The CLI's flags, listing separator, task argument, and its text
+            # that starts with AGY_, such as the prefix of its error line.
             if (node.value.startswith("--") or "\t" in node.value or "print=" in node.value
                     or node.value.startswith("AGY_")):
                 found.append((node.lineno, node.value))
@@ -2641,8 +2735,9 @@ class ProcedureBinding(unittest.TestCase):
         rechecked = (helper.SHUTDOWN_GRACE_SECONDS + helper.DRAIN_SECONDS
                      + helper.TERMINATE_GRACE_SECONDS + helper.PREFLIGHT_SECONDS["sign_in"]
                      + helper.TERMINATE_GRACE_SECONDS)
-        # Any run may then read the version once more, when an update replaced
-        # the program between the checks and the start.
+        # Any run may then read the version once more, when the checks read no
+        # version of the program the worker started from: an update replaced it
+        # between the checks and the start, or its version could not be read then.
         reread = helper.PREFLIGHT_SECONDS["version"] + helper.TERMINATE_GRACE_SECONDS
         overhead = lock + preflight + max(stopped, rechecked) + reread + mailbox
         stated = re.search(r"at least `wait_seconds` plus (\w+) minutes", reference_prose())
@@ -2681,6 +2776,56 @@ class ProcedureBinding(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertRegex(facts, "`" + re.escape(flag) + "[`= ]")
         self.assertIn("the helper never passes `--disable-slash-commands`", facts)
+
+    def test_every_option_a_turn_passes_only_for_some_requests_has_its_own_example(self):
+        # One example covers help that lacks an option every turn passes. An
+        # option passed only for some requests is needed only by those, so each
+        # has an example whose request needs it, with help that lacks only it.
+        # The log option serves only extras, which other examples cover.
+        examples = {
+            "--conversation": (
+                "synthesized-help-without-conversation.txt",
+                "test_a_continuation_on_a_cli_without_the_conversation_option_sends_nothing"),
+            "--add-dir": (
+                "synthesized-help-without-add-dir.txt",
+                "test_an_added_folder_on_a_cli_without_the_add_dir_option_sends_nothing"),
+        }
+        helper = load_helper(self)
+        # The turns compared vary each optional request field, each permission
+        # mode, and whether a conversation continues.
+        self.assertEqual(helper.OPTIONAL, {"additional_directories", "previous_operation_id",
+                                           "after_attempt", "decision_ref"},
+                         "vary each new optional request field here")
+        base = {key: value for key, value in reference_request().items()
+                if key not in helper.OPTIONAL}
+        variants = [{}, {"additional_directories": ["/absolute/added"]},
+                    {"previous_operation_id": "earlier-operation"},
+                    {"after_attempt": "earlier-attempt", "decision_ref": "synthetic://decision"},
+                    *({"permission_mode": mode} for mode in helper.MODES)]
+        passed = [set(helper.turn_options(helper.turn_arguments(
+                      "agy", {**base, **changes}, None, conversation)))
+                  for changes in variants for conversation in (None, NEW_CONVERSATION)]
+        # Every option the function can write counts, even one no turn here passed.
+        named = {name: value for name, value in vars(helper).items()
+                 if isinstance(value, str) and value.startswith("--")}
+        written = set()
+        for node in ast.walk(ast.parse(inspect.getsource(helper.turn_arguments))):
+            value = (node.value if isinstance(node, ast.Constant)
+                     else named.get(node.id) if isinstance(node, ast.Name) else None)
+            if isinstance(value, str) and value.startswith("--"):
+                written.add(value.split("=", 1)[0])
+        sometimes = ((written | set.union(*passed)) - set.intersection(*passed)
+                     - {helper.LOG_OPTION})
+        self.assertEqual(sometimes, set(examples))
+        for option, (help_name, test_name) in examples.items():
+            with self.subTest(option=option):
+                self.assertEqual(helper.listed_options(fixture(help_name)),
+                                 helper.listed_options(HELP_TEXT) - {option})
+                example = getattr(ConsumerExamples, test_name, None)
+                self.assertIsNotNone(example, f"no consumer example {test_name}")
+                source = inspect.getsource(example)
+                for expected in (f'"{help_name}"', '"option_missing"', f'["{option}"]'):
+                    self.assertIn(expected, source)
 
     def test_the_procedure_states_what_the_activity_report_can_show(self):
         prose = reference_prose()
@@ -2758,6 +2903,18 @@ class ProcedureBinding(unittest.TestCase):
         self.assertIn("(#what-the-helper-checks)", next_step)
         entry = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("never declines to send because of the version", entry)
+
+    def test_the_procedure_says_each_case_in_which_the_version_is_read_after_the_run(self):
+        # The checks can read no version of the program the worker started from
+        # because an update replaced it or because its version could not be read.
+        checks = reference_prose().split("## What The Helper Checks", 1)[1].split("## ", 1)[0]
+        defining = [sentence for sentence in re.split(r"(?<=\.)\s+", checks)
+                    if "`after_run` when" in sentence]
+        self.assertEqual(len(defining), 1, defining)
+        for required in ("replaced the program between the checks and the start",
+                         "could not be read"):
+            with self.subTest(required=required):
+                self.assertIn(required, defining[0])
 
     def test_every_fixture_says_whether_it_was_captured_or_synthesized(self):
         provenance = json.loads((FIXTURES / "provenance.json").read_text(encoding="utf-8"))

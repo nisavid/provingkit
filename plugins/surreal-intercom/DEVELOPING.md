@@ -68,14 +68,18 @@ as it is, with the CLI's self-update as the caller left it. No version, whether
 never named, older, or unreadable, may stop a send, and no test or check may
 require a particular version; the helper's code names no version. Each result
 must record the version that ran: the one the checks read when the worker
-started from that program, the replacement's, read after the run, when an
-update replaced the program between the checks and the start, and none when
-neither can be tied to it. A result that `show` or a repeated `run` rebuilds
-from the retained records must carry the version the checks read only when the
-claim and worker records tie it to the program the worker started from, and
-none otherwise. Help that lists options in the form the helper reads but lacks
-one that the turn needs must end in `cli_incompatible` before any plan, claim,
-or send, and help that the helper cannot read must stop nothing. The turn needs
+started from that program; otherwise that program's own, read after the run
+once the helper has confirmed that it is still the file the worker started
+from, as when an update replaced the program between the checks and the start
+or its version could not be read then; and none when neither can be tied to
+it. A result that `show` or a repeated `run` rebuilds from the retained
+records, and one that a helper failure ends after the worker's start, must
+carry the version the checks read only when the claim and worker records tie
+it to the program the worker started from. Otherwise a rebuilt result carries
+none, and one that a helper failure ends keeps only a version read after the
+run. Help that lists options in the form the helper reads but lacks one that
+the turn needs must end in `cli_incompatible` before any plan, claim, or send,
+and help that the helper cannot read must stop nothing. The turn needs
 every option it passes except `--log-file`, whose log serves only extras: help
 in that form without it must leave it out of the turn, and the run must return
 its core result. An option the CLI refuses at the start and a needed result

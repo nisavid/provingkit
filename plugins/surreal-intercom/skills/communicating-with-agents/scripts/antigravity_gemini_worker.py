@@ -1012,8 +1012,9 @@ def settle_version(result, agy, checked, started, cwd, umask):
     """Record the version of the program the worker started from.
 
     When that program is the one whose version the checks read, that version
-    stands. When an update replaced it in between, the replacement's version is
-    read after the run, if it is still the file the worker started from.
+    stands. Otherwise, as when an update replaced it in between or its version
+    could not be read during the checks, its version is read after the run, if
+    it is still the file the worker started from.
     """
     if checked is not None and started == checked:
         return
@@ -1536,6 +1537,7 @@ def start_operation(root, writer, directory, request, state):
         result["task_sent"] = "possibly" if started else "no"
         if started:
             may_have_started(result)
+            retained_version(directory, result)
     try:
         writer.write_json(directory / "result.json", result)
     except (StorageRefusal, OSError) as error:
@@ -1787,14 +1789,19 @@ def retained_result(directory, operation_id, running, matched=True):
 
 
 def retained_version(directory, result):
-    """Restore the version the checks read when the claim and worker records tie
-    it to the program the worker started from; otherwise it stays null.
+    """Settle the version of a result that launch did not conclude although its
+    worker may have started: a rebuilt result, or one whose helper failed after
+    the worker's start.
 
-    A record that cannot be read, or that was written without these fields,
-    ties nothing.
+    The version the checks read stands, as during_checks, only when the claim
+    and worker records tie it to the program the worker started from. A
+    version read after the run, or none, stays as it is. A record that cannot
+    be read, or that was written without these fields, ties nothing.
     """
     if "agy" not in result:
         return
+    if result["agy"]["version_read"] == "during_checks":
+        result["agy"].update(version=None, version_read=None)
     try:
         claim = read_json(directory / "claim.json")
         worker = read_json(directory / "worker.json")

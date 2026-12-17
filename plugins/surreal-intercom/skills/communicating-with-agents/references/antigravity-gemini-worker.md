@@ -75,17 +75,19 @@ names it.
 Every result records, as a fact, the version that ran: `agy.version` is what
 `agy --version` printed for the program the worker started from, and
 `agy.version_read` says when the helper read it. It is `during_checks` when the
-worker started from the program whose version the checks read, and
-`after_run` when an update replaced the program between the checks and the
-start, so the helper read the replacement's version once the run ended. When
-neither reading can be tied to the program that ran, both are `null`. A worker
-keeps running the program it started from, whatever an update writes in its
-place. `show` and a repeated `run` never start `agy`. When they rebuild a
-result from the retained records, it carries the version that the checks read,
-with `during_checks`, only when the claim and worker records tie that reading
-to the program the worker started from. Otherwise both are `null`, as they are
-when the worker had not started yet or the records do not hold that tie. To see
-the installed version, run:
+worker started from the program whose version the checks read. It is
+`after_run` when the checks read no version of the program the worker started
+from, because an update replaced the program between the checks and the start
+or because its version could not be read then: the helper read that program's
+version once the run ended, after confirming that it was still the file the
+worker started from. When neither reading can be tied to the program that ran,
+both are `null`. A worker keeps running the program it started from, whatever
+an update writes in its place. `show` and a repeated `run` never start `agy`.
+When they rebuild a result from the retained records, it carries the version
+that the checks read, with `during_checks`, only when the claim and worker
+records tie that reading to the program the worker started from. Otherwise both
+are `null`, as they are when the worker had not started yet or the records do
+not hold that tie. To see the installed version, run:
 
 ```sh
 agy --version
