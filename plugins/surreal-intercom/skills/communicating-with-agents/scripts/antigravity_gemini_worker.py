@@ -71,6 +71,10 @@ MODELS_ARGUMENTS = ("models",)
 EFFORT_TOKEN = re.compile(r"[a-z0-9]+\Z")
 MODES = ("accept-edits", "auto", "plan")  # --mode only warns on other values.
 TASK_FLAG = "--print="  # The task travels in this one argument.
+# This option names the run's log, which serves only extras. When the help
+# lists options in the form the helper reads but not this one, the turn leaves
+# it out and runs without a log.
+LOG_OPTION = "--log-file"
 SUCCESS_EXIT = 0
 # The fields read from the one JSON object that a turn prints, with their
 # types. The result reports them under these names, and ignores any other
@@ -270,13 +274,15 @@ def is_task_argument(item):
 
 
 def turn_arguments(agy, request, log_path, conversation_id):
+    """A turn's command line; without a log_path, it requests no log."""
     arguments = [
         agy, TASK_FLAG + request["payload"], "--output-format", "json",
         "--model", selection_slug(request["model"], request["effort"]),
         "--mode", request["permission_mode"],
         "--print-timeout", f"{request['wait_seconds']}s",
-        "--log-file", str(log_path),
     ]
+    if log_path is not None:
+        arguments += [LOG_OPTION, str(log_path)]
     if conversation_id is not None:
         arguments += ["--conversation", conversation_id]
     for directory in request.get("additional_directories", []):
@@ -507,13 +513,6 @@ DETAILS = {
     "not_signed_in": "Antigravity has no usable sign-in. The operator signs in.",
     "sign_in_lost_during_run": "Antigravity lost its sign-in during the run. The operator signs in.",
     "selection_not_offered": "The installed CLI does not offer this model and effort.",
-    "option_missing": ("The installed CLI's help does not list an option this helper passes; "
-                       "nothing was sent. cli_missing names it and agy.version the version."),
-    "option_rejected": ("The CLI refused an option this helper passed. cli_missing names it "
-                        "and agy.version the version."),
-    "result_field_missing": ("The CLI's result lacks a field this helper needs. cli_missing "
-                             "names it and agy.version the version; the fields it did return "
-                             "are kept."),
     "original_invocation_running": (
         "The original invocation is still running, so no final result is retained yet. "
         "Read the operation again after it exits."),
@@ -691,24 +690,28 @@ def base_result(request):
 EXTRAS = (("model_observed", "cli-log"), ("permission_mode.observed", "cli-log"),
           ("worker_activity", "cli-transcript"))
 NO_RUN_READ = "No worker ran for this result, so no log or transcript was read."
+MAY_HAVE_STARTED = ("A worker may have started for this operation, but this result read no "
+                    "log or transcript.")
+LOG_UNREADABLE = "The CLI's log could not be read."
+NO_LOG_REQUESTED = (f"The installed CLI's help does not list {LOG_OPTION}, so this run "
+                    "requested no log and read none.")
 
 
-def extras_not_observed(result, log_read):
+def extras_not_observed(result, unread):
     """The extras that this run's log and transcript did not show, each with why.
 
-    The core result never depends on them. log_read says whether the log
-    could be read at all.
+    The core result never depends on them. unread says why the log was not
+    read, or is None when it was.
     """
-    unread = "The CLI's log could not be read."
     missing = []
     if not result["model_observed"]["labels"]:
-        missing.append(("model_observed", unread if not log_read else (
+        missing.append(("model_observed", unread or (
             "The part of the CLI's log that this helper read names no model label in the form "
             "it reads. The CLI's documented result does not name the model that ran, so the "
             "model and effort that ran were not observed; selection records the ones "
             "requested.")))
     if result["permission_mode"]["observed"] is None:
-        missing.append(("permission_mode.observed", unread if not log_read else (
+        missing.append(("permission_mode.observed", unread or (
             "The part of the CLI's log that this helper read names no agent mode in the form it "
             "reads, so the mode that ran was not observed; permission_mode.requested records "
             "the one requested.")))
@@ -717,6 +720,13 @@ def extras_not_observed(result, log_read):
     sources = dict(EXTRAS)
     return [{"extra": name, "source": sources[name], "reason": reason}
             for name, reason in missing]
+
+
+def may_have_started(result):
+    """Keep the seeded extras reasons true for a result whose worker may have started."""
+    for entry in result.get("extras_not_observed", []):
+        if entry["reason"] == NO_RUN_READ:
+            entry["reason"] = MAY_HAVE_STARTED
 
 
 def record_result(operation_id):
@@ -933,7 +943,8 @@ def offered_models(agy, cwd, umask):
 
 
 def preflight(request, result, umask, conversation):
-    """Check what the turn uses; return the program and the identity whose version was read.
+    """Check what the turn needs; return the program, the identity whose version
+    was read, and whether the turn requests a log.
 
     The version is recorded, never compared: no version stops a send.
     """
@@ -952,14 +963,16 @@ def preflight(request, result, umask, conversation):
     listed = help_options(agy, workspace, umask)
     # Help that lists no option in the form this helper reads cannot tell what
     # is missing, so it stops nothing; the run's own refusal would still show.
+    # The log option serves only extras, so the turn needs every option but it.
+    log_requested = listed is None or LOG_OPTION in listed
     if listed is not None:
-        needed = turn_options(turn_arguments(agy, request, Path(workspace), conversation))
+        needed = turn_options(turn_arguments(agy, request, None, conversation))
         missing = [option for option in needed if option not in listed]
         if missing:
             result["cli_missing"] = {"options": missing}
             raise Refusal("cli_incompatible", "option_missing",
                           f"The installed {version_named(result['agy']['version'])} does not "
-                          f"list {', '.join(missing)} in its help, and this turn passes it. "
+                          f"list {', '.join(missing)} in its help, and this turn needs it. "
                           "Nothing was sent.")
     status = sign_in_status(agy, workspace, umask)
     result["sign_in"]["before"] = status
@@ -980,7 +993,7 @@ def preflight(request, result, umask, conversation):
     if not selection["offered"]:
         raise Refusal("unsupported_selection", "selection_not_offered")
     selection["label"] = offered[selection["slug"]]
-    return agy, checked
+    return agy, checked, log_requested
 
 
 def incompatible_detail(result, reason):
@@ -1293,17 +1306,18 @@ PLACEMENT_STATEMENTS = {
 }
 
 
-def read_activity(app_data, result, request, previous_turns=None):
+def read_activity(app_data, result, request, previous_turns=None, log_requested=True):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
     Returns (worker_activity, placement), where placement is turn_placement's
     answer for a transcript of the observed form, or None. The activity is
     unknown, never none, when this run's report names no conversation or turn,
     the CLI answered in a different conversation or its count shows no turn
-    after the earlier operation's, the transcript is missing, unreadable, or
-    not of the form the adapter facts describe, or its last turn is not shown
-    to be this run's alone. Each place is kept as a folder's role and a path
-    relative to that folder, or withheld, never as a host or home path.
+    after the earlier operation's, no log names the app data folder, the
+    transcript is missing, unreadable, or not of the form the adapter facts
+    describe, or its last turn is not shown to be this run's alone. Each place
+    is kept as a folder's role and a path relative to that folder, or withheld,
+    never as a host or home path.
     """
     hide = Withholding()
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
@@ -1320,6 +1334,10 @@ def read_activity(app_data, result, request, previous_turns=None):
                                 f"{plural(previous_turns, 'turn')} and this run's CLI reported "
                                 f"{turns}, so no turn after the earlier result's count was shown "
                                 f"and this result {CANNOT_SHOW}."), None
+    if not log_requested:
+        return unknown_activity(f"{NO_LOG_REQUESTED} The CLI's log is where this helper finds "
+                                "the app data folder that keeps the conversation transcript, so "
+                                f"this result found no transcript and {CANNOT_SHOW}."), None
     if not app_data:
         return unknown_activity("The part of the CLI's log that this helper read does not name "
                                 "its app data folder, so this result found no conversation "
@@ -1515,6 +1533,8 @@ def start_operation(root, writer, directory, request, state):
         conclude(result, "lost" if started else "refused", "helper_failed",
                  f"The helper failed: {type(error).__name__}: {error}")
         result["task_sent"] = "possibly" if started else "no"
+        if started:
+            may_have_started(result)
     try:
         writer.write_json(directory / "result.json", result)
     except (StorageRefusal, OSError) as error:
@@ -1528,7 +1548,7 @@ def execute(root, writer, directory, request, result, state):
     if "previous_operation_id" in request:
         previous = continuation_target(root, writer, request)
     conversation = previous[0] if previous else None
-    agy, checked = preflight(request, result, state.umask, conversation)
+    program = preflight(request, result, state.umask, conversation)
     check_interrupt(state)
     recipient = {"thread_id": "antigravity:" + (conversation or "new-conversation"),
                  "host_id": "local"}
@@ -1552,8 +1572,7 @@ def execute(root, writer, directory, request, result, state):
                           "operation sent nothing. Reconcile the existing attempt.")
         result["mailbox"]["claimed"] = True
         try:
-            launch(writer, directory, request, result, state, (agy, checked), mailbox,
-                   previous)
+            launch(writer, directory, request, result, state, program, mailbox, previous)
         except BaseException as error:
             if not result["worker_process"]["started"]:
                 # A claimed attempt whose worker never started always ends in a
@@ -1566,15 +1585,17 @@ def execute(root, writer, directory, request, result, state):
         mailbox.close()
 
 
-def record_worker(writer, directory, result, pid):
-    """Retain the worker's process group, so that show can tell whether it still runs.
+def record_worker(writer, directory, result, pid, started_from):
+    """Retain the worker's process group, so that show can tell whether it still runs,
+    and the identity of the program it started from.
 
     It runs between the worker's start and its supervision, so it never raises.
     """
     try:
         writer.write_json(directory / "worker.json", {
             "process_group": pid, "leader_start": process_start(pid),
-            "started_at": result["started_at"]})
+            "started_at": result["started_at"],
+            "started_from": list(started_from) if started_from else None})
         result["refs"]["worker"] = str(directory / "worker.json")
     except Exception as error:
         result["refs"]["worker"] = f"not retained: {error}"
@@ -1583,18 +1604,20 @@ def record_worker(writer, directory, result, pid):
 def launch(writer, directory, request, result, state, program, mailbox, previous):
     """Start the worker once, supervise it, and conclude the result.
 
-    program is the CLI's path and the identity whose version the checks read.
-    Before the worker starts, an interrupt or a storage or process failure
-    raises Refusal. Once it has started, worker_process.started is true, and an
-    unexpected error propagates only after supervise has stopped the worker.
+    program is the CLI's path, the identity whose version the checks read, and
+    whether the turn requests a log. Before the worker starts, an interrupt or a
+    storage or process failure raises Refusal. Once it has started,
+    worker_process.started is true, and an unexpected error propagates only
+    after supervise has stopped the worker.
     """
-    agy, checked = program
+    agy, checked, log_requested = program
     conversation = previous[0] if previous else None
-    log_directory = None
+    log_directory = log_path = None
     try:
         try:
-            log_directory = Path(tempfile.mkdtemp(prefix="antigravity-worker-"))
-            log_path = log_directory / "agy.log"
+            if log_requested:
+                log_directory = Path(tempfile.mkdtemp(prefix="antigravity-worker-"))
+                log_path = log_directory / "agy.log"
             arguments = turn_arguments(agy, request, log_path, conversation)
             check_interrupt(state)
             # The operation directory and its request record, made under the
@@ -1605,6 +1628,10 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
                 "conversation_id": conversation, "claimed_at": now(),
                 "arguments_without_task": [item for item in arguments[1:]
                                            if not is_task_argument(item)],
+                # The version the checks read and the program it was read from,
+                # so that a result rebuilt from the records can tie it to the run.
+                "agy_path": agy, "agy_version": result["agy"]["version"],
+                "version_read_from": list(checked) if checked else None,
             })
             result["refs"]["claim"] = str(directory / "claim.json")
             # The claim record, which exists, is the evidence for the start.
@@ -1625,7 +1652,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
         started_from = program_identity(agy)
         result["worker_process"]["started"] = True
         result["task_sent"] = "possibly"
-        record_worker(writer, directory, result, process.pid)
+        record_worker(writer, directory, result, process.pid, started_from)
         deadline = started + request["wait_seconds"] + SHUTDOWN_GRACE_SECONDS
         stdout, stderr, stopped_by, interrupted, remaining = supervise(process, deadline, state)
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
@@ -1649,13 +1676,13 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
             result["sign_in"]["after"] = status
             if status == "not_signed_in":
                 outcome, reason = "sign_in_required", "sign_in_lost_during_run"
-        facts = read_log(log_path)
+        facts = read_log(log_path) if log_requested else None
         kept, labels, mode, app_data = (
             (facts["kept"], facts["labels"], facts["mode"], facts["app_data"]) if facts
             else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
         result["worker_activity"], placement = read_activity(
-            app_data, result, request, previous[1] if previous else None)
+            app_data, result, request, previous[1] if previous else None, log_requested)
         # A turn that the transcript shows opening before this worker started
         # is not this run's, whatever the count says.
         if outcome == "completed" and placement == "before":
@@ -1670,7 +1697,8 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
                                             for label in labels)
                                else True if labels and result["log_complete"] else None))
         result["permission_mode"]["observed"] = mode
-        result["extras_not_observed"] = extras_not_observed(result, facts is not None)
+        result["extras_not_observed"] = extras_not_observed(
+            result, None if facts else LOG_UNREADABLE if log_requested else NO_LOG_REQUESTED)
         for key, name, data in (
                 ("stdout", "worker.stdout", bytes(stdout.data)),
                 ("stderr", "worker.stderr", bytes(stderr.data)),
@@ -1730,8 +1758,12 @@ def retained_result(directory, operation_id, running, matched=True):
         result["worker_process"]["started"] = None
         conclude(result, "in_progress", "original_invocation_running")
         result["task_sent"] = "possibly"
+        may_have_started(result)
+        retained_version(directory, result)
     elif claimed:
         result["worker_process"].update(started=None, running=worker_running(directory))
+        may_have_started(result)
+        retained_version(directory, result)
         if problem and not matched:
             conclude(result, "lost", "retained_records_unreadable", problem)
         elif problem:
@@ -1747,6 +1779,29 @@ def retained_result(directory, operation_id, running, matched=True):
     else:
         conclude(result, "refused", "interrupted_before_send")
     return result
+
+
+def retained_version(directory, result):
+    """Restore the version the checks read when the claim and worker records tie
+    it to the program the worker started from; otherwise it stays null.
+
+    A record that cannot be read, or that was written without these fields,
+    ties nothing.
+    """
+    if "agy" not in result:
+        return
+    try:
+        claim = read_json(directory / "claim.json")
+        worker = read_json(directory / "worker.json")
+    except (OSError, ValueError):
+        return
+    if not (isinstance(claim, dict) and isinstance(worker, dict)):
+        return
+    read_from, version = claim.get("version_read_from"), claim.get("agy_version")
+    if (isinstance(read_from, list) and read_from == worker.get("started_from")
+            and isinstance(version, str) and isinstance(claim.get("agy_path"), str)):
+        result["agy"].update(path=claim["agy_path"], version=version,
+                             version_read="during_checks")
 
 
 def run(arguments, state):

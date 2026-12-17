@@ -243,12 +243,14 @@ while index < len(argv):
     options.setdefault(item, []).append(argv[index + 1])
     index += 2
 turn = scenario["turn"]
-with open(options["--log-file"][0], "a") as log:
-    if turn.get("app_data_line", True):
-        log.write("I1210 15:42:00.100000 1 common.go:217] CLI app data directory: "
-                  + os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli") + "\n")
-    for line in turn.get("log", []):
-        log.write(line + "\n")
+# A turn without --log-file writes no log.
+for path in options.get("--log-file", []):
+    with open(path, "a") as log:
+        if turn.get("app_data_line", True):
+            log.write("I1210 15:42:00.100000 1 common.go:217] CLI app data directory: "
+                      + os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli") + "\n")
+        for line in turn.get("log", []):
+            log.write(line + "\n")
 with open(os.environ["FAKE_AGY_CALLS"] + ".pid", "w") as marker:
     marker.write(str(os.getpid()))
 if "transcript" in turn:
@@ -463,6 +465,19 @@ class Caller(unittest.TestCase):
         self.assertEqual(result["outcome"], outcome, result)
         self.assertEqual(result["task_sent"], "possibly")
         self.assertNotEqual(result["outcome"], "completed")
+
+    def assert_extras_unread(self, result, *, worker_may_have_run):
+        """Every extra is listed as not observed, with a reason that is true for
+        this result: it says that no worker ran only when none could have."""
+        reasons = {entry["extra"]: entry["reason"] for entry in result["extras_not_observed"]}
+        self.assertEqual(sorted(reasons),
+                         ["model_observed", "permission_mode.observed", "worker_activity"])
+        for extra, reason in reasons.items():
+            with self.subTest(extra=extra):
+                if worker_may_have_run:
+                    self.assertNotIn("no worker", reason.lower())
+                else:
+                    self.assertIn("No worker ran", reason)
 
     def assert_record(self, result, *, effort="xhigh", slug="gemini-4-neon-xhigh"):
         self.assertEqual(result["selection"]["model"], "gemini-4-neon")
@@ -732,21 +747,65 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["selection"]["slug"], "gemini-4-neon-xhigh")
         self.assertEqual(result["model_observed"]["labels"], [])
 
+    def test_a_helper_failure_after_the_start_never_says_that_no_worker_ran(self):
+        def failing(path):
+            raise RuntimeError("synthetic failure while reading the log")
+
+        result = self.in_process(self.request(), read_log=failing)
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "helper_failed")
+        self.assertTrue(result["worker_process"]["started"])
+        self.assert_extras_unread(result, worker_may_have_run=True)
+
     def test_an_option_the_installed_cli_lacks_is_its_own_outcome_before_anything_is_sent(self):
         self.script(turn={"stdout": success("unused")}, version="9.0.0",
-                    help_text=fixture("synthesized-help-without-log-file.txt"))
+                    help_text=fixture("synthesized-help-without-print-timeout.txt"))
         request = self.request()
         result = self.run_helper(request)
 
         self.assert_not_sent(result, "cli_incompatible")
         self.assertEqual(result["reason"], "option_missing")
-        self.assertEqual(result["cli_missing"], {"options": ["--log-file"]})
+        self.assertEqual(result["cli_missing"], {"options": ["--print-timeout"]})
         self.assertEqual(result["agy"]["version"], "9.0.0")
-        for named in ("agy 9.0.0", "--log-file", "Nothing was sent"):
+        for named in ("agy 9.0.0", "--print-timeout", "Nothing was sent"):
             self.assertIn(named, result["detail"])
+        self.assertNotIn("resend", result["detail"].lower())
+        self.assert_extras_unread(result, worker_may_have_run=False)
         self.assertEqual([call["argv"] for call in self.calls()], [["--version"], ["--help"]])
         self.assertIsNone(self.attempt(request["message_id"]))
         self.assertEqual(self.show(request["operation_id"])["reason"], "option_missing")
+
+    def test_a_cli_without_the_log_option_completes_with_the_core_result(self):
+        # The log serves only extras, so a CLI whose help no longer lists
+        # --log-file still runs the turn and returns its core result.
+        report = fixture("agy-1.5.32-result-success.json")
+        self.script(turn={"stdout": report, "log": NEON_XHIGH_LOG}, version="9.0.0",
+                    help_text=fixture("synthesized-help-without-log-file.txt"))
+        request = self.request()
+        result = self.run_helper(request)
+
+        self.assert_completed(result, response=report["response"],
+                              conversation_id=NEW_CONVERSATION)
+        self.core_result(result, report)
+        self.assertIsNone(result["cli_missing"])
+        self.assertEqual(result["agy"]["version"], "9.0.0")
+        [turn] = self.turns()
+        self.assertNotIn("--log-file", turn["argv"])
+        # Each extra the log would have served is listed, with why it was not observed.
+        missing = {entry["extra"]: entry for entry in result["extras_not_observed"]}
+        self.assertEqual(sorted(missing),
+                         ["model_observed", "permission_mode.observed", "worker_activity"])
+        for entry in missing.values():
+            with self.subTest(extra=entry["extra"]):
+                self.assertIn("help does not list --log-file", entry["reason"])
+                self.assertIn("requested no log", entry["reason"])
+        self.assertEqual(missing["worker_activity"]["reason"],
+                         result["worker_activity"]["statement"])
+        self.assertNotIn("log that this helper read", result["worker_activity"]["statement"])
+        self.assertIsNone(result["worker_activity"]["loaded_skills"])
+        self.assertIsNone(result["log_complete"])
+        self.assertEqual(result["model_observed"]["labels"], [])
+        self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
 
     def test_help_the_helper_cannot_read_stops_nothing(self):
         for help_text in ("", "agy: a command-line agent\n"):
@@ -765,9 +824,45 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["reason"], "option_rejected")
         self.assertEqual(result["cli_missing"], {"options": ["--no-such-option"]})
         self.assertIn("agy 1.5.28", result["detail"])
+        self.assertNotIn("resend", result["detail"].lower())
         # A refused option is not a lost sign-in, so no recheck follows.
         self.assertEqual(self.calls()[-1]["argv"][0], "--print=" + request["payload"])
         self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
+    def test_an_unreadable_result_without_a_refused_option_stays_lost(self):
+        self.script(turn={"stdout": "", "exit": 2, "stderr": "panic: runtime error\n"})
+        request = self.request()
+        result = self.run_helper(request)
+
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "result_unreadable")
+        self.assertIsNone(result["cli_missing"])
+        # A run that failed for an unknown reason may have lost its sign-in.
+        self.assertEqual(result["sign_in"]["after"], "signed_in")
+        self.assertEqual(self.calls()[-1]["argv"], ["login", "--status"])
+
+    def test_a_continuation_on_a_cli_without_the_conversation_option_sends_nothing(self):
+        self.script(turn={"stdout": success("Line 3: the date is wrong.")})
+        first = self.request()
+        self.assert_completed(self.run_helper(first), response="Line 3: the date is wrong.",
+                              conversation_id=NEW_CONVERSATION)
+
+        self.script(turn={"stdout": success("unused", num_turns=2)}, version="9.0.0",
+                    help_text=fixture("synthesized-help-without-conversation.txt"))
+        follow_up = self.request(operation_id="review-notes-2", message_id="review-notes-2",
+                                 attempt_id="review-notes-2-attempt-1",
+                                 payload="What is the correct date on line 3?",
+                                 previous_operation_id=first["operation_id"])
+        result = self.run_helper(follow_up)
+
+        self.assertEqual(result["outcome"], "cli_incompatible", result)
+        self.assertEqual(result["reason"], "option_missing")
+        self.assertEqual(result["task_sent"], "no")
+        self.assertEqual(result["cli_missing"], {"options": ["--conversation"]})
+        self.assertIn("--conversation", result["detail"])
+        # Nothing was planned or claimed for the follow-up, and only the first turn ran.
+        self.assertIsNone(self.attempt(follow_up["message_id"]))
+        self.assertEqual(len(self.turns()), 1)
 
     def test_a_result_without_a_needed_field_is_its_own_outcome(self):
         report = fixture("synthesized-result-without-usage.json")
@@ -780,6 +875,7 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["cli_missing"], {"result_fields": ["usage"]})
         self.assertIn("agy 9.0.0", result["detail"])
         self.assertIn("usage", result["detail"])
+        self.assertNotIn("resend", result["detail"].lower())
         # What the CLI did return is kept.
         self.assertEqual(result["response"], report["response"])
         self.assertEqual(result["conversation_id"], NEW_CONVERSATION)
@@ -2069,6 +2165,31 @@ class RetainedRecords(Caller):
         self.await_exit(listing["pid"])
         self.assertEqual(self.turns(), [])
 
+    def test_a_rebuilt_result_keeps_the_version_only_while_the_records_tie_it_to_the_run(self):
+        request = self.request()
+        self.run_helper(request)
+        directory = self.records(request["operation_id"])
+        (directory / "result.json").unlink()
+
+        rebuilt = self.show(request["operation_id"])
+        self.assertEqual(rebuilt["reason"], "no_terminal_record")
+        self.assertEqual((rebuilt["agy"]["version"], rebuilt["agy"]["version_read"]),
+                         ("1.5.28", "during_checks"))
+        self.assertEqual(rebuilt["agy"]["path"], str(self.base / "bin" / "agy"))
+
+        # Records written before they kept the version read as null, never as an error.
+        for name, kept in (("claim.json", ("operation_id", "attempt_id", "conversation_id",
+                                           "claimed_at", "arguments_without_task")),
+                           ("worker.json", ("process_group", "leader_start", "started_at"))):
+            record = json.loads((directory / name).read_text())
+            (directory / name).unlink()
+            (directory / name).write_text(json.dumps({key: record[key] for key in kept}))
+            with self.subTest(record=name):
+                older = self.show(request["operation_id"])
+                self.assertEqual(older["reason"], "no_terminal_record")
+                self.assertEqual(older["agy"], {"path": None, "version": None,
+                                                "version_read": None})
+
     def test_an_unreadable_result_after_the_claim_reads_as_lost(self):
         request = self.request()
         self.run_helper(request)
@@ -2189,6 +2310,13 @@ class Interruption(Caller):
             time.sleep(0.05)
         return int(Path(str(self.calls_path) + ".pid").read_text())
 
+    def wait_for_worker_record(self, operation_id):
+        """Wait until the helper has retained its worker record."""
+        deadline = time.monotonic() + 20
+        while not (self.records(operation_id) / "worker.json").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
     def assert_gone(self, pid):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -2213,6 +2341,27 @@ class Interruption(Caller):
         self.assertEqual(result["reason"], "helper_interrupted")
         self.assert_gone(worker)
         self.assertEqual(self.show(request["operation_id"])["reason"], "helper_interrupted")
+
+    def test_a_read_while_the_worker_runs_says_only_what_the_records_establish(self):
+        self.script(turn={"sleep": 30, "honor_print_timeout": False})
+        request = self.request()
+        helper = self.start_helper(request)
+        worker = self.wait_for_turn()
+        try:
+            self.wait_for_worker_record(request["operation_id"])
+            shown = self.show(request["operation_id"])
+            self.assert_uncertain(shown, "in_progress")
+            with self.subTest("extras not observed"):
+                self.assert_extras_unread(shown, worker_may_have_run=True)
+            with self.subTest("version"):
+                # The records tie the version the checks read to the program the
+                # worker started from, so the rebuilt result keeps it.
+                self.assertEqual((shown["agy"]["version"], shown["agy"]["version_read"]),
+                                 ("1.5.28", "during_checks"))
+        finally:
+            helper.send_signal(signal.SIGTERM)
+            helper.communicate(timeout=30)
+        self.assert_gone(worker)
 
     def test_a_killed_helpers_log_folder_is_found_through_the_record_the_procedure_names(self):
         self.script(turn={"sleep": 30, "honor_print_timeout": False})
@@ -2255,6 +2404,11 @@ class Interruption(Caller):
             self.assertTrue(result["mailbox"]["claimed"])
             self.assertIs(result["worker_process"]["running"], True)
             self.assertIn("may still be running", result["detail"])
+            with self.subTest("extras not observed"):
+                self.assert_extras_unread(result, worker_may_have_run=True)
+            with self.subTest("version"):
+                self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
+                                 ("1.5.28", "during_checks"))
             # The mailbox's evidence for the worker's start is the claim record,
             # which exists, not a final result that a killed helper never wrote.
             observations = self.attempt(request["message_id"])["attempts"][-1]["observations"]
@@ -2272,6 +2426,29 @@ class Interruption(Caller):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.1)
         self.assertEqual(len(self.turns()), 1)
+
+    def test_a_killed_helpers_result_names_no_version_the_records_do_not_tie_to_the_run(self):
+        # An update replaces agy between the checks and the start, so the
+        # version the checks read is not the version of the program that ran,
+        # and the rebuilt result cannot read that one after the run.
+        self.script(turn={"sleep": 30, "honor_print_timeout": False}, version="1.5.29",
+                    replaced=True, version_after_replace="1.5.32")
+        request = self.request()
+        helper = self.start_helper(request)
+        worker = self.wait_for_turn()
+        self.wait_for_worker_record(request["operation_id"])
+        helper.kill()
+        helper.communicate(timeout=10)
+        try:
+            result = self.show(request["operation_id"])
+            self.assert_uncertain(result, "lost")
+            self.assertEqual(result["reason"], "no_terminal_record")
+            self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
+                             (None, None))
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(worker, signal.SIGKILL)
+        self.assert_gone(worker)
 
     def test_worker_that_outlives_the_wait_is_stopped(self):
         caller_umask = os.umask(0o022)

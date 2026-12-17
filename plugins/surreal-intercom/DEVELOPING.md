@@ -70,14 +70,20 @@ require a particular version; the helper's code names no version. Each result
 must record the version that ran: the one the checks read when the worker
 started from that program, the replacement's, read after the run, when an
 update replaced the program between the checks and the start, and none when
-neither can be tied to it. An option that the help lists in the form the helper
-reads but that lacks one the turn passes must end in `cli_incompatible` before
-any plan, claim, or send, and help that the helper cannot read must stop
-nothing; an option the CLI refuses at the start and a needed result field that
-is missing must each end in `cli_incompatible`, naming what is missing, with
-what the CLI did return kept. Result fields the helper does not know are
-ignored. A run whose log and transcript cannot be read must still return its
-core result and list each extra not observed, with why.
+neither can be tied to it. A result that `show` or a repeated `run` rebuilds
+from the retained records must carry the version the checks read only when the
+claim and worker records tie it to the program the worker started from, and
+none otherwise. Help that lists options in the form the helper reads but lacks
+one that the turn needs must end in `cli_incompatible` before any plan, claim,
+or send, and help that the helper cannot read must stop nothing. The turn needs
+every option it passes except `--log-file`, whose log serves only extras: help
+in that form without it must leave it out of the turn, and the run must return
+its core result. An option the CLI refuses at the start and a needed result
+field that is missing must each end in `cli_incompatible`, naming what is
+missing, with what the CLI did return kept. Result fields the helper does not
+know are ignored. A run whose log and transcript cannot be read, or that
+requested no log, must still return its core result and list each extra not
+observed, with a reason that is true for that result.
 `worker_activity` must report, only for the transcript's last turn and only
 when that turn's opening step's time is at or after this run's worker start,
 to the second, each skill read in a documented skill folder, placed by its

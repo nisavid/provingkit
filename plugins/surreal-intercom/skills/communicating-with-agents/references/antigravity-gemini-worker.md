@@ -51,14 +51,18 @@ update itself, and the helper changes no setting of the CLI, its self-update
 included, so a newer `agy` can appear between one run and the next, or while a
 run proceeds. The helper never declines to send because of a version number.
 Before it sends anything, it checks the things that it uses: the sign-in, the
-model and effort that the CLI offers, and the options that it passes to the
-turn, which `agy --help` must list. When the help lists options in the form
-that the helper reads and one that the turn needs is missing, the outcome is
+model and effort that the CLI offers, and the options that the turn needs,
+which `agy --help` must list. When the help lists options in the form that the
+helper reads and one that the turn needs is missing, the outcome is
 `cli_incompatible` with reason `option_missing` and `task_sent` `no`:
 `cli_missing.options` names what is missing, and `agy.version` the installed
 version. Nothing was planned or claimed in the mailbox, so once the helper or
 the CLI is revised, a new operation can use the same message and attempt
-identities. Help that lists no option in that form stops nothing.
+identities. The turn needs every option that it passes except `--log-file`,
+whose log serves only the extras. When such help does not list `--log-file`,
+the turn runs without it and returns its core result, and
+`extras_not_observed` says that no log was requested. Help that lists no option
+in that form stops nothing, and the turn still passes `--log-file`.
 
 After the run, the helper reads the result fields it needs from the CLI's
 documented result. When one of them is missing or not of its documented type,
@@ -76,7 +80,12 @@ worker started from the program whose version the checks read, and
 start, so the helper read the replacement's version once the run ended. When
 neither reading can be tied to the program that ran, both are `null`. A worker
 keeps running the program it started from, whatever an update writes in its
-place. To see the installed version, run:
+place. `show` and a repeated `run` never start `agy`. When they rebuild a
+result from the retained records, it carries the version that the checks read,
+with `during_checks`, only when the claim and worker records tie that reading
+to the program the worker started from. Otherwise both are `null`, as they are
+when the worker had not started yet or the records do not hold that tie. To see
+the installed version, run:
 
 ```sh
 agy --version
@@ -210,7 +219,9 @@ reuse the workspace while the worker may still be running. The helper's private
 log folder can also remain. The log names the signed-in account, and the folder
 is the one that holds the `--log-file` path in the claim record that
 `refs.claim` names: delete that folder once `worker_process.running` is `false`,
-or, when it is `null`, once the worker's own time limit has passed.
+or, when it is `null`, once the worker's own time limit has passed. A claim
+record without a `--log-file` path belongs to a run that requested no log and
+left no such folder.
 
 ## Read The Outcome
 
@@ -502,7 +513,9 @@ changed CLI changes one place; the result reports the version that ran.
   1 and starts no turn (1.5.28 and 1.5.32).
 - `--model`, `--mode`, `--print-timeout`, `--conversation`, and `--log-file`
   select the model, the permission mode, the turn's time limit, the
-  conversation to continue, and the log for this run. `--mode` accepts
+  conversation to continue, and the log for this run. The log serves only the
+  extras, so the helper leaves `--log-file` out of a turn when help in the form
+  it reads does not list it. `--mode` accepts
   `accept-edits`, `auto`, and `plan`; another value only warns, and the turn
   still runs. With `--mode plan`, the log showed the mode applied as an
   expanded slash command, and the worker still ran a command and wrote a file.

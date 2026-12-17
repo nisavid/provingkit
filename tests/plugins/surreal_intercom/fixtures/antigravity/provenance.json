@@ -43,5 +43,15 @@
     "kind": "synthesized",
     "agy_version": null,
     "note": "The derived 1.5.32 help without its --log-file line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-help-without-print-timeout.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The derived 1.5.32 help without its --print-timeout line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-help-without-conversation.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The derived 1.5.32 help without its --conversation line, standing for a CLI that no longer takes that option."
   }
 }
