@@ -72,13 +72,20 @@ started from that program; otherwise that program's own, read after the run
 once the helper has confirmed that it is still the file the worker started
 from, as when an update replaced the program between the checks and the start
 or its version could not be read then; and none when neither can be tied to
-it. A result that `show` or a repeated `run` rebuilds from the retained
-records, and one that a helper failure ends after the worker's start, must
-carry the version the checks read only when the claim and worker records tie
-it to the program the worker started from. Otherwise a rebuilt result carries
-none, and one that a helper failure ends keeps only a version read after the
-run. Help that lists options in the form the helper reads but lacks one that
-the turn needs must end in `cli_incompatible` before any plan, claim, or send,
+it. One function, `settle_version`, must decide `agy.version` and
+`agy.version_read` for every result from observations alone, and no other code
+may write them: what the checks read and from which program file, whether a
+worker started and from which program file, and any reading after the run
+while that program was still the file the worker started from. The run, the
+exit after a helper failure, a refusal before the start, and every result that
+`show` or a repeated `run` rebuilds, the shorter one included, must each take
+their version from it. A helper failure after the worker's start must keep the
+observations that the helper made as it ran, so a tie that it made at the start
+holds even when no record of it was retained. A rebuilt result must carry the
+version the checks read only when the claim and worker records tie it to the
+program the worker started from, and none otherwise. Help that lists options
+in the form the helper reads but lacks one that the turn needs must end in
+`cli_incompatible` before any plan, claim, or send,
 and help that the helper cannot read must stop nothing. The turn needs
 every option it passes except `--log-file`, whose log serves only extras: help
 in that form without it must leave it out of the turn, and the run must return

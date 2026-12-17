@@ -853,6 +853,38 @@ class ConsumerExamples(Caller):
                     version_after_replace="1.5.32")
         self.assertEqual(self.failed_after_the_start("read_log"), ("1.5.32", "after_run"))
 
+    def test_a_helper_failure_after_the_start_keeps_the_tied_version_without_a_worker_record(self):
+        # Nothing replaced agy, but the worker record could not be retained,
+        # and then the helper failed. The helper saw the worker start from the
+        # program whose version the checks read, so the result keeps that
+        # version although no record ties it.
+        helper = load_helper(self)
+        writer_for = helper.capture_writer
+
+        def refusing_the_worker_record(root):
+            writer = writer_for(root)
+            write_json = writer.write_json
+
+            def write(path, value):
+                if Path(path).name == "worker.json":
+                    raise helper.StorageRefusal("synthetic refusal of the worker record")
+                return write_json(path, value)
+
+            writer.write_json = write
+            return writer
+
+        def failing(*arguments):
+            raise RuntimeError("synthetic failure after the worker's start")
+
+        result = self.in_process(self.request(), capture_writer=refusing_the_worker_record,
+                                 parse_report=failing)
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "helper_failed")
+        self.assertTrue(result["worker_process"]["started"])
+        self.assertTrue(result["refs"]["worker"].startswith("not retained"), result["refs"])
+        self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
+                         ("1.5.28", "during_checks"))
+
     def test_an_option_the_installed_cli_lacks_is_its_own_outcome_before_anything_is_sent(self):
         self.script(turn={"stdout": success("unused")}, version="9.0.0",
                     help_text=fixture("synthesized-help-without-print-timeout.txt"))
@@ -2336,6 +2368,44 @@ class RetainedRecords(Caller):
                 self.assertEqual(older["agy"], {"path": None, "version": None,
                                                 "version_read": None})
 
+    def rebuilt_without_a_readable_request(self, claim_without=()):
+        """show, after one completed run whose final result is gone and whose
+        retained request cannot be read; claim_without names fields left out
+        of the claim record, as a helper that did not keep them wrote it."""
+        request = self.request()
+        self.run_helper(request)
+        directory = self.records(request["operation_id"])
+        (directory / "result.json").unlink()
+        (directory / "request.json").unlink()
+        (directory / "request.json").write_text("{not json", encoding="utf-8")
+        claim = json.loads((directory / "claim.json").read_text())
+        (directory / "claim.json").unlink()
+        (directory / "claim.json").write_text(json.dumps(
+            {key: value for key, value in claim.items() if key not in claim_without}))
+
+        shown = self.show(request["operation_id"])
+        self.assert_uncertain(shown, "lost")
+        self.assertEqual(shown["reason"], "retained_records_unreadable")
+        self.assertIn("agy", shown)
+        self.assertEqual(len(self.turns()), 1)
+        return shown["agy"]
+
+    def test_a_result_rebuilt_without_a_readable_request_keeps_the_version_the_records_tie(self):
+        # The shorter result still names the version that ran when the claim
+        # and worker records tie the checks' reading to the program the worker
+        # started from.
+        self.assertEqual(self.rebuilt_without_a_readable_request(),
+                         {"path": str(self.base / "bin" / "agy"), "version": "1.5.28",
+                          "version_read": "during_checks"})
+
+    def test_a_result_rebuilt_without_a_readable_request_names_no_version_the_records_do_not_tie(
+            self):
+        # A claim record written without the identity of the program the
+        # checks read ties no version to the run, whatever version it names.
+        self.assertEqual(self.rebuilt_without_a_readable_request(
+                             claim_without=("version_read_from",)),
+                         {"path": None, "version": None, "version_read": None})
+
     def test_an_unreadable_result_after_the_claim_reads_as_lost(self):
         request = self.request()
         self.run_helper(request)
@@ -2714,6 +2784,64 @@ class ProcedureBinding(unittest.TestCase):
         records = helper.record_result("op")
         self.assertEqual(set(records), listed(
             "when the retained request cannot be read carries only"))
+
+    def test_only_one_function_writes_the_version_a_result_records(self):
+        # Every result takes agy.version and agy.version_read from one
+        # function, which decides them from observations alone, so no producer
+        # of a result reaches a verdict of its own for the same facts. Any
+        # code that writes either field by its name, as a key, an item, or an
+        # update, must be inside that function. A result's first fields carry
+        # neither, so a producer that skips the function shows no version.
+        owner_name = "settle_version"
+        fields = {"version", "version_read"}
+        tree = ast.parse(HELPER.read_text(encoding="utf-8"))
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+        def name(node):
+            return node.value if isinstance(node, ast.Constant) else None
+
+        def is_agy(node):
+            return isinstance(node, ast.Subscript) and name(node.slice) == "agy"
+
+        def holds_the_version(node):
+            """A mapping literal that is, or updates, a result's agy fields."""
+            keys = {name(key) for key in node.keys}
+            if "version_read" in keys:
+                return True
+            if "version" not in keys:
+                return False
+            parent = parents.get(node)
+            if isinstance(parent, ast.Dict):
+                return any(value is node and name(key) == "agy"
+                           for key, value in zip(parent.keys, parent.values))
+            if isinstance(parent, ast.Assign):
+                return any(is_agy(target) for target in parent.targets)
+            return (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute)
+                    and parent.func.attr in ("update", "setdefault"))
+
+        writes = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                written = (isinstance(node.ctx, (ast.Store, ast.Del))
+                           and name(node.slice) in fields)
+            elif isinstance(node, ast.Call):
+                attribute = node.func.attr if isinstance(node.func, ast.Attribute) else None
+                written = (any(keyword.arg in fields for keyword in node.keywords)
+                           or (attribute in ("setdefault", "__setitem__", "pop")
+                               and bool(node.args) and name(node.args[0]) in fields))
+            elif isinstance(node, ast.Dict):
+                written = holds_the_version(node)
+            else:
+                written = False
+            if written:
+                writes.append(node)
+        [owner] = [node for node in tree.body
+                   if isinstance(node, ast.FunctionDef) and node.name == owner_name]
+        inside = [node for node in writes if owner.lineno <= node.lineno <= owner.end_lineno]
+        outside = [(node.lineno, ast.unparse(node)) for node in writes if node not in inside]
+        self.assertEqual(outside, [], f"only {owner_name} may write agy.version or "
+                                      "agy.version_read")
+        self.assertTrue(inside, f"{owner_name} writes no version")
 
     def test_the_tool_timeout_allowance_covers_the_helpers_own_bounds(self):
         helper = load_helper(self)

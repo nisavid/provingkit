@@ -82,12 +82,26 @@ or because its version could not be read then: the helper read that program's
 version once the run ended, after confirming that it was still the file the
 worker started from. When neither reading can be tied to the program that ran,
 both are `null`. A worker keeps running the program it started from, whatever
-an update writes in its place. `show` and a repeated `run` never start `agy`.
-When they rebuild a result from the retained records, it carries the version
-that the checks read, with `during_checks`, only when the claim and worker
-records tie that reading to the program the worker started from. Otherwise both
-are `null`, as they are when the worker had not started yet or the records do
-not hold that tie. To see the installed version, run:
+an update writes in its place. A result that the helper returns before any
+worker starts, such as a refusal, carries the version that the checks read,
+with `during_checks`, when they read one and no update replaced the program
+while they read it.
+
+One rule in the helper decides both fields for every result, and it decides
+from observations alone: which program file the checks read and what version
+they read from it, whether a worker started and from which program file, and
+any reading taken after the run. So a result that a helper failure ends after
+the worker's start carries the version that the checks read when the helper saw
+the worker start from the program they read, even when no record of that was
+retained; otherwise it carries a version that the helper read after the run,
+when it had read one. `show` and a repeated `run` never start `agy`. When they
+rebuild a result from the retained records, the shorter result included, the
+same rule decides from what the claim and worker records hold, which never
+includes a reading after the run: the result carries the version that the
+checks read, with `during_checks`, only when the claim and worker records tie
+that reading to the program the worker started from. Otherwise both are
+`null`, as they are when the worker had not started yet or the records do not
+hold that tie. To see the installed version, run:
 
 ```sh
 agy --version
@@ -279,8 +293,10 @@ Two kinds of result carry less. A refusal with `task_sent` `null` carries only
 `operation_id` when the command names one. A result read from the retained
 records when the retained request cannot be read carries only `schema`,
 `caller_support`, `operation_id`, `outcome`, `reason`, `detail`, `task_sent`,
-`worker_process`, `mailbox`, and `refs`. In that shorter result, `mailbox`
-carries only `claimed`, without `observed`.
+`worker_process`, `mailbox`, `agy`, and `refs`. In that shorter result,
+`mailbox` carries only `claimed`, without `observed`, and `agy` carries the
+version as [What The Helper Checks](#what-the-helper-checks) describes for a
+rebuilt result.
 
 Check `model_observed.matches_selection`: `false` means that the log named a
 different model than the one selected, and `null` means that the log did not

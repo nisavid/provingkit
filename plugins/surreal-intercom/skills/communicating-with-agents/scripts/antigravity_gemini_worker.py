@@ -677,7 +677,8 @@ def base_result(request):
                            "stopped_by": None, "remaining_processes": None},
         "mailbox": {"store": request["mailbox"], "claimed": False, "observed": [],
                     "error": None},
-        "agy": {"path": None, "version": None, "version_read": None},
+        # settle_version adds the version and when it was read.
+        "agy": {"path": None},
         "cli_missing": None,
         "extras_not_observed": [
             {"extra": name, "source": source, "reason": NO_RUN_READ}
@@ -733,7 +734,8 @@ def record_result(operation_id):
     """The result fields that the records support when the retained request cannot be read."""
     return {"schema": SCHEMA, "caller_support": CALLER_SUPPORT, "operation_id": operation_id,
             "outcome": None, "reason": None, "detail": None, "task_sent": "no",
-            "worker_process": {"started": False}, "mailbox": {"claimed": False}, "refs": {}}
+            "worker_process": {"started": False}, "mailbox": {"claimed": False},
+            "agy": {"path": None}, "refs": {}}
 
 
 def conclude(result, outcome, reason, detail=None):
@@ -905,6 +907,20 @@ def installed_version(agy, cwd, umask):
     return parse_version(output)
 
 
+def read_version(agy, cwd, umask):
+    """One reading of the installed program's version, which settle_version weighs.
+
+    It keeps the program's path, the identity of the program file it read, and
+    the version. The identity is None when the file was missing, or when an
+    update replaced it during the read, because that version belongs to no one
+    file; the version is None when it could not be read.
+    """
+    before = program_identity(agy)
+    version = installed_version(agy, cwd, umask)
+    unchanged = before is not None and program_identity(agy) == before
+    return {"path": agy, "identity": before if unchanged else None, "version": version}
+
+
 def help_options(agy, cwd, umask):
     """The options the installed CLI's help lists, or None when they cannot be read."""
     code, output = brief([agy, *HELP_ARGUMENTS], cwd, PREFLIGHT_SECONDS["options"], True,
@@ -942,9 +958,9 @@ def offered_models(agy, cwd, umask):
     return offered
 
 
-def preflight(request, result, umask, conversation):
-    """Check what the turn needs; return the program, the identity whose version
-    was read, and whether the turn requests a log.
+def preflight(request, result, umask, conversation, observed):
+    """Check what the turn needs; return the program and whether the turn
+    requests a log. The checks' reading of the version goes into observed.
 
     The version is recorded, never compared: no version stops a send.
     """
@@ -953,13 +969,9 @@ def preflight(request, result, umask, conversation):
         raise Refusal("refused", "harness_unavailable", "agy is not on PATH; nothing was sent.")
     result["agy"]["path"] = agy
     workspace = request["workspace"]
-    checked = program_identity(agy)
-    version = installed_version(agy, workspace, umask)
-    if checked is None or version is None or program_identity(agy) != checked:
-        # A version read while the program was replaced belongs to no one file.
-        checked = None
-    else:
-        result["agy"].update(version=version, version_read="during_checks")
+    observed["checks"] = read_version(agy, workspace, umask)
+    # No worker has started, so a refusal names the version the checks read.
+    settle_version(result, observed)
     listed = help_options(agy, workspace, umask)
     # Help that lists no option in the form this helper reads cannot tell what
     # is missing, so it stops nothing; the run's own refusal would still show.
@@ -993,7 +1005,7 @@ def preflight(request, result, umask, conversation):
     if not selection["offered"]:
         raise Refusal("unsupported_selection", "selection_not_offered")
     selection["label"] = offered[selection["slug"]]
-    return agy, checked, log_requested
+    return agy, log_requested
 
 
 def incompatible_detail(result, reason):
@@ -1008,22 +1020,41 @@ def incompatible_detail(result, reason):
             "Whatever it did return is kept.")
 
 
-def settle_version(result, agy, checked, started, cwd, umask):
-    """Record the version of the program the worker started from.
+def settle_version(result, observed):
+    """Record a result's agy.version and agy.version_read; no other code writes them.
 
-    When that program is the one whose version the checks read, that version
-    stands. Otherwise, as when an update replaced it in between or its version
-    could not be read during the checks, its version is read after the run, if
-    it is still the file the worker started from.
+    It decides from observations alone, so every result reaches the same
+    verdict for the same facts, whichever code produced it: launch, the exit
+    after a helper failure, a refusal before the start, and a result rebuilt
+    from the records. observed holds only what was seen:
+
+    - checks: the checks' reading, as read_version returns it;
+    - started_from: present once a worker may have started, the identity of
+      the program file it started from, or None when that is not known;
+    - after_run: a reading taken after the run, in the same form as checks.
+
+    Before any worker starts, the result carries the checks' reading. Once one
+    may have started, a reading counts only when it is of the program file
+    that the worker started from: the checks' as during_checks, or else one
+    taken after the run as after_run. Otherwise both are None.
     """
-    if checked is not None and started == checked:
-        return
-    result["agy"].update(version=None, version_read=None)
-    if started is None or program_identity(agy) != started:
-        return
-    later = installed_version(agy, cwd, umask)
-    if later is not None and program_identity(agy) == started:
-        result["agy"].update(version=later, version_read="after_run")
+    def version_of(reading, identity):
+        """The version that a reading took of the file with this identity, or None."""
+        if not isinstance(reading, dict) or identity is None:
+            return None
+        version = reading.get("version")
+        return version if reading.get("identity") == identity and nonempty(version) else None
+
+    checks = observed.get("checks") or {}
+    if "started_from" in observed:
+        started = observed["started_from"]
+        during = version_of(checks, started)
+        after = version_of(observed.get("after_run"), started)
+    else:
+        during, after = version_of(checks, checks.get("identity")), None
+    result["agy"]["version"], result["agy"]["version_read"] = (
+        (during, "during_checks") if during else (after, "after_run") if after
+        else (None, None))
 
 
 def continuation_target(root, writer, request):
@@ -1526,8 +1557,10 @@ def start_operation(root, writer, directory, request, state):
     result = base_result(request)
     result["refs"]["request"] = str(directory / "request.json")
     result["refs"]["result"] = str(directory / "result.json")
+    # What this invocation sees of the program, kept in memory for settle_version.
+    observed = {}
     try:
-        execute(root, writer, directory, request, result, state)
+        execute(root, writer, directory, request, result, state, observed)
     except Refusal as refusal:
         conclude(result, refusal.outcome, refusal.reason, refusal.detail)
     except Exception as error:  # Retain an outcome for any unexpected failure.
@@ -1537,7 +1570,9 @@ def start_operation(root, writer, directory, request, state):
         result["task_sent"] = "possibly" if started else "no"
         if started:
             may_have_started(result)
-            retained_version(directory, result)
+    # However the operation ended, its version comes from what this invocation
+    # observed, so a tie it made at the start holds even when no record keeps it.
+    settle_version(result, observed)
     try:
         writer.write_json(directory / "result.json", result)
     except (StorageRefusal, OSError) as error:
@@ -1546,12 +1581,12 @@ def start_operation(root, writer, directory, request, state):
     return result
 
 
-def execute(root, writer, directory, request, result, state):
+def execute(root, writer, directory, request, result, state, observed):
     previous = None
     if "previous_operation_id" in request:
         previous = continuation_target(root, writer, request)
     conversation = previous[0] if previous else None
-    program = preflight(request, result, state.umask, conversation)
+    program = preflight(request, result, state.umask, conversation, observed)
     check_interrupt(state)
     recipient = {"thread_id": "antigravity:" + (conversation or "new-conversation"),
                  "host_id": "local"}
@@ -1575,7 +1610,8 @@ def execute(root, writer, directory, request, result, state):
                           "operation sent nothing. Reconcile the existing attempt.")
         result["mailbox"]["claimed"] = True
         try:
-            launch(writer, directory, request, result, state, program, mailbox, previous)
+            launch(writer, directory, request, result, state, program, mailbox, previous,
+                   observed)
         except BaseException as error:
             if not result["worker_process"]["started"]:
                 # A claimed attempt whose worker never started always ends in a
@@ -1604,16 +1640,19 @@ def record_worker(writer, directory, result, pid, started_from):
         result["refs"]["worker"] = f"not retained: {error}"
 
 
-def launch(writer, directory, request, result, state, program, mailbox, previous):
+def launch(writer, directory, request, result, state, program, mailbox, previous, observed):
     """Start the worker once, supervise it, and conclude the result.
 
-    program is the CLI's path, the identity whose version the checks read, and
-    whether the turn requests a log. Before the worker starts, an interrupt or a
-    storage or process failure raises Refusal. Once it has started,
+    program is the CLI's path and whether the turn requests a log. observed
+    holds the checks' reading; launch adds the identity of the program file the
+    worker started from and any reading after the run, from which
+    settle_version decides the version. Before the worker starts, an interrupt
+    or a storage or process failure raises Refusal. Once it has started,
     worker_process.started is true, and an unexpected error propagates only
     after supervise has stopped the worker.
     """
-    agy, checked, log_requested = program
+    agy, log_requested = program
+    checks = observed["checks"]
     conversation = previous[0] if previous else None
     log_directory = log_path = None
     try:
@@ -1631,10 +1670,14 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
                 "conversation_id": conversation, "claimed_at": now(),
                 "arguments_without_task": [item for item in arguments[1:]
                                            if not is_task_argument(item)],
-                # The version the checks read and the program it was read from,
-                # so that a result rebuilt from the records can tie it to the run.
-                "agy_path": agy, "agy_version": result["agy"]["version"],
-                "version_read_from": list(checked) if checked else None,
+                # The checks' reading, so that a result rebuilt from the records
+                # decides its version from what this invocation observed: the
+                # version they read, null when it could not be read, and the
+                # identity of the program file they read it from, null when an
+                # update replaced that file during the read.
+                "agy_path": checks["path"], "agy_version": checks["version"],
+                "version_read_from": (list(checks["identity"]) if checks["identity"]
+                                      else None),
             })
             result["refs"]["claim"] = str(directory / "claim.json")
             # The claim record, which exists, is the evidence for the start.
@@ -1652,7 +1695,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
         except (StorageRefusal, OSError) as error:
             raise Refusal("refused", "worker_start_failed", str(error)) from error
         # The worker has started from the program file that is there now.
-        started_from = program_identity(agy)
+        started_from = observed["started_from"] = program_identity(agy)
         result["worker_process"]["started"] = True
         result["task_sent"] = "possibly"
         record_worker(writer, directory, result, process.pid, started_from)
@@ -1674,7 +1717,13 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
         if (outcome, reason) == ("lost", "result_unreadable") and code != SUCCESS_EXIT and rejected:
             outcome, reason = "cli_incompatible", "option_rejected"
             result["cli_missing"] = {"options": rejected}
-        settle_version(result, agy, checked, started_from, request["workspace"], state.umask)
+        settle_version(result, observed)
+        if (result["agy"]["version"] is None and started_from is not None
+                and program_identity(agy) == started_from):
+            # The checks read no version of the program the worker started
+            # from, which is still the file there, so read its version now.
+            observed["after_run"] = read_version(agy, request["workspace"], state.umask)
+            settle_version(result, observed)
         if outcome == "failed" or (outcome == "lost" and reason == "result_unreadable"
                                    and code not in (SUCCESS_EXIT, None)):
             status = sign_in_status(agy, request["workspace"], state.umask)
@@ -1766,11 +1815,9 @@ def retained_result(directory, operation_id, running, matched=True):
         conclude(result, "in_progress", "original_invocation_running")
         result["task_sent"] = "possibly"
         may_have_started(result)
-        retained_version(directory, result)
     elif claimed:
         result["worker_process"].update(started=None, running=worker_running(directory))
         may_have_started(result)
-        retained_version(directory, result)
         if problem and not matched:
             conclude(result, "lost", "retained_records_unreadable", problem)
         elif problem:
@@ -1785,36 +1832,43 @@ def retained_result(directory, operation_id, running, matched=True):
                  "nothing was sent.")
     else:
         conclude(result, "refused", "interrupted_before_send")
+    # Every rebuilt result, the shorter one included, takes its version from
+    # the observations that the records hold. No reading after the run is
+    # among them: only the final result keeps one.
+    observed = recorded_observations(directory)
+    settle_version(result, observed)
+    if result["agy"]["version"] is not None:
+        result["agy"]["path"] = observed["checks"]["path"]
     return result
 
 
-def retained_version(directory, result):
-    """Settle the version of a result that launch did not conclude although its
-    worker may have started: a rebuilt result, or one whose helper failed after
-    the worker's start.
+def recorded_observations(directory):
+    """The original invocation's observations that its records hold, in the
+    form settle_version takes.
 
-    The result carries the version the checks read, as during_checks, only
-    when the claim and worker records tie it to the program the worker started
-    from. Otherwise it carries none, unless the helper already read the version
-    after the run, which stays. A record that cannot be read, or that was
-    written without these fields, ties nothing.
+    The claim record holds the checks' reading and marks that a worker may
+    have started; the worker record holds the identity of the program file it
+    started from. A record that cannot be read holds nothing, and one written
+    without these fields holds none of them.
     """
-    if "agy" not in result:
-        return
-    if result["agy"]["version_read"] == "during_checks":
-        result["agy"].update(version=None, version_read=None)
     try:
         claim = read_json(directory / "claim.json")
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(claim, dict):
+        return {}
+    try:
         worker = read_json(directory / "worker.json")
     except (OSError, ValueError):
-        return
-    if not (isinstance(claim, dict) and isinstance(worker, dict)):
-        return
-    read_from, version = claim.get("version_read_from"), claim.get("agy_version")
-    if (isinstance(read_from, list) and read_from == worker.get("started_from")
-            and isinstance(version, str) and isinstance(claim.get("agy_path"), str)):
-        result["agy"].update(path=claim["agy_path"], version=version,
-                             version_read="during_checks")
+        worker = None
+    started = worker.get("started_from") if isinstance(worker, dict) else None
+    observed = {"started_from": tuple(started) if isinstance(started, list) else None}
+    path, read_from = claim.get("agy_path"), claim.get("version_read_from")
+    if isinstance(path, str):
+        observed["checks"] = {
+            "path": path, "version": claim.get("agy_version"),
+            "identity": tuple(read_from) if isinstance(read_from, list) else None}
+    return observed
 
 
 def run(arguments, state):
