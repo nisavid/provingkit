@@ -53,5 +53,10 @@
     "kind": "synthesized",
     "agy_version": null,
     "note": "The derived 1.5.32 help without its --conversation line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-unknown-option-print-timeout.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The captured 1.5.32 refusal line in agy-1.5.32-unknown-option.txt with -print-timeout in place of -no-such-option, standing for a CLI that no longer takes that option."
   }
 }

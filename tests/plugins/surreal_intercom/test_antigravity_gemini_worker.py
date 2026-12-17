@@ -816,18 +816,37 @@ class ConsumerExamples(Caller):
 
     def test_an_option_the_cli_refuses_at_the_start_is_its_own_outcome(self):
         self.script(turn={"stdout": "", "exit": 2,
-                          "stderr": fixture("agy-1.5.32-unknown-option.txt")})
+                          "stderr": fixture("synthesized-unknown-option-print-timeout.txt")})
         request = self.request()
         result = self.run_helper(request)
 
         self.assert_uncertain(result, "cli_incompatible")
         self.assertEqual(result["reason"], "option_rejected")
-        self.assertEqual(result["cli_missing"], {"options": ["--no-such-option"]})
+        self.assertEqual(result["cli_missing"], {"options": ["--print-timeout"]})
         self.assertIn("agy 1.5.28", result["detail"])
         self.assertNotIn("resend", result["detail"].lower())
         # A refused option is not a lost sign-in, so no recheck follows.
         self.assertEqual(self.calls()[-1]["argv"][0], "--print=" + request["payload"])
         self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
+    def test_a_refusal_of_an_option_the_turn_never_passed_changes_nothing(self):
+        # Only an option this turn passed can be the one the CLI refused.
+        for operation, exit_status, stderr in (
+                ("captured-refusal", 2, fixture("agy-1.5.32-unknown-option.txt")),
+                ("panic-then-refusal", 3,
+                 "panic: tool failed\nflag provided but not defined: -race\n")):
+            with self.subTest(operation=operation):
+                self.script(turn={"stdout": "", "exit": exit_status, "stderr": stderr})
+                request = self.request(operation_id=operation, message_id=operation,
+                                       attempt_id=operation + "-attempt-1")
+                result = self.run_helper(request)
+
+                self.assert_uncertain(result, "lost")
+                self.assertEqual(result["reason"], "result_unreadable")
+                self.assertIsNone(result["cli_missing"])
+                # The run failed for an unknown reason, so the sign-in is rechecked.
+                self.assertIsNotNone(result["sign_in"]["after"])
+                self.assertEqual(self.calls()[-1]["argv"], ["login", "--status"])
 
     def test_an_unreadable_result_without_a_refused_option_stays_lost(self):
         self.script(turn={"stdout": "", "exit": 2, "stderr": "panic: runtime error\n"})

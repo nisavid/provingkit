@@ -1665,7 +1665,9 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
         report = parse_report(stdout.data) if not stdout.dropped else None
         outcome, reason = classify(result, report, code, stopped_by, interrupted, previous)
         result["harness"]["agy_error"] = reported_error(stderr.data)
-        rejected = rejected_options(stderr.data)
+        # The CLI can refuse only an option that this turn passed it.
+        passed = turn_options(arguments)
+        rejected = [option for option in rejected_options(stderr.data) if option in passed]
         if (outcome, reason) == ("lost", "result_unreadable") and code != SUCCESS_EXIT and rejected:
             outcome, reason = "cli_incompatible", "option_rejected"
             result["cli_missing"] = {"options": rejected}
