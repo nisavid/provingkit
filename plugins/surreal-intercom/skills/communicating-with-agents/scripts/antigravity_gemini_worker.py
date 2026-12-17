@@ -1793,10 +1793,11 @@ def retained_version(directory, result):
     worker may have started: a rebuilt result, or one whose helper failed after
     the worker's start.
 
-    The version the checks read stands, as during_checks, only when the claim
-    and worker records tie it to the program the worker started from. A
-    version read after the run, or none, stays as it is. A record that cannot
-    be read, or that was written without these fields, ties nothing.
+    The result carries the version the checks read, as during_checks, only
+    when the claim and worker records tie it to the program the worker started
+    from. Otherwise it carries none, unless the helper already read the version
+    after the run, which stays. A record that cannot be read, or that was
+    written without these fields, ties nothing.
     """
     if "agy" not in result:
         return
