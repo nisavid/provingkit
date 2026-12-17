@@ -77,7 +77,46 @@ EXTERNAL_TOPOLOGY_RELATIVES = (
 CONTENT_LOCK_EXCLUSIONS = {"CHANGELOG.md", "LICENSE"}
 RELATION_EXECUTOR = "claude-opus-5-5"
 PREVIOUS_RELATION_EXECUTOR = "claude-opus-5"
-MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5"
+RELATION_TRIGGER_CANDIDATE_PLUGIN = {
+    "name": "mergecraft-scope-eval",
+    "path": "<CANDIDATE_PLUGIN>",
+    "source": "mergecraft-scope-eval@inline",
+    "version": "0.0.0",
+}
+PLUGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# A relation behavior command; None marks the executable, session ID, model,
+# settings object, and system prompt, which vary.
+BEHAVIOR_ARGV = (
+    None,
+    "-p",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--no-session-persistence",
+    "--session-id",
+    None,
+    "--model",
+    None,
+    "--effort",
+    "high",
+    "--permission-mode",
+    "dontAsk",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--mcp-config",
+    '{"mcpServers":{}}',
+    "--no-chrome",
+    "--settings",
+    None,
+    "--safe-mode",
+    "--tools",
+    "",
+    "--disable-slash-commands",
+    "--system-prompt",
+    None,
+)
+MARKDOWN_AUTHORING_EXECUTOR = "claude-opus-5-5"
 RELEASE_PENDING = "release-pending.json"
 PUBLIC_SKILLS = (
     "configuring-repositories",
@@ -1667,10 +1706,10 @@ def validate_markdown_authoring_evidence(
                 == {path: experiment["current_source_sha256"][path] for path in bundle},
                 f"Markdown authoring selected request binding drift: {run_id}",
             )
+            evidence.check_executor(
+                run, "behavior", "Markdown authoring executor identity drift"
+            )
             if variant == "with-skill":
-                evidence.check_executor(
-                    run, "behavior", "Markdown authoring executor identity drift"
-                )
                 require(
                     run.get("exit_code") == 0
                     and run.get("timed_out") is False
@@ -1822,15 +1861,35 @@ def load_repository_json(repo_root: Path, relative: Path) -> Any:
     return strict_json(read_repository_file(repo_root, relative), relative.as_posix())
 
 
-def is_model_operand(value: Any) -> bool:
+def is_plain_argument(value: Any) -> bool:
+    """Return whether a command word is a nonempty string and not an option."""
     return isinstance(value, str) and bool(value) and not value.startswith("-")
+
+
+def builtin_plugin_name(entry: Any) -> str | None:
+    """Return a built-in plugin's name from its init entry, or None for any other.
+
+    Claude Code lists a built-in plugin with exactly its name, the path
+    "builtin", and the source "<name>@builtin". It lists a plugin directory with
+    that directory's path and an "@inline" source, and it reserves the
+    marketplace name "builtin", so neither can produce this entry. Telling
+    built-in plugins apart by this shape needs no list of their names.
+    """
+    if not isinstance(entry, dict):
+        return None
+    name = entry.get("name")
+    if not isinstance(name, str) or PLUGIN_NAME.fullmatch(name) is None:
+        return None
+    if entry != {"name": name, "path": "builtin", "source": f"{name}@builtin"}:
+        return None
+    return name
 
 
 def validate_relation_opus_output(run: dict, model: str | None) -> None:
     message = f"Opus output attribution drift: {run['id']}"
     usage = run.get("model_usage")
     require(isinstance(usage, dict), message)
-    has_output = False
+    opus_output = None
     for name, record in usage.items():
         canonical = (
             record.get("canonicalModel", name) if isinstance(record, dict) else name
@@ -1843,11 +1902,19 @@ def validate_relation_opus_output(run: dict, model: str | None) -> None:
         output = record.get("outputTokens") if isinstance(record, dict) else None
         require(type(output) is int and output >= 0, message)
         if output > 0:
-            require(name == canonical and not has_output, message)
+            require(name == canonical and opus_output is None, message)
             if model is not None:
                 require(name == model, message)
-            has_output = True
-    require(has_output, message)
+            opus_output = output
+    require(opus_output is not None, message)
+    if model is not None:
+        reported = run.get("usage")
+        require(
+            isinstance(reported, dict)
+            and type(reported.get("output_tokens")) is int
+            and reported["output_tokens"] == opus_output,
+            f"Opus usage output drift: {run['id']}",
+        )
 
 
 def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
@@ -1980,6 +2047,15 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             declared_models[name] == model, f"declared experiment model drift: {name}"
         )
 
+    def client_version(run: dict, run_id: str) -> str:
+        version = run["init"].get("claude_code_version")
+        require(
+            isinstance(version, str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is not None,
+            f"Claude Code version not recorded: {run_id}",
+        )
+        return version
+
     bind_invocation_and_usage = evidence.pending is None
     compact_invocation_fields = {
         "argv",
@@ -1989,6 +2065,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
     }
     selected_ids = set()
     expected_thresholds = []
+    builtin_plugins_loaded: dict[tuple[str, str, tuple[str, ...]], int] = {}
     for case_id, case in cases.items():
         selected_behavior = behavior_by_case[str(case_id)]
         fixture = {
@@ -2044,6 +2121,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 run, "behavior", "actual executor identity", PREVIOUS_RELATION_EXECUTOR
             )
             require_experiment_model(selected_behavior, model)
+            client = client_version(run, run_id)
             validate_relation_opus_output(
                 run, model if bind_invocation_and_usage else None
             )
@@ -2065,6 +2143,17 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 require(isinstance(invocation_model, str), invocation_model_error)
                 if bind_invocation_and_usage:
                     require(invocation_model == model, invocation_model_error)
+                    require(
+                        invocation.get("case_id") == run["case_id"]
+                        and invocation.get("request_sha256") == run["request_sha256"],
+                        f"behavior full invocation case or request drift: {run_id}",
+                    )
+                    require(
+                        invocation.get("repetition") == run["repetition"]
+                        and invocation.get("session_id") == run["session_id"],
+                        "behavior full invocation repetition or session drift: "
+                        f"{run_id}",
+                    )
                 retained_command = json.dumps(invocation, indent=2) + "\n"
                 retained_digest = run.get("command_sha256")
             require(
@@ -2084,7 +2173,7 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 len(model_args) == 1
                 and model_args[0] + 1 < len(options)
                 and options[model_args[0]] == "--model"
-                and is_model_operand(options[model_args[0] + 1]),
+                and is_plain_argument(options[model_args[0] + 1]),
                 command_model_error,
             )
             command_model = options[model_args[0] + 1]
@@ -2095,14 +2184,69 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 )
             if bind_invocation_and_usage:
                 require(command_model == model, command_model_error)
+                require(
+                    is_plain_argument(argv[0]),
+                    f"behavior command executable drift: {run_id}",
+                )
+                session_args = [
+                    index
+                    for index, arg in enumerate(options)
+                    if arg == "--session-id" or arg.startswith("--session-id=")
+                ]
+                require(
+                    len(session_args) == 1
+                    and session_args[0] + 1 < len(options)
+                    and options[session_args[0]] == "--session-id"
+                    and is_plain_argument(options[session_args[0] + 1])
+                    and options[session_args[0] + 1] == run["session_id"],
+                    f"behavior command session drift: {run_id}",
+                )
+            # A behavior command is a fixed argv, like a trigger probe's: only
+            # its executable, session ID, model, settings object, and system
+            # prompt vary. --setting-sources "" loads no user, project, or local
+            # settings file, and the settings object names no plugin, so
+            # built-in plugins stay on.
+            controls_error = f"behavior configured controls: {run_id}"
             require(
-                all(
-                    run["init"][k] == []
-                    for k in ("tools", "skills", "plugins", "mcp_servers")
+                len(argv) == len(BEHAVIOR_ARGV)
+                and all(
+                    actual == expected
+                    for actual, expected in zip(argv, BEHAVIOR_ARGV)
+                    if expected is not None
+                ),
+                controls_error,
+            )
+            settings = None
+            with contextlib.suppress(json.JSONDecodeError):
+                settings = strict_json(
+                    argv[BEHAVIOR_ARGV.index("--settings") + 1],
+                    f"behavior settings of {run_id}",
+                )
+            require(
+                isinstance(settings, dict) and settings.get("enabledPlugins") == {},
+                f"behavior plugin settings drift: {run_id}",
+            )
+            # A behavior run also runs the client as shipped: its built-in
+            # plugins may load, but no other plugin, and the init event must
+            # still list no tool, skill, or MCP server.
+            plugins = run["init"]["plugins"]
+            builtin_names = (
+                [builtin_plugin_name(plugin) for plugin in plugins]
+                if isinstance(plugins, list)
+                else [None]
+            )
+            require(
+                None not in builtin_names
+                and len(set(builtin_names)) == len(builtin_names)
+                and all(
+                    run["init"][k] == [] for k in ("tools", "skills", "mcp_servers")
                 )
                 and not run["tool_use"],
                 "behavior isolation",
             )
+            if builtin_names:
+                key = ("behavior", client, tuple(sorted(builtin_names)))
+                builtin_plugins_loaded[key] = builtin_plugins_loaded.get(key, 0) + 1
             require(
                 grade["response_sha256"] == run["response_sha256"]
                 and grade["grader_task"]
@@ -2183,16 +2327,20 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         )
         require_experiment_model(selected_trigger, model)
         validate_relation_opus_output(run, model if bind_invocation_and_usage else None)
+        # The probe runs the client as shipped: its built-in plugins load
+        # beside the candidate, and no other plugin may.
+        plugins = run["init"]["plugins"]
+        require(isinstance(plugins, list), "native plugin exclusivity")
+        builtin_names = [
+            builtin_plugin_name(plugin)
+            for plugin in plugins
+            if plugin != RELATION_TRIGGER_CANDIDATE_PLUGIN
+        ]
         require(
-            run["init"]["plugins"]
-            == [
-                {
-                    "name": "mergecraft-scope-eval",
-                    "path": "<CANDIDATE_PLUGIN>",
-                    "source": "mergecraft-scope-eval@inline",
-                    "version": "0.0.0",
-                }
-            ]
+            plugins.count(RELATION_TRIGGER_CANDIDATE_PLUGIN) == 1
+            and None not in builtin_names
+            and len(set(builtin_names)) == len(builtin_names)
+            and RELATION_TRIGGER_CANDIDATE_PLUGIN["name"] not in builtin_names
             and target in run["init"]["skills"],
             "native plugin exclusivity",
         )
@@ -2206,6 +2354,10 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
             and run["metadata_redactions"],
             "native invocation/redaction binding",
         )
+        client = client_version(run, run_id)
+        if builtin_names:
+            key = ("trigger", client, tuple(sorted(builtin_names)))
+            builtin_plugins_loaded[key] = builtin_plugins_loaded.get(key, 0) + 1
         expected_argv = [
             "claude",
             "-p",
@@ -2258,7 +2410,8 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
                 for actual, expected in zip(argv, expected_argv)
                 if expected is not None
             )
-            and is_model_operand(argv[model_position])
+            and is_plain_argument(argv[model_position])
+            and is_plain_argument(argv[session_position])
             and run["init"]["permissionMode"] == "dontAsk",
             controls_error,
         )
@@ -2269,8 +2422,6 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         if bind_invocation_and_usage:
             require(argv[session_position] == run["session_id"], controls_error)
             require(argv[model_position] == model, controls_error)
-        else:
-            require(is_model_operand(argv[session_position]), controls_error)
         require(
             all(
                 hex_digest(run[key])
@@ -2345,7 +2496,10 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         require(
             observed["claudeMdExcludes"] == ["**"]
             and observed["skill_directory_commands"] == 0
-            and observed["loaded_plugin_names"] == ["mergecraft-scope-eval"]
+            and isinstance(observed["loaded_plugin_names"], list)
+            and all(isinstance(name, str) for name in observed["loaded_plugin_names"])
+            and sorted(observed["loaded_plugin_names"])
+            == sorted(plugin["name"] for plugin in plugins)
             and observed["tools"] == ["Skill"]
             and observed["mcp_servers"] == []
             and observed["candidate_plugin_skills"] == 1
@@ -2392,7 +2546,17 @@ def _validate_relation_evidence(repo: Path, *, source_stage: bool) -> list[str]:
         "extra selected trigger run",
     )
     require(grading["candidate_passed"] is True, "candidate not passed")
-    return evidence.pending_diagnostics()
+    units = {
+        "behavior": ("behavior runs", "run"),
+        "trigger": ("trigger probes", "probe"),
+    }
+    builtin_plugin_report = [
+        f"{evidence.suite} {units[kind][0]} on Claude Code {client} loaded built-in"
+        f" plugins {', '.join(names)}"
+        f" ({count} {units[kind][1]}{'' if count == 1 else 's'})"
+        for (kind, client, names), count in sorted(builtin_plugins_loaded.items())
+    ]
+    return evidence.pending_diagnostics() + builtin_plugin_report
 
 
 def validate_relation_evidence(
@@ -6254,7 +6418,7 @@ def validate(
     emit_success: bool = True,
 ) -> None:
     root = locate_plugin(repo_root)
-    pending_diagnostics = []
+    diagnostics = []
     validate_tree_entries(root)
     validate_topology(root)
     validate_no_compatibility_shims(root)
@@ -6264,7 +6428,7 @@ def validate(
     validate_serialized_files(root, source_stage=source_stage)
     validate_markdown_authoring_eval_corpus(root)
     if check_markdown_evidence:
-        pending_diagnostics.extend(
+        diagnostics.extend(
             validate_markdown_authoring_evidence(root, source_stage=source_stage)
         )
     validate_manifests(root)
@@ -6278,7 +6442,7 @@ def validate(
     validate_atlas_split(repo_root, root)
     validate_external_eval_tree(repo_root, source_stage=source_stage)
     if check_relation_evidence:
-        pending_diagnostics.extend(
+        diagnostics.extend(
             validate_relation_evidence(repo_root, source_stage=source_stage)
         )
     validate_retirement_contribution_ledger(repo_root, root)
@@ -6297,7 +6461,7 @@ def validate(
     if check_content_lock:
         validate_content_lock(repo_root, root)
     if emit_success:
-        for diagnostic in pending_diagnostics:
+        for diagnostic in diagnostics:
             print(diagnostic)
     if selected_skill is not None and emit_success:
         require(selected_skill in PUBLIC_SKILLS, "unknown public skill")

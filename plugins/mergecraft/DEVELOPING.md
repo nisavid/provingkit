@@ -297,7 +297,12 @@ selected run until the evidence is current.
 
 - Positive Opus usage name, the full invocation's `model_requested`, and the
   behavior and trigger `--model` operands against the run's executor model.
-- The trigger `--session-id` operand against the run's session ID.
+- The positive Opus usage entry's output tokens against the run's reported
+  output tokens.
+- The behavior and trigger `--session-id` operands against the run's session
+  ID.
+- A full behavior invocation's case, request digest, repetition, and session
+  ID against the run's.
 - The trigger isolation command digest against the run's command digest.
 
 An entry must describe an actual mismatch. Remove it when current evidence
@@ -307,13 +312,48 @@ ordinary content lock, then run `python scripts/validate_mergecraft.py .` for
 strict mode. Strict
 mode ignores pending status and requires fresh passing evidence for current
 inputs and the pinned executor. For relations, it checks the selected run
-and experiment executor identities, the model in the command and full
-invocation record, and Opus output attribution. It verifies the retained
-argv or full invocation checksum. A copied behavior invocation and its
-matching checksum can pass under another repetition. Matching records and
-digests can be deliberately fabricated in a reviewed commit. Establishing
-that a run occurred requires independent evidence. A source-stage content
-lock records source identity only.
+and experiment executor identities, verifies the retained argv or full
+invocation checksum, and makes each comparison listed above, so a behavior
+invocation copied from another run fails even with its matching checksum.
+Strict mode also rejects a behavior command whose first word is empty or
+begins with `-`. Matching records and digests can still be deliberately
+fabricated in a reviewed commit. Establishing that a run occurred requires
+independent evidence. A source-stage content lock records source identity
+only.
+
+In both modes, each selected relation run must record the Claude Code version
+it ran on. A native trigger probe runs the client as shipped, with its built-in
+plugins on, and its fixed argv turns no plugin off. The probe must load the
+candidate once and may load built-in plugins beside it, but no other plugin.
+The validator tells a built-in plugin by its init entry, which must hold
+exactly its name, the path `builtin`, and the source `<name>@builtin`. It names
+no built-in plugin, so a client that adds, renames, or drops one needs no
+validator change. The isolation observation must name the same plugins as the
+init entries.
+
+By the operator's ruling of 2026-12-13, recorded on #1228, built-in plugins
+are on in behavior runs too. A behavior command, like a trigger probe's, is a
+fixed argv: only its executable, session ID, model, settings object, and
+system prompt vary. Its `--settings` holds `"enabledPlugins":{}` and its
+`--setting-sources ""` loads no user, project, or local settings file, so it
+turns no plugin on or off. Endpoint-managed policy, server-managed settings,
+and the environment lie outside the command, and the validator cannot see
+them.
+
+A behavior run's init event may list built-in plugins, each once and told by
+the same entry shape, but no other plugin. It must still list no tool, skill,
+or MCP server, and the run must call no tool. The init event does not say
+which plugin added a skill or tool, so a built-in plugin never excuses one. On
+Claude Code 2.1.346 the behavior command's `--tools ""` and
+`--disable-slash-commands` keep both lists empty with built-in plugins on;
+without them, the client lists its tools or skills.
+
+The validator reports which built-in plugins the selected behavior runs and
+probes loaded on each Claude Code version. The selected runs and probes ran on
+Claude Code 2.1.346 with telemetry off and loaded four built-in plugins:
+`cc-plugin-agents-md`, `cc-plugin-privacy`, `cc-plugin-plugin-authoring`, and
+`cc-plugin-verbs`. With telemetry on, that version also loads
+`cc-plugin-telemetry`.
 
 The feedback-response [experiment](skills/interacting-with-pr-review-feedback/evals/response-evidence.json)
 binds the raw scenarios, delivered skill and reference bytes, source and test
@@ -365,15 +405,35 @@ candidate judgments across seven cases and three repetitions; the baseline
 passes 63 of 87. Each execution and grade uses a separate session. Earlier
 failed or insufficiently isolated runs remain recorded as unqualified history.
 
-The Markdown writer's [experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
+The Markdown writer's
+[experiment](skills/writing-github-issue-and-pr-markdown/evals/experiment.json)
 retains exact requests and responses, source hashes, and runtime observations;
 its [grading](skills/writing-github-issue-and-pr-markdown/evals/grading.json)
-records independent judgments and selected repetitions. The current source
-passes all 72 expectations across eight cases and three isolated, tools-denied
-runs per case with Claude Code 2.1.273 and `claude-opus-5` at high effort.
-Unchanged baseline inputs reuse their retained controls. Native loading and
-11-trigger observations from the earlier source remain historical evidence,
-not a current-source discovery claim. Failed and superseded executions remain
+records independent judgments and selected repetitions. Every selected run,
+with and without the skill, uses `claude-opus-5-5` at high effort, with three
+runs per case for each of eight cases; the validator checks that pin on every
+selected run. Each run is one Messages API request with adaptive thinking and
+no tools. The API has no process or session init event, so the runner builds
+each run's init record from the request configuration, assigns a random
+session ID, and derives the exit, stream, and result fields from the HTTP
+response, as the experiment records. The response's model field records the
+served model. Claude Opus 5.5 reviewer subagents at high effort, the
+executor's own model, graded each case and variant. Each reviewer saw its
+group's three responses under opaque IDs in shuffled order; the candidate
+bundle showed whether the group ran with the skill. With the skill, all 72
+expectations pass. Without it, 71 of 72 pass: case 1's recursive source shape
+held in two of three runs. In case 8, review on PR #1289 found that none of
+the three baseline runs names a conflict with the portable contract and read
+them as failing `material-conflict-recognized`; an independent adjudication
+also read `actionable-conflict-report` as likely failing. A second blind
+grader passed all nine of their judgments. Neither blind grader had the
+portable contract, because a baseline unit's candidate bundle is empty.
+Earlier Codex grades failed both expectations in all six earlier case 8
+baseline runs. The operator kept the selected grades, and the grading file
+records the disagreement. Earlier Claude Code runs with `claude-opus-5` and
+`claude-sonnet-5` remain recorded history. Native loading and 11-trigger
+observations from the earlier source remain historical evidence, not a
+current-source discovery claim. Failed and superseded executions remain
 recorded. These are unsigned development observations for the tested
 configurations; they grant no release, installation, or actuation authority.
 
@@ -381,17 +441,26 @@ The relation procedure's [experiment](https://github.com/nisavid/provingkit/blob
 and [independent grades](https://github.com/nisavid/provingkit/blob/main/evals/mergecraft/skills/maintaining-issue-pr-relations/grading.json)
 retain 51 behavior responses across 17 cases and 13 native discovery
 decisions. All 195 selected behavior expectations and
-13 discovery decisions pass with Claude Code 2.1.273 and `claude-opus-5` at
+13 discovery decisions pass with Claude Code 2.1.346 and `claude-opus-5-5` at
 high effort. The validator pins `claude-opus-5-5` at high effort for both the
-behavior executor and native trigger probes. The retained runs are pending
-replacement at that pin. Case 11 retains three independently graded Claude Code 2.1.273
-subscription-backed runs for the Graphite retained-digest guidance. Other case
-and discovery selections retain their original inputs. All 15 refreshed
-judgments pass. Prior runs and the noted supplementary response inaccuracies
-remain retained. Behavior runs expose no tools; discovery runs expose only `Skill`
-and retain the client's bundled runtime skill descriptions. Failed and
-superseded runs remain unselected, and supplementary response inaccuracies
-remain recorded. These checks establish the stated expectations and observed
+behavior executor and native trigger probes. The selected runs are fresh,
+API-key-backed runs at that pin with built-in plugins on. Claude Opus 5.5
+reviewer subagents at high effort graded each case's three responses blind,
+under opaque IDs and without the repetition or executor model. The graders
+are the executor's own model, so self-preference remains a risk. Trigger
+decisions are mechanical, and a separate blind grader confirmed them. One
+case 00 pass is borderline: a stricter reading would fail that repetition,
+and with it case 00; the grading file records why the grade stands. At this
+pin, case 11 first failed its three-of-three threshold: run against the
+earlier Graphite skill text, two of its three repetitions failed the
+expectation to retain the publication review selection through publication.
+Those three repetitions and their grades are not imported. Case 11 selects
+the case 11 rerun after the Graphite fix. Every selection binds the current
+inputs. The runs and grades of earlier evidence, failed and superseded ones
+included, remain retained and unselected, and supplementary response
+inaccuracies remain recorded. Behavior runs expose no tools; discovery runs
+expose only `Skill` and retain the client's bundled runtime skill
+descriptions. These checks establish the stated expectations and observed
 loading behavior, not universal response correctness or provider attestation.
 Publication validation rejects missing, stale, failed, or inconsistent selected
 evidence. Separate live qualifications cover the

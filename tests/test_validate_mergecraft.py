@@ -126,6 +126,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         self.retirement_ledger = self.repo / RETIREMENT_LEDGER
         self.restore_retained_evidence_inputs()
         self.construct_relation_evidence()
+        self.construct_markdown_evidence()
         VALIDATE_MERGECRAFT.write_content_lock(self.repo, self.plugin)
 
     def tearDown(self) -> None:
@@ -181,6 +182,33 @@ class ValidateMergecraftTests(unittest.TestCase):
                 continue
             model = models[group]
             self.set_relation_executor(run, model)
+        # The selected runs retain compact argv records. The validator also
+        # accepts a full invocation, so the fixture gives case 11 one that
+        # holds only the fields the validator binds, to cover both forms.
+        for run in experiment["behavior_runs"]:
+            if run["id"].startswith(f"{selected['behavior_by_case']['11']}/case-11-"):
+                self.use_full_relation_invocation(run)
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+
+    def construct_markdown_evidence(
+        self, model: str = "claude-opus-5-5", variant: str = "with-skill"
+    ) -> None:
+        # Bind the selected writer runs to one executor without depending on the
+        # checked-in pin.
+        folder = self.repo / MARKDOWN_EVIDENCE
+        selected = {
+            (row["experiment"], row["variant"], row["case_id"])
+            for row in json.loads((folder / "grading.json").read_bytes())[
+                "selected_thresholds"
+            ]
+        }
+        path = folder / "experiment.json"
+        experiment = json.loads(path.read_bytes())
+        for run in experiment["behavior_runs"]:
+            group = (run["id"].split("/")[0], run["variant"], run["case_id"])
+            if run["variant"] == variant and group in selected:
+                run["model_requested"] = run["init"]["model"] = model
+                run["assistant_models"] = [model]
         path.write_text(json.dumps(experiment), encoding="utf-8")
 
     def set_relation_executor(self, run: dict, model: str) -> None:
@@ -198,6 +226,26 @@ class ValidateMergecraftTests(unittest.TestCase):
         argv = run["invocation"]["argv"]
         argv[argv.index("--model") + 1] = model
         self.hash_relation_command(run)
+
+    @classmethod
+    def use_full_relation_invocation(cls, run: dict) -> None:
+        """Give a behavior run with a compact argv record a full invocation.
+
+        A full invocation binds its own case, request digest, repetition,
+        session ID, and model, and its digest is the run's command digest.
+        """
+        invocation = run["invocation"]
+        if "retained_argv_sha256" not in invocation:
+            return
+        run["invocation"] = {
+            "argv": invocation["argv"],
+            "case_id": run["case_id"],
+            "repetition": run["repetition"],
+            "session_id": run["session_id"],
+            "model_requested": run["model_requested"],
+            "request_sha256": run["request_sha256"],
+        }
+        cls.hash_relation_command(run)
 
     @staticmethod
     def hash_relation_command(run: dict) -> None:
@@ -745,6 +793,25 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
         self.assert_rejected("actual executor identity")
 
+    def test_markdown_rejects_the_previous_executor(self) -> None:
+        self.construct_markdown_evidence("claude-opus-5")
+        self.assert_rejected(
+            "Markdown authoring executor identity drift", "--source-stage"
+        )
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
+        self.assert_pending_rejected("Markdown authoring executor identity drift")
+
+    def test_markdown_rejects_a_baseline_on_another_executor(self) -> None:
+        self.construct_markdown_evidence("claude-opus-5", variant="without-skill")
+        self.assert_rejected(
+            "Markdown authoring executor identity drift", "--source-stage"
+        )
+
+    def test_pending_markdown_accepts_no_other_executor(self) -> None:
+        self.construct_markdown_evidence("claude-sonnet-5-5")
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5")
+        self.assert_pending_rejected("Markdown authoring executor identity drift")
+
     def write_pending_evidence(
         self,
         relative: Path,
@@ -987,6 +1054,12 @@ class ValidateMergecraftTests(unittest.TestCase):
                 "behavior command model drift",
             ),
             (
+                "behavior setting sources",
+                "behavior_runs",
+                behavior_id,
+                "behavior configured controls",
+            ),
+            (
                 "trigger option operand",
                 "native_and_trigger_runs",
                 trigger_id,
@@ -1041,6 +1114,8 @@ class ValidateMergecraftTests(unittest.TestCase):
                 argv = run["invocation"]["argv"]
                 if case == "behavior option operand":
                     del argv[argv.index("--model") + 1]
+                elif case == "behavior setting sources":
+                    argv[argv.index("--setting-sources") + 1] = "user"
                 elif case == "trigger option operand":
                     argv[argv.index("--model") + 1] = "--"
                 elif case == "trigger hidden flag":
@@ -1112,6 +1187,1108 @@ class ValidateMergecraftTests(unittest.TestCase):
                 else:
                     self.assert_rejected(diagnostic)
                     self.assert_rejected(diagnostic, "--write-content-lock")
+
+    @staticmethod
+    def selected_relation_run(
+        experiment: dict, case: int, repetition: int | None = None
+    ) -> dict:
+        selection = experiment["selection"]
+        if repetition is None:
+            collection = "native_and_trigger_runs"
+            run_id = f"{selection['trigger_experiment']}/case-{case:02d}"
+        else:
+            collection = "behavior_runs"
+            group = selection["behavior_by_case"][str(case)]
+            run_id = f"{group}/case-{case:02d}-with-skill-{repetition}"
+        return next(row for row in experiment[collection] if row["id"] == run_id)
+
+    def assert_strict_relation_mutations(
+        self, mutations: dict, *, writer_only: tuple[str, ...] = ()
+    ) -> None:
+        """Check strict validation and strict lock writing on each mutation.
+
+        Each mutation edits a copy of the fresh fixture and returns the expected
+        diagnostic, or None when both strict commands must accept the copy.
+        A rejected command must leave the lock file itself in place, not only
+        its bytes: the writer replaces the file, so a write shows as a new inode.
+        An accepted row named in writer_only runs only the lock writer. The
+        writer's last step is the plain command's strict validation, run on the
+        same bytes, because the lock it writes must match the lock in place.
+        """
+        self.assertLessEqual(set(writer_only), set(mutations))
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        lock = self.repo / CONTENT_LOCK
+        original = json.loads(path.read_bytes())
+        before = lock.read_bytes()
+
+        def identity() -> tuple[int, int]:
+            status = lock.stat()
+            return status.st_ino, status.st_mtime_ns
+
+        baseline = identity()
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                experiment = copy.deepcopy(original)
+                diagnostic = mutate(experiment)
+                path.write_text(json.dumps(experiment), encoding="utf-8")
+                commands = ((), ("--write-content-lock",))
+                if name in writer_only:
+                    self.assertIsNone(diagnostic)
+                    commands = (("--write-content-lock",),)
+                for flags in commands:
+                    result = self.run_validator(*flags)
+                    if diagnostic is None:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        baseline = identity()
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn(diagnostic, result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(identity(), baseline)
+                    self.assertEqual(lock.read_bytes(), before)
+
+    def test_strict_relation_evidence_accepts_bare_and_path_claude_executables(
+        self,
+    ) -> None:
+        def executable(command: str):
+            def mutate(experiment: dict) -> None:
+                # Case 0 has a compact argv and case 11 a full invocation.
+                for case in (0, 11):
+                    run = self.selected_relation_run(experiment, case, 1)
+                    run["invocation"]["argv"][0] = command
+                    self.hash_relation_command(run)
+                return None
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "bare claude": executable("claude"),
+                "path ending in /claude": executable("/opt/claude-code/bin/claude"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_a_full_invocation_from_another_case(
+        self,
+    ) -> None:
+        def from_case_11(*aligned: str):
+            def mutate(experiment: dict) -> str:
+                source = self.selected_relation_run(experiment, 11, 1)
+                run = self.selected_relation_run(experiment, 0, 1)
+                run["invocation"] = invocation = copy.deepcopy(source["invocation"])
+                run["command_sha256"] = source["command_sha256"]
+                if aligned:
+                    # Disagree only in the case field or request digest.
+                    for field in aligned:
+                        invocation[field] = run[field]
+                    argv = invocation["argv"]
+                    argv[argv.index("--session-id") + 1] = run["session_id"]
+                    self.hash_relation_command(run)
+                return f"behavior full invocation case or request drift: {run['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied with its command digest": from_case_11(),
+                "case disagrees": from_case_11("request_sha256", "session_id"),
+                "request digest disagrees": from_case_11("case_id", "session_id"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_full_invocations_between_repetitions(
+        self,
+    ) -> None:
+        def between_repetitions(change: str):
+            def mutate(experiment: dict) -> str:
+                first = self.selected_relation_run(experiment, 11, 1)
+                second = self.selected_relation_run(experiment, 11, 2)
+                if change == "copied":
+                    first["invocation"] = copy.deepcopy(second["invocation"])
+                    first["command_sha256"] = second["command_sha256"]
+                elif change == "swapped":
+                    for key in ("invocation", "command_sha256"):
+                        first[key], second[key] = second[key], first[key]
+                else:
+                    first["invocation"][change] = second[change]
+                    self.hash_relation_command(first)
+                return (
+                    "behavior full invocation repetition or session drift: "
+                    f"{first['id']}"
+                )
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied with its command digest": between_repetitions("copied"),
+                "swapped with their command digests": between_repetitions("swapped"),
+                "session disagrees": between_repetitions("session_id"),
+                "repetition disagrees": between_repetitions("repetition"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_a_compact_invocation_from_another_run(
+        self,
+    ) -> None:
+        def between_repetitions(change: str):
+            def mutate(experiment: dict) -> str:
+                first = self.selected_relation_run(experiment, 0, 1)
+                second = self.selected_relation_run(experiment, 0, 2)
+                self.assertNotEqual(first["session_id"], second["session_id"])
+                if change == "copied":
+                    first["invocation"] = copy.deepcopy(second["invocation"])
+                else:
+                    first["invocation"], second["invocation"] = (
+                        second["invocation"],
+                        first["invocation"],
+                    )
+                return f"behavior command session drift: {first['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied with its argv digest": between_repetitions("copied"),
+                "swapped with their argv digests": between_repetitions("swapped"),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_single_model_usage_from_another_run(
+        self,
+    ) -> None:
+        def between_repetitions(change: str):
+            def mutate(experiment: dict) -> str:
+                first = self.selected_relation_run(experiment, 11, 1)
+                second = self.selected_relation_run(experiment, 11, 2)
+                (record,) = second["model_usage"].values()
+                self.assertNotEqual(
+                    record["outputTokens"], first["usage"]["output_tokens"]
+                )
+                if change == "copied":
+                    first["model_usage"] = copy.deepcopy(second["model_usage"])
+                else:
+                    first["model_usage"], second["model_usage"] = (
+                        second["model_usage"],
+                        first["model_usage"],
+                    )
+                return f"Opus usage output drift: {first['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "copied": between_repetitions("copied"),
+                "swapped": between_repetitions("swapped"),
+            }
+        )
+
+    AUXILIARY_USAGE_MODEL = "claude-haiku-4-5-20251001"
+
+    def test_strict_relation_evidence_rejects_multi_model_usage_from_another_run(
+        self,
+    ) -> None:
+        def opus_output(run: dict) -> int:
+            (output,) = (
+                record["outputTokens"]
+                for name, record in run["model_usage"].items()
+                if name.startswith("claude-opus-")
+            )
+            return output
+
+        def runs(experiment: dict, trigger: bool) -> tuple[dict, dict]:
+            if trigger:
+                return (
+                    self.selected_relation_run(experiment, 0),
+                    self.selected_relation_run(experiment, 1),
+                )
+            return (
+                self.selected_relation_run(experiment, 0, 1),
+                self.selected_relation_run(experiment, 0, 2),
+            )
+
+        def with_auxiliary_usage(*selected: dict) -> None:
+            # The selected runs report Opus usage only. Earlier clients also
+            # reported an auxiliary model's usage beside it.
+            for output, run in enumerate(selected, start=1):
+                run["model_usage"][self.AUXILIARY_USAGE_MODEL] = {
+                    "outputTokens": output,
+                    "canonicalModel": self.AUXILIARY_USAGE_MODEL,
+                }
+
+        def auxiliary_usage_accepted(experiment: dict) -> None:
+            for trigger in (False, True):
+                with_auxiliary_usage(*runs(experiment, trigger))
+            return None
+
+        def from_another_run(change: str, *, trigger: bool = False):
+            def mutate(experiment: dict) -> str:
+                first, second = runs(experiment, trigger)
+                with_auxiliary_usage(first, second)
+                # Another model also reports usage, so a single-model check passes.
+                self.assertGreater(len(second["model_usage"]), 1)
+                self.assertNotEqual(
+                    opus_output(second), first["usage"]["output_tokens"]
+                )
+                if change == "copied":
+                    first["model_usage"] = copy.deepcopy(second["model_usage"])
+                else:
+                    first["model_usage"], second["model_usage"] = (
+                        second["model_usage"],
+                        first["model_usage"],
+                    )
+                return f"Opus usage output drift: {first['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "another model also reports usage": auxiliary_usage_accepted,
+                "behavior copied": from_another_run("copied"),
+                "behavior swapped": from_another_run("swapped"),
+                "trigger copied": from_another_run("copied", trigger=True),
+            }
+        )
+
+    def test_strict_relation_evidence_rejects_a_model_pair_as_the_executable(
+        self,
+    ) -> None:
+        def model_pair_first(case: int, shape: str):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(experiment, case, 1)
+                argv = run["invocation"]["argv"]
+                option = argv.index("--model")
+                pair = argv[option : option + 2]
+                if shape == "only the model pair":
+                    argv[:] = pair
+                else:
+                    del argv[option : option + 2]
+                    argv[0 : 1 if shape == "replaces the executable" else 0] = pair
+                self.hash_relation_command(run)
+                return f"behavior command executable drift: {run['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "compact pair replaces the executable": model_pair_first(
+                    0, "replaces the executable"
+                ),
+                "compact pair precedes the executable": model_pair_first(
+                    0, "precedes the executable"
+                ),
+                "compact argv is only the model pair": model_pair_first(
+                    0, "only the model pair"
+                ),
+                "full pair replaces the executable": model_pair_first(
+                    11, "replaces the executable"
+                ),
+            }
+        )
+
+    def test_strict_relation_session_operands_cannot_be_options(self) -> None:
+        def session(value: str, *, trigger: bool):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(
+                    experiment, 0, None if trigger else 1
+                )
+                argv = run["invocation"]["argv"]
+                argv[argv.index("--session-id") + 1] = run["session_id"] = value
+                self.hash_relation_command(run)
+                if trigger:
+                    return "native configured controls"
+                return f"behavior command session drift: {run['id']}"
+
+            return mutate
+
+        self.assert_strict_relation_mutations(
+            {
+                "trigger delimiter": session("--", trigger=True),
+                "trigger option": session("-x", trigger=True),
+                "trigger empty": session("", trigger=True),
+                "behavior option": session("-x", trigger=False),
+                "behavior empty": session("", trigger=False),
+            }
+        )
+
+    # Claude Code 2.1.346 reported these built-in plugins, in this order, when
+    # a probe ran it as shipped with telemetry on. With telemetry off, as in
+    # the selected runs, it loads all but cc-plugin-telemetry. The validator
+    # names none of them.
+    SHIPPED_BUILTIN_PLUGINS = (
+        "cc-plugin-agents-md",
+        "cc-plugin-telemetry",
+        "cc-plugin-privacy",
+        "cc-plugin-plugin-authoring",
+        "cc-plugin-verbs",
+    )
+
+    @staticmethod
+    def candidate_plugin() -> dict:
+        return {
+            "name": "mergecraft-scope-eval",
+            "path": "<CANDIDATE_PLUGIN>",
+            "source": "mergecraft-scope-eval@inline",
+            "version": "0.0.0",
+        }
+
+    @staticmethod
+    def builtin_plugin(name: str) -> dict:
+        return {"name": name, "path": "builtin", "source": f"{name}@builtin"}
+
+    def run_with_builtin_plugins(
+        self, run: dict, names=SHIPPED_BUILTIN_PLUGINS, *, version: str = "2.1.346"
+    ) -> None:
+        """Make a selected probe look like one on a client that loads built-ins.
+
+        The init event lists each loaded built-in plugin, and the isolation
+        observation names every plugin the init event lists.
+        """
+        run["init"]["claude_code_version"] = version
+        run["init"]["plugins"].extend(self.builtin_plugin(name) for name in names)
+        run["isolation"]["loaded_plugin_names"] = [
+            plugin["name"] for plugin in run["init"]["plugins"]
+        ]
+
+    @staticmethod
+    def run_without_builtin_plugins(run: dict) -> None:
+        """Make a selected run look like one on a client that loads no built-in.
+
+        The selected runs ran on Claude Code 2.1.346 with its built-in plugins
+        on. Claude Code 2.1.273 loaded none. A probe's isolation observation
+        names every plugin its init event lists.
+        """
+        run["init"]["claude_code_version"] = "2.1.273"
+        plugins = run["init"]["plugins"]
+        plugins[:] = [plugin for plugin in plugins if plugin.get("path") != "builtin"]
+        if "isolation" in run:
+            run["isolation"]["loaded_plugin_names"] = [
+                plugin["name"] for plugin in plugins
+            ]
+
+    def every_selected_probe(self, experiment: dict) -> list[dict]:
+        selected = experiment["selection"]["trigger_experiment"] + "/"
+        return [
+            run
+            for run in experiment["native_and_trigger_runs"]
+            if run["id"].startswith(selected)
+        ]
+
+    def test_strict_relation_trigger_probes_run_with_builtin_plugins_on(
+        self,
+    ) -> None:
+        other = {
+            "name": "other-plugin",
+            "path": "<OTHER_PLUGIN>",
+            "source": "other-plugin@inline",
+            "version": "0.0.0",
+        }
+        verbs = self.builtin_plugin("cc-plugin-verbs")
+
+        def no_probe_loads_a_builtin(experiment: dict) -> None:
+            for run in self.every_selected_probe(experiment):
+                self.run_without_builtin_plugins(run)
+            return None
+
+        def every_probe(experiment: dict) -> None:
+            for run in self.every_selected_probe(experiment):
+                self.run_without_builtin_plugins(run)
+                self.run_with_builtin_plugins(run)
+            return None
+
+        def first_probe(diagnostic: str | None, *changes):
+            # Each change starts from a probe on a client that loads no
+            # built-in plugin.
+            def mutate(experiment: dict) -> str | None:
+                run = self.selected_relation_run(experiment, 0)
+                self.run_without_builtin_plugins(run)
+                for change in changes:
+                    change(run)
+                return diagnostic
+
+            return mutate
+
+        def shipped(run: dict) -> None:
+            self.run_with_builtin_plugins(run)
+
+        def loads(*entries):
+            # The client lists the plugin and the debug log names it, so only
+            # the entry's own shape can reject it.
+            def change(run: dict) -> None:
+                run["init"]["plugins"].extend(copy.deepcopy(entries))
+                run["isolation"]["loaded_plugin_names"].extend(
+                    entry["name"] if isinstance(entry, dict) else entry
+                    for entry in entries
+                )
+
+            return change
+
+        def observes(names):
+            def change(run: dict) -> None:
+                run["isolation"]["loaded_plugin_names"] = list(names)
+
+            return change
+
+        def settings(enabled_plugins: dict):
+            def change(run: dict) -> None:
+                argv = run["invocation"]["argv"]
+                argv[argv.index("--settings") + 1] = json.dumps(
+                    {
+                        "disableAllHooks": True,
+                        "autoMemoryEnabled": False,
+                        "enabledPlugins": enabled_plugins,
+                        "claudeMdExcludes": ["**"],
+                    },
+                    separators=(",", ":"),
+                )
+                self.hash_relation_command(run)
+
+            return change
+
+        candidate_names = ["mergecraft-scope-eval"]
+        exclusivity = "native plugin exclusivity"
+        observations = "native context isolation observations"
+        controls = "native configured controls"
+        self.assert_strict_relation_mutations(
+            {
+                "retained probes load their built-in plugins": (
+                    lambda experiment: None
+                ),
+                "no probe loads a built-in plugin": no_probe_loads_a_builtin,
+                "every probe runs the client as shipped": every_probe,
+                "probes load different built-in plugins": first_probe(
+                    None,
+                    lambda run: self.run_with_builtin_plugins(
+                        run, ("cc-plugin-privacy", "cc-plugin-verbs")
+                    ),
+                ),
+                "a built-in plugin the validator has never seen": first_probe(
+                    None,
+                    lambda run: self.run_with_builtin_plugins(
+                        run, ("agents-md", "telemetry", "a-later-built-in")
+                    ),
+                ),
+                "built-in plugins load before the candidate": first_probe(
+                    None,
+                    shipped,
+                    lambda run: run["init"]["plugins"].reverse(),
+                    lambda run: run["isolation"]["loaded_plugin_names"].reverse(),
+                ),
+                "a plugin directory reuses a built-in plugin's name": first_probe(
+                    exclusivity,
+                    shipped,
+                    loads(
+                        {
+                            "name": "cc-plugin-verbs",
+                            "path": "<OTHER_PLUGIN>",
+                            "source": "cc-plugin-verbs@inline",
+                            "version": "0.0.0",
+                        }
+                    ),
+                ),
+                "a plugin directory without a version": first_probe(
+                    exclusivity,
+                    loads(
+                        {
+                            "name": "cc-plugin-forged",
+                            "path": "<OTHER_PLUGIN>",
+                            "source": "cc-plugin-forged@inline",
+                        }
+                    ),
+                ),
+                "a built-in path with an inline source": first_probe(
+                    exclusivity,
+                    loads({**verbs, "source": "cc-plugin-verbs@inline"}),
+                ),
+                "a built-in source from a plugin directory": first_probe(
+                    exclusivity,
+                    loads({**verbs, "path": "<OTHER_PLUGIN>"}),
+                ),
+                "a built-in entry with a version": first_probe(
+                    exclusivity,
+                    loads({**verbs, "version": "0.0.0"}),
+                ),
+                "a built-in entry without a source": first_probe(
+                    exclusivity,
+                    loads({"name": "cc-plugin-verbs", "path": "builtin"}),
+                ),
+                "a marketplace that differs from builtin only in case": first_probe(
+                    exclusivity,
+                    loads({**verbs, "path": "Builtin", "source": "cc-plugin-verbs@Builtin"}),
+                ),
+                "a marketplace source on a built-in path": first_probe(
+                    exclusivity,
+                    loads({**verbs, "source": "cc-plugin-verbs@probe-market"}),
+                ),
+                "a built-in source that names another plugin": first_probe(
+                    exclusivity,
+                    loads({**verbs, "source": "cc-plugin-privacy@builtin"}),
+                ),
+                "a built-in entry with an empty name": first_probe(
+                    exclusivity, loads(self.builtin_plugin(""))
+                ),
+                "a built-in entry whose name holds a source": first_probe(
+                    exclusivity, loads(self.builtin_plugin("forged@inline"))
+                ),
+                "a built-in entry that is not an object": first_probe(
+                    exclusivity, loads("cc-plugin-verbs@builtin")
+                ),
+                "the same built-in plugin twice": first_probe(
+                    exclusivity, shipped, loads(verbs)
+                ),
+                "a built-in plugin named as the candidate": first_probe(
+                    exclusivity, loads(self.builtin_plugin("mergecraft-scope-eval"))
+                ),
+                "built-in plugins without the candidate": first_probe(
+                    exclusivity,
+                    shipped,
+                    lambda run: run["init"]["plugins"].pop(0),
+                    lambda run: run["isolation"]["loaded_plugin_names"].pop(0),
+                ),
+                "the candidate twice": first_probe(
+                    exclusivity,
+                    loads(self.candidate_plugin()),
+                ),
+                "another plugin beside the built-in plugins": first_probe(
+                    exclusivity, shipped, loads(other)
+                ),
+                "a client without built-ins loads another plugin": first_probe(
+                    exclusivity, loads(other)
+                ),
+                "a client without built-ins loads only another plugin": first_probe(
+                    exclusivity,
+                    lambda run: run["init"].update(plugins=[other]),
+                    observes(["other-plugin"]),
+                ),
+                "the debug log omits a loaded built-in plugin": first_probe(
+                    observations,
+                    shipped,
+                    lambda run: run["isolation"]["loaded_plugin_names"].remove(
+                        "cc-plugin-verbs"
+                    ),
+                ),
+                "the debug log names a plugin the client did not list": first_probe(
+                    observations, observes([*candidate_names, "cc-plugin-verbs"])
+                ),
+                "the debug log names a built-in plugin twice": first_probe(
+                    observations,
+                    shipped,
+                    lambda run: run["isolation"]["loaded_plugin_names"].append(
+                        "cc-plugin-verbs"
+                    ),
+                ),
+                "the probe turns every built-in plugin off": first_probe(
+                    controls,
+                    lambda run: run["init"].update(claude_code_version="2.1.346"),
+                    settings(
+                        {
+                            f"{name}@builtin": False
+                            for name in sorted(self.SHIPPED_BUILTIN_PLUGINS)
+                        }
+                    ),
+                ),
+                "the probe turns one built-in plugin off": first_probe(
+                    controls,
+                    shipped,
+                    settings({"cc-plugin-telemetry@builtin": False}),
+                ),
+                "the probe turns a built-in plugin on": first_probe(
+                    controls, settings({"cc-plugin-verbs@builtin": True})
+                ),
+            },
+            writer_only=("no probe loads a built-in plugin",),
+        )
+
+    def every_selected_behavior_run(self, experiment: dict) -> list[dict]:
+        return [
+            self.selected_relation_run(experiment, int(case), repetition)
+            for case in experiment["selection"]["behavior_by_case"]
+            for repetition in (1, 2, 3)
+        ]
+
+    def behavior_run_with_builtin_plugins(
+        self, run: dict, names=SHIPPED_BUILTIN_PLUGINS, *, version: str = "2.1.346"
+    ) -> None:
+        """Make a selected behavior run look like one on a client that loads built-ins.
+
+        A behavior run has no plugin directory and no isolation observation, so
+        its init event lists only the built-in plugins the client loaded.
+        """
+        run["init"]["claude_code_version"] = version
+        run["init"]["plugins"].extend(self.builtin_plugin(name) for name in names)
+
+    def test_strict_relation_behavior_runs_run_with_builtin_plugins_on(
+        self,
+    ) -> None:
+        def no_run_loads_a_builtin(experiment: dict) -> None:
+            for run in self.every_selected_behavior_run(experiment):
+                self.run_without_builtin_plugins(run)
+            return None
+
+        def every_run(experiment: dict) -> None:
+            for run in self.every_selected_behavior_run(experiment):
+                self.run_without_builtin_plugins(run)
+                self.behavior_run_with_builtin_plugins(run)
+            return None
+
+        other = {
+            "name": "other-plugin",
+            "path": "<OTHER_PLUGIN>",
+            "source": "other-plugin@inline",
+            "version": "0.0.0",
+        }
+        verbs = self.builtin_plugin("cc-plugin-verbs")
+
+        def first_run(diagnostic: str | None, *changes):
+            # Case 0 has a compact argv and case 11 a full invocation. Each
+            # change starts from a run on a client that loads no built-in plugin.
+            def mutate(experiment: dict) -> str | None:
+                for case in (0, 11):
+                    run = self.selected_relation_run(experiment, case, 1)
+                    self.run_without_builtin_plugins(run)
+                    for change in changes:
+                        change(run)
+                return diagnostic
+
+            return mutate
+
+        def shipped(run: dict) -> None:
+            self.behavior_run_with_builtin_plugins(run)
+
+        def loads(*entries):
+            def change(run: dict) -> None:
+                run["init"]["plugins"].extend(copy.deepcopy(entries))
+
+            return change
+
+        def lists(key: str, value):
+            def change(run: dict) -> None:
+                run["init"][key] = [value]
+
+            return change
+
+        isolation = "behavior isolation"
+        self.assert_strict_relation_mutations(
+            {
+                "retained behavior runs load their built-in plugins": (
+                    lambda experiment: None
+                ),
+                "no behavior run loads a built-in plugin": no_run_loads_a_builtin,
+                "every behavior run runs the client as shipped": every_run,
+                "runs load different built-in plugins": first_run(
+                    None,
+                    lambda run: self.behavior_run_with_builtin_plugins(
+                        run, ("cc-plugin-privacy", "cc-plugin-verbs")
+                    ),
+                ),
+                "a built-in plugin the validator has never seen": first_run(
+                    None,
+                    lambda run: self.behavior_run_with_builtin_plugins(
+                        run, ("agents-md", "a-later-built-in")
+                    ),
+                ),
+                "another plugin beside the built-in plugins": first_run(
+                    isolation, shipped, loads(other)
+                ),
+                "a client without built-ins loads another plugin": first_run(
+                    isolation, loads(other)
+                ),
+                "the relations candidate as a plugin": first_run(
+                    isolation, shipped, loads(self.candidate_plugin())
+                ),
+                "a plugin directory reuses a built-in plugin's name": first_run(
+                    isolation,
+                    loads(
+                        {
+                            "name": "cc-plugin-verbs",
+                            "path": "<OTHER_PLUGIN>",
+                            "source": "cc-plugin-verbs@inline",
+                            "version": "0.0.0",
+                        }
+                    ),
+                ),
+                "a built-in path with an inline source": first_run(
+                    isolation, loads({**verbs, "source": "cc-plugin-verbs@inline"})
+                ),
+                "a built-in entry with a version": first_run(
+                    isolation, loads({**verbs, "version": "0.0.0"})
+                ),
+                "a marketplace source on a built-in path": first_run(
+                    isolation, loads({**verbs, "source": "cc-plugin-verbs@probe-market"})
+                ),
+                "a built-in source that names another plugin": first_run(
+                    isolation, loads({**verbs, "source": "cc-plugin-privacy@builtin"})
+                ),
+                "a built-in entry whose name holds a source": first_run(
+                    isolation, loads(self.builtin_plugin("forged@inline"))
+                ),
+                "a built-in entry that is not an object": first_run(
+                    isolation, loads("cc-plugin-verbs@builtin")
+                ),
+                "the same built-in plugin twice": first_run(
+                    isolation, shipped, loads(verbs)
+                ),
+                "a plugin list that is not a list": first_run(
+                    isolation, lambda run: run["init"].update(plugins=verbs)
+                ),
+                # Claude Code 2.1.346 lists skills, among them one named like a
+                # built-in plugin, when a behavior command omits
+                # --disable-slash-commands, and client tools when it omits
+                # --tools "". The init event does not say which plugin added
+                # a skill or tool, so built-ins never excuse one.
+                "a skill beside the built-in plugins": first_run(
+                    isolation, shipped, lists("skills", "plugin-authoring")
+                ),
+                "a tool beside the built-in plugins": first_run(
+                    isolation, shipped, lists("tools", "Read")
+                ),
+                "an MCP server beside the built-in plugins": first_run(
+                    isolation, shipped, lists("mcp_servers", {"name": "probe"})
+                ),
+                "a tool call beside the built-in plugins": first_run(
+                    isolation,
+                    shipped,
+                    lambda run: run.update(tool_use=[{"name": "Skill", "input": {}}]),
+                ),
+            },
+            writer_only=("no behavior run loads a built-in plugin",),
+        )
+
+    def test_strict_relation_behavior_commands_turn_no_plugin_off(self) -> None:
+        # A behavior command is a fixed argv, like a trigger probe's: only its
+        # executable, session ID, model, settings object, and system prompt
+        # vary. Its settings object holds "enabledPlugins":{} and its
+        # --setting-sources "" loads no user, project, or local settings file.
+        drift = "behavior plugin settings drift: "
+        duplicate = "duplicate JSON key in behavior settings of "
+        controls = "behavior configured controls: "
+        base = {"disableAllHooks": True, "autoMemoryEnabled": False}
+        builtins_off = {
+            f"{name}@builtin": False for name in sorted(self.SHIPPED_BUILTIN_PLUGINS)
+        }
+        one_off = json.dumps(
+            {**base, "enabledPlugins": {"cc-plugin-verbs@builtin": False}},
+            separators=(",", ":"),
+        )
+
+        def command(change, diagnostic: str | None, *, cases=None):
+            # Case 0 has a compact argv and case 11 a full invocation. An
+            # accepted row changes both. The validator stops at the first run it
+            # refuses, so a refused row changes one run only (case 0 unless
+            # named) and claims no coverage of the other form.
+            if cases is None:
+                cases = (0, 11) if diagnostic is None else (0,)
+
+            def mutate(experiment: dict) -> str | None:
+                runs = [self.selected_relation_run(experiment, case, 1) for case in cases]
+                for run in runs:
+                    change(run["invocation"]["argv"])
+                    self.hash_relation_command(run)
+                return None if diagnostic is None else diagnostic + runs[0]["id"]
+
+            return mutate
+
+        def settings_value(text_or_object):
+            def change(argv: list) -> None:
+                argv[argv.index("--settings") + 1] = (
+                    text_or_object
+                    if isinstance(text_or_object, str)
+                    else json.dumps(text_or_object, separators=(",", ":"))
+                )
+
+            return change
+
+        def before_system_prompt(*words):
+            def change(argv: list) -> None:
+                position = argv.index("--system-prompt")
+                argv[position:position] = list(words)
+
+            return change
+
+        def replaced(old: list, new: list):
+            def change(argv: list) -> None:
+                for position in range(len(argv)):
+                    if argv[position : position + len(old)] == old:
+                        argv[position : position + len(old)] = new
+                        return
+                raise AssertionError(f"{old} not in the behavior argv")
+
+            return change
+
+        def removed(*words):
+            return replaced(list(words), [])
+
+        def settings_pair(argv: list) -> list:
+            position = argv.index("--settings")
+            return argv[position : position + 2]
+
+        def settings_replaced(build):
+            def change(argv: list) -> None:
+                old = settings_pair(argv)
+                replaced(old, build(old[1]))(argv)
+
+            return change
+
+        def wrapped_executable(argv: list) -> None:
+            argv[0:1] = [
+                "sh",
+                "-c",
+                f"exec claude \"$@\" --settings '{one_off}'",
+                "claude",
+            ]
+
+        self.assert_strict_relation_mutations(
+            {
+                "another setting beside no plugin overrides": command(
+                    settings_value(
+                        {**base, "enabledPlugins": {}, "claudeMdExcludes": ["**"]}
+                    ),
+                    None,
+                ),
+                "full invocation turns every built-in plugin off": command(
+                    settings_value({**base, "enabledPlugins": builtins_off}),
+                    drift,
+                    cases=(11,),
+                ),
+                "compact argv turns one built-in plugin off": command(
+                    settings_value(one_off), drift, cases=(0,)
+                ),
+                "a plugin turned on": command(
+                    settings_value(
+                        {**base, "enabledPlugins": {"other-plugin@market": True}}
+                    ),
+                    drift,
+                ),
+                "no plugin setting": command(settings_value(base), drift),
+                "plugin setting that is not an object": command(
+                    settings_value({**base, "enabledPlugins": []}), drift
+                ),
+                "settings that are not JSON": command(settings_value("{"), drift),
+                "settings that are not an object": command(
+                    settings_value("[]"), drift
+                ),
+                "a second plugin setting that turns a plugin off": command(
+                    settings_value(
+                        '{"enabledPlugins":{},'
+                        '"enabledPlugins":{"cc-plugin-verbs@builtin":false}}'
+                    ),
+                    duplicate,
+                ),
+                "a second plugin setting after one that turns a plugin off": command(
+                    settings_value(
+                        '{"enabledPlugins":{"cc-plugin-verbs@builtin":false},'
+                        '"enabledPlugins":{}}'
+                    ),
+                    duplicate,
+                ),
+                "no settings": command(
+                    settings_replaced(lambda value: []), controls
+                ),
+                "settings twice": command(
+                    settings_replaced(lambda value: ["--settings", value] * 2),
+                    controls,
+                ),
+                "settings joined to the option": command(
+                    settings_replaced(lambda value: ["--settings=" + value]),
+                    controls,
+                ),
+                "another option takes the settings word as its value": command(
+                    settings_replaced(
+                        lambda value: ["--append-system-prompt", "--settings", value]
+                    ),
+                    controls,
+                ),
+                "a valued -- hides a second settings object": command(
+                    before_system_prompt(
+                        "--append-system-prompt", "--", "--settings", one_off
+                    ),
+                    controls,
+                ),
+                "a trailing settings object turns a plugin off": command(
+                    lambda argv: argv.extend(["--settings", one_off]),
+                    controls,
+                    cases=(11,),
+                ),
+                "a variadic -- hides a second settings object": command(
+                    before_system_prompt("--add-dir", "--", "--settings", one_off),
+                    controls,
+                ),
+                "setting sources not restricted": command(
+                    removed("--setting-sources", ""), controls
+                ),
+                "setting sources load the user settings": command(
+                    replaced(["--setting-sources", ""], ["--setting-sources", "user"]),
+                    controls,
+                ),
+                "setting sources joined to the option": command(
+                    replaced(["--setting-sources", ""], ["--setting-sources="]),
+                    controls,
+                ),
+                "setting sources twice": command(
+                    replaced(
+                        ["--setting-sources", ""],
+                        ["--setting-sources", "", "--setting-sources", ""],
+                    ),
+                    controls,
+                ),
+                "a shell wrapper turns a plugin off": command(
+                    wrapped_executable, controls
+                ),
+                "a different effort": command(
+                    replaced(["--effort", "high"], ["--effort", "medium"]), controls
+                ),
+                "tools allowed": command(
+                    replaced(["--tools", ""], ["--tools", "Read"]), controls
+                ),
+                "slash commands allowed": command(
+                    removed("--disable-slash-commands"), controls
+                ),
+                "safe mode off": command(removed("--safe-mode"), controls),
+            }
+        )
+
+    def test_relation_validation_reports_the_builtin_plugins_each_client_loaded(
+        self,
+    ) -> None:
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        names = (
+            "cc-plugin-agents-md, cc-plugin-plugin-authoring, cc-plugin-privacy, "
+            + "cc-plugin-verbs"
+        )
+        retained = [
+            "maintaining-issue-pr-relations behavior runs on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (51 runs)",
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (13 probes)",
+        ]
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags, evidence="retained"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(
+                    [line for line in lines if "built-in" in line], retained
+                )
+
+        experiment = json.loads(path.read_bytes())
+        for run in self.every_selected_behavior_run(experiment):
+            self.run_without_builtin_plugins(run)
+        probes = self.every_selected_probe(experiment)
+        for run in probes:
+            self.run_without_builtin_plugins(run)
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags, evidence="no built-in plugins"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("built-in", result.stdout)
+
+        for run in probes[:-1]:
+            self.run_with_builtin_plugins(run)
+        self.run_with_builtin_plugins(
+            probes[-1],
+            ("cc-plugin-agents-md", "cc-plugin-privacy"),
+            version="2.1.347",
+        )
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+        expected = [
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
+            + "loaded built-in plugins cc-plugin-agents-md, cc-plugin-plugin-authoring, "
+            + "cc-plugin-privacy, cc-plugin-telemetry, cc-plugin-verbs (12 probes)",
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.347 "
+            + "loaded built-in plugins cc-plugin-agents-md, cc-plugin-privacy (1 probe)",
+        ]
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags, evidence="built-in plugins"):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(
+                    [line for line in lines if "built-in" in line], expected
+                )
+                self.assertEqual(lines[-1], "Mergecraft contract validation passed")
+
+    def test_relation_validation_reports_the_builtin_plugins_behavior_runs_loaded(
+        self,
+    ) -> None:
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        experiment = json.loads(path.read_bytes())
+        behavior = self.every_selected_behavior_run(experiment)
+        for run in behavior + self.every_selected_probe(experiment):
+            self.run_without_builtin_plugins(run)
+        on_2_1_346 = (
+            "cc-plugin-agents-md",
+            "cc-plugin-privacy",
+            "cc-plugin-plugin-authoring",
+            "cc-plugin-verbs",
+        )
+        for run in behavior[:-1]:
+            self.behavior_run_with_builtin_plugins(run, on_2_1_346)
+        self.behavior_run_with_builtin_plugins(
+            behavior[-1], ("cc-plugin-privacy",), version="2.1.347"
+        )
+        for run in self.every_selected_probe(experiment):
+            self.run_with_builtin_plugins(run, on_2_1_346)
+        path.write_text(json.dumps(experiment), encoding="utf-8")
+        # The report names each client's built-in plugins in sorted order.
+        names = (
+            "cc-plugin-agents-md, cc-plugin-plugin-authoring, cc-plugin-privacy, "
+            + "cc-plugin-verbs"
+        )
+        expected = [
+            "maintaining-issue-pr-relations behavior runs on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (50 runs)",
+            "maintaining-issue-pr-relations behavior runs on Claude Code 2.1.347 "
+            + "loaded built-in plugins cc-plugin-privacy (1 run)",
+            "maintaining-issue-pr-relations trigger probes on Claude Code 2.1.346 "
+            + f"loaded built-in plugins {names} (13 probes)",
+        ]
+        for flags in ((), ("--source-stage",)):
+            with self.subTest(flags=flags):
+                result = self.run_validator(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(
+                    [line for line in lines if "built-in" in line], expected
+                )
+                self.assertEqual(lines[-1], "Mergecraft contract validation passed")
+
+    def test_selected_relation_runs_record_their_claude_code_version(self) -> None:
+        def version(value: object, *, trigger: bool):
+            def mutate(experiment: dict) -> str:
+                run = self.selected_relation_run(
+                    experiment, 0, None if trigger else 1
+                )
+                if value is None:
+                    del run["init"]["claude_code_version"]
+                else:
+                    run["init"]["claude_code_version"] = value
+                return f"Claude Code version not recorded: {run['id']}"
+
+            return mutate
+
+        path = self.repo / RELATION_EVIDENCE / "experiment.json"
+        fresh = path.read_bytes()
+        self.assert_strict_relation_mutations(
+            {
+                "behavior missing": version(None, trigger=False),
+                "behavior empty": version("", trigger=False),
+                "behavior not a version": version("latest", trigger=False),
+                "trigger missing": version(None, trigger=True),
+                "trigger not a string": version(2, trigger=True),
+                "trigger not a version": version("2.1.346 (Claude Code)", trigger=True),
+            }
+        )
+
+        for trigger in (True, False):
+            with self.subTest(pending=True, trigger=trigger):
+                path.write_bytes(fresh)
+                self.construct_relation_evidence(trigger_model="claude-opus-5")
+                experiment = json.loads(path.read_bytes())
+                diagnostic = version(None, trigger=trigger)(experiment)
+                path.write_text(json.dumps(experiment), encoding="utf-8")
+                self.write_pending_evidence(RELATION_EVIDENCE, "claude-opus-5-5")
+                self.assert_pending_rejected(diagnostic)
 
     def test_selected_relation_runs_require_the_declared_experiment_model(self) -> None:
         path = self.repo / RELATION_EVIDENCE / "experiment.json"
@@ -1302,7 +2479,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         )
         case["expectations"][0]["text"] = "A revised grading criterion."
         manifest.write_text(json.dumps(corpus), encoding="utf-8")
-        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5", retained)
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5", retained)
 
         result = self.run_validator("--source-stage", "--write-content-lock")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1312,7 +2489,7 @@ class ValidateMergecraftTests(unittest.TestCase):
 
         case["expectations"].pop()
         manifest.write_text(json.dumps(corpus), encoding="utf-8")
-        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5", retained)
+        self.write_pending_evidence(MARKDOWN_EVIDENCE, "claude-opus-5-5", retained)
         self.assert_pending_rejected("Markdown authoring eval expectation count drift")
         self.assert_rejected("Markdown authoring eval expectation count drift")
 
@@ -1324,8 +2501,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         ).hexdigest()
         path = self.repo / suite / "experiment.json"
         path.write_text(json.dumps(experiment), encoding="utf-8")
-        model = "claude-opus-5" if suite == MARKDOWN_EVIDENCE else "claude-opus-5-5"
-        return self.write_pending_evidence(suite, model, {relative: content})
+        return self.write_pending_evidence(suite, "claude-opus-5-5", {relative: content})
 
     def test_pending_relations_cannot_rebind_an_empty_retained_rubric(self) -> None:
         folder = self.repo / RELATION_EVIDENCE
@@ -1436,7 +2612,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         coverage["cases"][0]["fields"] = [[]]
         pending = self.write_pending_evidence(
             MARKDOWN_EVIDENCE,
-            "claude-opus-5",
+            "claude-opus-5-5",
             {"evals/coverage.json": json.dumps(coverage)},
         )
         self.assert_pending_rejected(
@@ -1513,7 +2689,15 @@ class ValidateMergecraftTests(unittest.TestCase):
                 elif change == "wrong response":
                     grade["response_sha256"] = "0" * 64
                 else:
-                    grading["trigger_runs"][0]["passed"] = False
+                    trigger_id = (
+                        f"{original_experiment['selection']['trigger_experiment']}"
+                        "/case-00"
+                    )
+                    next(
+                        row
+                        for row in grading["trigger_runs"]
+                        if row["run_id"] == trigger_id
+                    )["passed"] = False
                 (folder / "experiment.json").write_text(json.dumps(experiment), encoding="utf-8")
                 (folder / "grading.json").write_text(json.dumps(grading), encoding="utf-8")
                 for flags in ((), ("--source-stage",)):
@@ -2004,7 +3188,7 @@ class ValidateMergecraftTests(unittest.TestCase):
         old_skill = skill.read_text()
         skill.write_text(old_skill + "\nAdditional instruction.\n")
         self.write_pending_evidence(
-            MARKDOWN_EVIDENCE, "claude-opus-5", {"SKILL.md": old_skill}
+            MARKDOWN_EVIDENCE, "claude-opus-5-5", {"SKILL.md": old_skill}
         )
         self.assert_pending_rejected("Markdown authoring candidate did not pass")
 
