@@ -972,8 +972,8 @@ def preflight(request, result, umask, conversation):
             result["cli_missing"] = {"options": missing}
             raise Refusal("cli_incompatible", "option_missing",
                           f"The installed {version_named(result['agy']['version'])} does not "
-                          f"list {', '.join(missing)} in its help, and this turn needs it. "
-                          "Nothing was sent.")
+                          "list in its help these options that this turn needs: "
+                          f"{', '.join(missing)}. Nothing was sent.")
     status = sign_in_status(agy, workspace, umask)
     result["sign_in"]["before"] = status
     if status == "not_signed_in":
@@ -1306,18 +1306,19 @@ PLACEMENT_STATEMENTS = {
 }
 
 
-def read_activity(app_data, result, request, previous_turns=None, log_requested=True):
+def read_activity(app_data, result, request, previous_turns=None, unread=None):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
     Returns (worker_activity, placement), where placement is turn_placement's
-    answer for a transcript of the observed form, or None. The activity is
+    answer for a transcript of the observed form, or None. unread says why
+    this run's log was not read, or is None when it was. The activity is
     unknown, never none, when this run's report names no conversation or turn,
     the CLI answered in a different conversation or its count shows no turn
-    after the earlier operation's, no log names the app data folder, the
-    transcript is missing, unreadable, or not of the form the adapter facts
-    describe, or its last turn is not shown to be this run's alone. Each place
-    is kept as a folder's role and a path relative to that folder, or withheld,
-    never as a host or home path.
+    after the earlier operation's, the log was not read or names no app data
+    folder, the transcript is missing, unreadable, or not of the form the
+    adapter facts describe, or its last turn is not shown to be this run's
+    alone. Each place is kept as a folder's role and a path relative to that
+    folder, or withheld, never as a host or home path.
     """
     hide = Withholding()
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
@@ -1334,8 +1335,8 @@ def read_activity(app_data, result, request, previous_turns=None, log_requested=
                                 f"{plural(previous_turns, 'turn')} and this run's CLI reported "
                                 f"{turns}, so no turn after the earlier result's count was shown "
                                 f"and this result {CANNOT_SHOW}."), None
-    if not log_requested:
-        return unknown_activity(f"{NO_LOG_REQUESTED} The CLI's log is where this helper finds "
+    if unread is not None:
+        return unknown_activity(f"{unread} The CLI's log is where this helper finds "
                                 "the app data folder that keeps the conversation transcript, so "
                                 f"this result found no transcript and {CANNOT_SHOW}."), None
     if not app_data:
@@ -1679,12 +1680,15 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
             if status == "not_signed_in":
                 outcome, reason = "sign_in_required", "sign_in_lost_during_run"
         facts = read_log(log_path) if log_requested else None
+        # Why the log was not read, or None when it was. Every reason that
+        # depends on the log is taken from this one value.
+        unread = None if facts else LOG_UNREADABLE if log_requested else NO_LOG_REQUESTED
         kept, labels, mode, app_data = (
             (facts["kept"], facts["labels"], facts["mode"], facts["app_data"]) if facts
             else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
         result["worker_activity"], placement = read_activity(
-            app_data, result, request, previous[1] if previous else None, log_requested)
+            app_data, result, request, previous[1] if previous else None, unread)
         # A turn that the transcript shows opening before this worker started
         # is not this run's, whatever the count says.
         if outcome == "completed" and placement == "before":
@@ -1699,8 +1703,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
                                             for label in labels)
                                else True if labels and result["log_complete"] else None))
         result["permission_mode"]["observed"] = mode
-        result["extras_not_observed"] = extras_not_observed(
-            result, None if facts else LOG_UNREADABLE if log_requested else NO_LOG_REQUESTED)
+        result["extras_not_observed"] = extras_not_observed(result, unread)
         for key, name, data in (
                 ("stdout", "worker.stdout", bytes(stdout.data)),
                 ("stderr", "worker.stderr", bytes(stderr.data)),

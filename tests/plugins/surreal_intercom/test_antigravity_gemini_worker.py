@@ -243,8 +243,9 @@ while index < len(argv):
     options.setdefault(item, []).append(argv[index + 1])
     index += 2
 turn = scenario["turn"]
-# A turn without --log-file writes no log.
-for path in options.get("--log-file", []):
+# A turn without --log-file writes no log, and so does one whose CLI takes the
+# option but writes nothing there, as a CLI that stopped writing its log would.
+for path in options.get("--log-file", []) if turn.get("write_log", True) else []:
     with open(path, "a") as log:
         if turn.get("app_data_line", True):
             log.write("I1210 15:42:00.100000 1 common.go:217] CLI app data directory: "
@@ -727,6 +728,32 @@ class ConsumerExamples(Caller):
         self.assertEqual([call["argv"] for call in self.calls()].count(["--version"]), 1)
 
     def test_a_run_whose_log_and_transcript_cannot_be_read_says_what_was_not_observed(self):
+        # The CLI takes --log-file but writes nothing there, so the log cannot
+        # be read, and without it no transcript can be found.
+        report = fixture("agy-1.5.32-result-success.json")
+        self.script(version="1.5.32", turn={"stdout": report, "write_log": False})
+        result = self.run_helper(self.request())
+
+        self.assert_completed(result, response=report["response"],
+                              conversation_id=NEW_CONVERSATION)
+        self.core_result(result, report)
+        [turn] = self.turns()
+        self.assertIn("--log-file", turn["argv"])
+        self.assertIsNone(result["log_complete"])
+        missing = {entry["extra"]: entry for entry in result["extras_not_observed"]}
+        self.assertEqual(sorted(missing),
+                         ["model_observed", "permission_mode.observed", "worker_activity"])
+        # Each reason is true for this result: a worker ran, and its log was
+        # requested but could not be read, so none of it was read.
+        for entry in missing.values():
+            with self.subTest(extra=entry["extra"]):
+                self.assertIn("The CLI's log could not be read", entry["reason"])
+                self.assertNotIn("no worker", entry["reason"].lower())
+                self.assertNotIn("log that this helper read", entry["reason"])
+        self.assertEqual(missing["worker_activity"]["reason"],
+                         result["worker_activity"]["statement"])
+
+    def test_a_log_that_names_no_app_data_folder_or_model_says_what_was_not_observed(self):
         report = fixture("agy-1.5.32-result-success.json")
         self.script(version="1.5.32", turn={"stdout": report, "app_data_line": False})
         result = self.run_helper(self.request())
@@ -813,6 +840,12 @@ class ConsumerExamples(Caller):
                 self.script(turn={"stdout": success("Done.")}, help_text=help_text)
                 result = self.run_helper(self.fresh(f"help-{len(help_text)}"))
                 self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+                # Such help does not show that --log-file is gone, so the turn
+                # still requests the log.
+                [turn] = self.turns()
+                self.assertIn("--log-file", turn["argv"])
+                for entry in result["extras_not_observed"]:
+                    self.assertNotIn("requested no log", entry["reason"])
 
     def test_an_option_the_cli_refuses_at_the_start_is_its_own_outcome(self):
         self.script(turn={"stdout": "", "exit": 2,
