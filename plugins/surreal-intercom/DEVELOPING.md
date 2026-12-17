@@ -63,14 +63,21 @@ possibly sent the task may direct a resend in the outcome table. Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
 run's own; and the task must travel first, in one `--print=<task>` argument.
-Every `agy` start that the helper makes, its version check and the sign-in
-check after a failure included, must carry `AGY_CLI_DISABLE_AUTO_UPDATE=1`,
-whatever the caller's environment sets it to. An installed version outside the
-supported set, or one that cannot be read, must be refused after the version
-check alone, with no sign-in check, model listing, plan, claim, or send, and so
-must a program file that changed between the version check and the end of the
-checks. A replacement in the moment after that, before the worker starts, is
-not detected.
+Every `agy` start that the helper makes must run in the caller's environment
+as it is, with the CLI's self-update as the caller left it. No version, whether
+never named, older, or unreadable, may stop a send, and no test or check may
+require a particular version; the helper's code names no version. Each result
+must record the version that ran: the one the checks read when the worker
+started from that program, the replacement's, read after the run, when an
+update replaced the program between the checks and the start, and none when
+neither can be tied to it. An option that the help lists in the form the helper
+reads but that lacks one the turn passes must end in `cli_incompatible` before
+any plan, claim, or send, and help that the helper cannot read must stop
+nothing; an option the CLI refuses at the start and a needed result field that
+is missing must each end in `cli_incompatible`, naming what is missing, with
+what the CLI did return kept. Result fields the helper does not know are
+ignored. A run whose log and transcript cannot be read must still return its
+core result and list each extra not observed, with why.
 `worker_activity` must report, only for the transcript's last turn and only
 when that turn's opening step's time is at or after this run's worker start,
 to the second, each skill read in a documented skill folder, placed by its
@@ -118,11 +125,14 @@ caller's part awaits ChatGPT access and has no coverage. The adapter block
 reads the transcript in the step shapes observed with agy 1.5.28, and the
 consumer examples' transcripts copy those shapes with synthetic text, including
 three reads made in one step, and a connector call that ran and ended `DONE`,
-followed by the worker's read of its saved output. Four agy 1.5.29
-conversations, each one turn without a tool call, matched those shapes, so
-1.5.29's tool-call steps are read as 1.5.28's were. Add a version to the
-supported set only after its transcripts have been compared with these shapes,
-and say in the reference what that comparison did not cover. A turn's
+followed by the worker's read of its saved output. agy 1.5.29 and 1.5.32 wrote
+the steps observed with them in the same shapes. A transcript of another form
+leaves `worker_activity` unknown without changing the outcome, so a new CLI
+version needs no revision unless what the helper needs is gone. The fixtures
+under `tests/plugins/surreal_intercom/fixtures/antigravity/` hold CLI outputs
+captured from more than one version, outputs derived from captures, and
+synthesized ones standing for a later CLI; `provenance.json` says which each
+is, and a new fixture needs an entry there. A turn's
 `created_at` was observed as UTC at whole seconds with a `Z` suffix, the form
 the examples use, and with 1.5.29 it matched the second when the conversation's
 folder was made.

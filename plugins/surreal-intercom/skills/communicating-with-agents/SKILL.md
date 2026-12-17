@@ -96,9 +96,10 @@ revision before execution:
   CLI with its selected model and effort, or a follow-up in a conversation it
   started there. Its result's `worker_activity` says which skills the worker
   read and which connector tools it called in that turn, where the CLI's
-  transcript can show them. `agy` updates itself, so the helper refuses a
-  version whose transcript it has not been checked against. Verified for
-  Claude Code callers only.
+  transcript can show them. `agy` updates itself, and the helper never
+  declines to send because of the version: it checks the options it passes
+  and the result fields it reads, and records the version that ran. Verified
+  for Claude Code callers only.
 - [Codex owner admission](references/codex-owner-admission.md): one message to the
   exact existing local Codex recipient through its discovered owner, consuming
   the guarded nomination when the ordinary-entry procedure produced it.

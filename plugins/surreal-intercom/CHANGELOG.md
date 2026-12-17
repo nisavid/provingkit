@@ -5,14 +5,18 @@
 - Add a procedure and helper with which a caller hands one authorized task to a
   Gemini worker that it starts in the Antigravity CLI, with the model, effort,
   and permission mode it selected and a bounded wait, and later continues that
-  conversation. The helper checks the CLI's version, the sign-in, and the
-  offered models before it sends, retains the attempt, reports completed,
+  conversation. The helper checks the sign-in, the offered models, and the
+  options it passes before it sends, retains the attempt, reports completed,
   failed, expired, lost, and blocked runs separately, reports a run still in
-  progress when it is read again, and never resends. Before it sends, it
-  refuses any `agy` version but 1.5.28 and 1.5.29, the ones whose transcripts
-  it has been checked against, and an `agy` replaced while it checks; none of
-  its own CLI starts lets the CLI update itself. Verified for Claude Code
-  callers only; a Codex caller's part awaits ChatGPT access.
+  progress when it is read again, and never resends. It works with whatever
+  version of the CLI is installed and changes none of the CLI's settings, its
+  self-update included: no version number stops a send, every result records
+  the version that ran, and an option or a result field that the CLI no longer
+  has is an outcome of its own, reported before anything is sent where the
+  help shows it. The core result comes from the CLI's documented result
+  output; what the helper reads from the CLI's log and transcript is an extra,
+  and a result says which extras were not observed and why. Verified for
+  Claude Code callers only; a Codex caller's part awaits ChatGPT access.
 - Let a caller add folders to the worker's workspace, from which the worker can
   load a skill that the task does not name, while it keeps the operator's
   ordinary configuration. Each result records the folders and reports, for that

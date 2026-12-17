@@ -37,31 +37,34 @@ SCHEMA = "antigravity-gemini-worker-result/v1"
 # Every result names one of these outcomes. Only show and a repeated run report
 # in_progress, while the original invocation still runs.
 OUTCOMES = ("completed", "failed", "wait_expired", "lost", "sign_in_required",
-            "unsupported_selection", "in_progress", "refused")
+            "unsupported_selection", "cli_incompatible", "in_progress", "refused")
 CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part "
                   "awaits ChatGPT access.")
 
 # Adapter facts.
 # Every contact with the Antigravity CLI is described in this block, as
-# observed with agy 1.5.28 on 2026-12-10, so that a changed CLI changes one
-# place. The release notes, not observation, supply the print-timeout finish
-# and the AGY_ERROR line; the help text supplies --add-dir, and says that print
-# mode expands skills unless --disable-slash-commands, which the helper never
-# passes, is given.
+# observed with agy 1.5.28 on 2026-12-10 and agy 1.5.32 on 2026-12-17, so that
+# a changed CLI changes one place. The release notes, not observation, supply
+# the print-timeout finish and the AGY_ERROR line; the help text supplies
+# --add-dir, and says that print mode expands skills unless
+# --disable-slash-commands, which the helper never passes, is given.
+# No fact here is tied to a version number, and no version stops a send: the
+# helper checks the options it passes and the result fields it reads, and
+# records the version that ran.
 AGY = "agy"
-# The versions whose transcript form has been checked. On 2026-12-11, four
-# conversations of agy 1.5.29, each one turn without a tool call, had the
-# step types, step fields, created_at form, and folder layout of 1.5.28;
-# 1.5.29's tool-call steps are unobserved and read as 1.5.28's were.
-AGY_SUPPORTED_VERSIONS = ("1.5.28", "1.5.29")
 VERSION_ARGUMENTS = ("--version",)
-# agy starts an update of itself in the background when it starts, unless
-# this variable is set; 1.5.29 logged that it was honored, and with it set
-# --version wrote no log. Every start the helper makes sets it. Another
-# program's start can still update agy: an update replaced the program with a
-# new file 4 seconds after such a start.
-AUTO_UPDATE_OFF = {"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
+# agy can update itself when it starts. The helper changes no setting of the
+# CLI, so an update can replace the program while a run proceeds: one replaced
+# it with a new file 4 seconds after a start. A process keeps running the file
+# it started from.
 SIGN_IN_STATUS_ARGUMENTS = ("login", "--status")  # Reports only; never signs in.
+# The help text, written to standard error with exit status 0, lists each
+# option on its own line, indented, as "--name" and then its description.
+HELP_ARGUMENTS = ("--help",)
+HELP_OPTION = re.compile(r"^[ \t]+(--[a-z][a-z0-9-]*)(?=[\s=]|$)", re.MULTILINE)
+# An option the CLI does not take ends it before any session, with exit status
+# 2, nothing on standard output, and this line on standard error.
+OPTION_REJECTED = re.compile(r"flags? provided but not defined: -{1,2}([A-Za-z0-9][\w-]*)")
 SIGNED_IN_EXIT, NOT_SIGNED_IN_EXIT = 0, 1
 MODELS_ARGUMENTS = ("models",)
 # Every listed effort was one word of lowercase letters and digits.
@@ -70,14 +73,18 @@ MODES = ("accept-edits", "auto", "plan")  # --mode only warns on other values.
 TASK_FLAG = "--print="  # The task travels in this one argument.
 SUCCESS_EXIT = 0
 # The fields read from the one JSON object that a turn prints, with their
-# types. The result reports them under these names. finished_reason appears
-# only when the turn ended early.
+# types. The result reports them under these names, and ignores any other
+# field. finished_reason appears only when the turn ended early, and error
+# only when it failed; every result observed, finished or failed, with 1.5.28
+# and 1.5.32, carried the rest, which the helper needs.
 RESULT_FIELD_TYPES = (
     ("conversation_id", str), ("status", str), ("response", str), ("error", str),
     ("duration_seconds", (int, float)), ("num_turns", int), ("usage", dict),
     ("finished_reason", str),
 )
 RESULT_FIELDS = tuple(name for name, _ in RESULT_FIELD_TYPES)
+NEEDED_RESULT_FIELDS = ("conversation_id", "status", "response", "duration_seconds",
+                        "num_turns", "usage")
 SUCCESS_STATUS, ERROR_STATUS = "SUCCESS", "ERROR"
 PRINT_TIMEOUT_FINISH, ERROR_FINISH = "print_timeout", "error"
 AGY_ERROR_PREFIX = "AGY_ERROR: "
@@ -95,8 +102,13 @@ APP_DATA_LINE = re.compile(r"CLI app data directory: (/.*)$")
 # token of that shape.
 ACCOUNT_SHAPE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 WITHHELD = "<withheld {number}>"
-# The transcript is the CLI's internal format, read as observed with agy
-# 1.5.28 only: one JSON step per line, numbered from 0, each turn opening with
+# The log and the transcript are not documented outputs, so what the helper
+# reads from them is an extra: a run whose log or transcript it cannot read
+# still returns its result, which says what was not observed and why.
+# The transcript is the CLI's internal format, read in the form observed with
+# agy 1.5.28. agy 1.5.29 wrote its turn-opening steps, and agy 1.5.32 its
+# turn-opening and read_file steps, in the same form: one JSON step per line,
+# numbered from 0, each turn opening with
 # one USER_INPUT step. A PLANNER_RESPONSE step can carry tool calls, one or
 # three were observed, whose argument values are JSON text, and one GENERIC
 # step follows for each call, holding a status. Neither names the other, so N
@@ -299,6 +311,34 @@ def read_turn(report):
     return fields
 
 
+def missing_result_fields(report):
+    """The needed result fields that the report lacks in their documented type."""
+    fields = read_turn(report)
+    return [name for name in NEEDED_RESULT_FIELDS if fields[name] is None]
+
+
+def turn_options(arguments):
+    """The options a turn's command line passes, each once, in order."""
+    options = []
+    for item in arguments[1:]:
+        name = item.split("=", 1)[0]
+        if name.startswith("--") and name not in options:
+            options.append(name)
+    return options
+
+
+def listed_options(text):
+    """The options the help text lists, or None when it lists none this helper reads."""
+    found = set(HELP_OPTION.findall(text))
+    return found or None
+
+
+def rejected_options(data):
+    """The options that the CLI's standard error says it does not take."""
+    text = bytes(data).decode("utf-8", "replace")
+    return sorted({"--" + name for name in OPTION_REJECTED.findall(text)})
+
+
 def reported_error(data):
     """The last AGY_ERROR line on standard error, decoded where it is JSON."""
     found = None
@@ -426,7 +466,7 @@ def transcript_activity(data, turns):
 
 # End of adapter facts.
 
-PREFLIGHT_SECONDS = {"version": 15, "sign_in": 30, "models": 60}
+PREFLIGHT_SECONDS = {"version": 15, "options": 15, "sign_in": 30, "models": 60}
 SHUTDOWN_GRACE_SECONDS = 45
 TERMINATE_GRACE_SECONDS = 10
 KILL_WAIT_SECONDS = 30
@@ -467,6 +507,13 @@ DETAILS = {
     "not_signed_in": "Antigravity has no usable sign-in. The operator signs in.",
     "sign_in_lost_during_run": "Antigravity lost its sign-in during the run. The operator signs in.",
     "selection_not_offered": "The installed CLI does not offer this model and effort.",
+    "option_missing": ("The installed CLI's help does not list an option this helper passes; "
+                       "nothing was sent. cli_missing names it and agy.version the version."),
+    "option_rejected": ("The CLI refused an option this helper passed. cli_missing names it "
+                        "and agy.version the version."),
+    "result_field_missing": ("The CLI's result lacks a field this helper needs. cli_missing "
+                             "names it and agy.version the version; the fields it did return "
+                             "are kept."),
     "original_invocation_running": (
         "The original invocation is still running, so no final result is retained yet. "
         "Read the operation again after it exits."),
@@ -478,15 +525,6 @@ DETAILS = {
     "interrupted_before_send": (
         "The original invocation exited before it started the worker; nothing was sent."),
 }
-
-
-def supported_versions():
-    return list(AGY_SUPPORTED_VERSIONS)
-
-
-def cli_environment():
-    """The caller's environment, with the CLI's own updater turned off."""
-    return {**os.environ, **AUTO_UPDATE_OFF}
 
 
 def program_identity(path):
@@ -640,9 +678,45 @@ def base_result(request):
                            "stopped_by": None, "remaining_processes": None},
         "mailbox": {"store": request["mailbox"], "claimed": False, "observed": [],
                     "error": None},
-        "agy": {"path": None, "version": None, "supported_versions": supported_versions()},
+        "agy": {"path": None, "version": None, "version_read": None},
+        "cli_missing": None,
+        "extras_not_observed": [
+            {"extra": name, "source": source, "reason": NO_RUN_READ}
+            for name, source in EXTRAS],
         "refs": {},
     }
+
+
+# What the helper reads from places the CLI does not document, by result field.
+EXTRAS = (("model_observed", "cli-log"), ("permission_mode.observed", "cli-log"),
+          ("worker_activity", "cli-transcript"))
+NO_RUN_READ = "No worker ran for this result, so no log or transcript was read."
+
+
+def extras_not_observed(result, log_read):
+    """The extras that this run's log and transcript did not show, each with why.
+
+    The core result never depends on them. log_read says whether the log
+    could be read at all.
+    """
+    unread = "The CLI's log could not be read."
+    missing = []
+    if not result["model_observed"]["labels"]:
+        missing.append(("model_observed", unread if not log_read else (
+            "The part of the CLI's log that this helper read names no model label in the form "
+            "it reads. The CLI's documented result does not name the model that ran, so the "
+            "model and effort that ran were not observed; selection records the ones "
+            "requested.")))
+    if result["permission_mode"]["observed"] is None:
+        missing.append(("permission_mode.observed", unread if not log_read else (
+            "The part of the CLI's log that this helper read names no agent mode in the form it "
+            "reads, so the mode that ran was not observed; permission_mode.requested records "
+            "the one requested.")))
+    if result["worker_activity"]["loaded_skills"] is None:
+        missing.append(("worker_activity", result["worker_activity"]["statement"]))
+    sources = dict(EXTRAS)
+    return [{"extra": name, "source": sources[name], "reason": reason}
+            for name, reason in missing]
 
 
 def record_result(operation_id):
@@ -786,14 +860,18 @@ def worker_running(directory):
     return current is None or current == start
 
 
-def brief(arguments, cwd, seconds, keep_output, umask):
-    """Run a short preflight command in its own group; return (exit, stdout)."""
+def brief(arguments, cwd, seconds, keep_output, umask, with_errors=False):
+    """Run a short preflight command in its own group; return (exit, output).
+
+    The output is standard output, followed by standard error with_errors. The
+    command runs in the caller's own environment.
+    """
     try:
         process = subprocess.Popen(
             arguments, cwd=cwd, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if keep_output else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True, umask=umask,
-            env=cli_environment())
+            stderr=subprocess.STDOUT if with_errors else subprocess.DEVNULL,
+            start_new_session=True, umask=umask)
     except OSError:
         return None, None
     try:
@@ -815,6 +893,19 @@ def installed_version(agy, cwd, umask):
     if code != SUCCESS_EXIT or not output:
         return None
     return parse_version(output)
+
+
+def help_options(agy, cwd, umask):
+    """The options the installed CLI's help lists, or None when they cannot be read."""
+    code, output = brief([agy, *HELP_ARGUMENTS], cwd, PREFLIGHT_SECONDS["options"], True,
+                         umask, with_errors=True)
+    if code != SUCCESS_EXIT or not output:
+        return None
+    return listed_options(bytes(output).decode("utf-8", "replace"))
+
+
+def version_named(version):
+    return f"agy {Withholding()(version)}" if version else "agy (version not read)"
 
 
 def sign_in_status(agy, cwd, umask):
@@ -841,23 +932,35 @@ def offered_models(agy, cwd, umask):
     return offered
 
 
-def preflight(request, result, umask):
+def preflight(request, result, umask, conversation):
+    """Check what the turn uses; return the program and the identity whose version was read.
+
+    The version is recorded, never compared: no version stops a send.
+    """
     agy = shutil.which(AGY)
     if agy is None:
         raise Refusal("refused", "harness_unavailable", "agy is not on PATH; nothing was sent.")
     result["agy"]["path"] = agy
-    checked = program_identity(agy)
     workspace = request["workspace"]
+    checked = program_identity(agy)
     version = installed_version(agy, workspace, umask)
-    result["agy"]["version"] = version
-    if version not in AGY_SUPPORTED_VERSIONS:
-        found = (f"reports version {Withholding()(version)}" if version
-                 else "did not report a version this helper could read")
-        raise Refusal("refused", "cli_version_unsupported",
-                      f"The installed agy {found}, and this helper supports only agy "
-                      f"{' and '.join(AGY_SUPPORTED_VERSIONS)}, the versions whose transcript "
-                      "form has been checked. Nothing was sent. A newer agy needs a revision "
-                      "of the helper.")
+    if checked is None or version is None or program_identity(agy) != checked:
+        # A version read while the program was replaced belongs to no one file.
+        checked = None
+    else:
+        result["agy"].update(version=version, version_read="during_checks")
+    listed = help_options(agy, workspace, umask)
+    # Help that lists no option in the form this helper reads cannot tell what
+    # is missing, so it stops nothing; the run's own refusal would still show.
+    if listed is not None:
+        needed = turn_options(turn_arguments(agy, request, Path(workspace), conversation))
+        missing = [option for option in needed if option not in listed]
+        if missing:
+            result["cli_missing"] = {"options": missing}
+            raise Refusal("cli_incompatible", "option_missing",
+                          f"The installed {version_named(result['agy']['version'])} does not "
+                          f"list {', '.join(missing)} in its help, and this turn passes it. "
+                          "Nothing was sent.")
     status = sign_in_status(agy, workspace, umask)
     result["sign_in"]["before"] = status
     if status == "not_signed_in":
@@ -877,11 +980,36 @@ def preflight(request, result, umask):
     if not selection["offered"]:
         raise Refusal("unsupported_selection", "selection_not_offered")
     selection["label"] = offered[selection["slug"]]
-    if checked is None or program_identity(agy) != checked:
-        raise Refusal("refused", "cli_changed_during_check",
-                      "The installed agy was replaced while the helper checked it, so the "
-                      "version it read may not be the one that would run. Nothing was sent.")
-    return agy
+    return agy, checked
+
+
+def incompatible_detail(result, reason):
+    """The detail of a run that found something the helper needs gone, or None."""
+    if reason not in ("option_rejected", "result_field_missing"):
+        return None
+    names = ", ".join(next(iter(result["cli_missing"].values())))
+    found = ("refused these options, which this helper passes" if reason == "option_rejected"
+             else "returned a result without these fields in their documented form, which "
+             "this helper needs")
+    return (f"The CLI that ran, {version_named(result['agy']['version'])}, {found}: {names}. "
+            "Whatever it did return is kept.")
+
+
+def settle_version(result, agy, checked, started, cwd, umask):
+    """Record the version of the program the worker started from.
+
+    When that program is the one whose version the checks read, that version
+    stands. When an update replaced it in between, the replacement's version is
+    read after the run, if it is still the file the worker started from.
+    """
+    if checked is not None and started == checked:
+        return
+    result["agy"].update(version=None, version_read=None)
+    if started is None or program_identity(agy) != started:
+        return
+    later = installed_version(agy, cwd, umask)
+    if later is not None and program_identity(agy) == started:
+        result["agy"].update(version=later, version_read="after_run")
 
 
 def continuation_target(root, writer, request):
@@ -1021,7 +1149,7 @@ ENDED = {STEP_DONE: "done", STEP_ERROR: "error", None: "unknown"}
 
 
 def activity(skills, others, calls, statement):
-    return {"source": "cli-transcript", "written_for_agy": supported_versions(),
+    return {"source": "cli-transcript",
             "loaded_skills": skills, "other_skill_files": others,
             "connector_tool_calls": calls, "statement": statement}
 
@@ -1210,9 +1338,7 @@ def read_activity(app_data, result, request, previous_turns=None):
     found = transcript_activity(data, turns)
     if found is None:
         return unknown_activity("The CLI's conversation transcript does not have the form that "
-                                "this helper reads, as observed with agy "
-                                f"{' and '.join(AGY_SUPPORTED_VERSIONS)}, so this result "
-                                f"{CANNOT_SHOW}."), None
+                                f"this helper reads, so this result {CANNOT_SHOW}."), None
     paths, found_calls, opened, unsettled = found
     placement = turn_placement(opened, result["started_at"])
     if placement != "own":
@@ -1288,6 +1414,10 @@ def classify(result, report, code, stopped_by, interrupted, previous):
         return "lost", "worker_ended_by_signal"
     if report is None:
         return "lost", "result_unreadable"
+    missing = missing_result_fields(report)
+    if missing:
+        result["cli_missing"] = {"result_fields": missing}
+        return "cli_incompatible", "result_field_missing"
     if finished == PRINT_TIMEOUT_FINISH:
         return "wait_expired", "harness_print_timeout"
     if finished not in (None, ERROR_FINISH):
@@ -1397,9 +1527,9 @@ def execute(root, writer, directory, request, result, state):
     previous = None
     if "previous_operation_id" in request:
         previous = continuation_target(root, writer, request)
-    agy = preflight(request, result, state.umask)
-    check_interrupt(state)
     conversation = previous[0] if previous else None
+    agy, checked = preflight(request, result, state.umask, conversation)
+    check_interrupt(state)
     recipient = {"thread_id": "antigravity:" + (conversation or "new-conversation"),
                  "host_id": "local"}
     message = {key: request[key] for key in (
@@ -1422,7 +1552,8 @@ def execute(root, writer, directory, request, result, state):
                           "operation sent nothing. Reconcile the existing attempt.")
         result["mailbox"]["claimed"] = True
         try:
-            launch(writer, directory, request, result, state, agy, mailbox, previous)
+            launch(writer, directory, request, result, state, (agy, checked), mailbox,
+                   previous)
         except BaseException as error:
             if not result["worker_process"]["started"]:
                 # A claimed attempt whose worker never started always ends in a
@@ -1449,13 +1580,15 @@ def record_worker(writer, directory, result, pid):
         result["refs"]["worker"] = f"not retained: {error}"
 
 
-def launch(writer, directory, request, result, state, agy, mailbox, previous):
+def launch(writer, directory, request, result, state, program, mailbox, previous):
     """Start the worker once, supervise it, and conclude the result.
 
+    program is the CLI's path and the identity whose version the checks read.
     Before the worker starts, an interrupt or a storage or process failure
     raises Refusal. Once it has started, worker_process.started is true, and an
     unexpected error propagates only after supervise has stopped the worker.
     """
+    agy, checked = program
     conversation = previous[0] if previous else None
     log_directory = None
     try:
@@ -1485,9 +1618,11 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
             process = subprocess.Popen(
                 arguments, cwd=request["workspace"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-                umask=state.umask, env=cli_environment())
+                umask=state.umask)
         except (StorageRefusal, OSError) as error:
             raise Refusal("refused", "worker_start_failed", str(error)) from error
+        # The worker has started from the program file that is there now.
+        started_from = program_identity(agy)
         result["worker_process"]["started"] = True
         result["task_sent"] = "possibly"
         record_worker(writer, directory, result, process.pid)
@@ -1503,6 +1638,11 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
         report = parse_report(stdout.data) if not stdout.dropped else None
         outcome, reason = classify(result, report, code, stopped_by, interrupted, previous)
         result["harness"]["agy_error"] = reported_error(stderr.data)
+        rejected = rejected_options(stderr.data)
+        if (outcome, reason) == ("lost", "result_unreadable") and code != SUCCESS_EXIT and rejected:
+            outcome, reason = "cli_incompatible", "option_rejected"
+            result["cli_missing"] = {"options": rejected}
+        settle_version(result, agy, checked, started_from, request["workspace"], state.umask)
         if outcome == "failed" or (outcome == "lost" and reason == "result_unreadable"
                                    and code not in (SUCCESS_EXIT, None)):
             status = sign_in_status(agy, request["workspace"], state.umask)
@@ -1520,7 +1660,7 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
         # is not this run's, whatever the count says.
         if outcome == "completed" and placement == "before":
             outcome, reason = "lost", "no_worker_turn"
-        conclude(result, outcome, reason)
+        conclude(result, outcome, reason, incompatible_detail(result, reason))
         result["task_sent"] = "yes" if outcome == "completed" else "possibly"
         result["model_observed"].update(
             labels=labels,
@@ -1530,6 +1670,7 @@ def launch(writer, directory, request, result, state, agy, mailbox, previous):
                                             for label in labels)
                                else True if labels and result["log_complete"] else None))
         result["permission_mode"]["observed"] = mode
+        result["extras_not_observed"] = extras_not_observed(result, facts is not None)
         for key, name, data in (
                 ("stdout", "worker.stdout", bytes(stdout.data)),
                 ("stderr", "worker.stderr", bytes(stderr.data)),
