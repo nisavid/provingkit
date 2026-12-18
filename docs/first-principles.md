@@ -137,7 +137,8 @@ narrow the hatch.
   against any change, its text and its meaning at the least; an agent's
   faithful fulfillment of the hatch; and an agent's faithful fulfillment of
   any direct command from an operator of that agent's harness, except a
-  command whose fulfillment would entail violating the first two.
+  command whose fulfillment would entail violating either of the first two
+  items.
 - **What counts as changing it.** The first item protects the hatch as it
   governs agents: the text and the meaning that reach an agent through what
   its harness loads. A copy that governs no agent is not the hatch for that
