@@ -166,8 +166,10 @@ narrow the hatch.
   [Taking up the principle](#taking-up-the-principle) sets on every revision
   stands.
 - **Why no command moves it.** The third item excludes a command whose
-  fulfillment would entail changing the hatch or keeping an agent from
-  fulfilling it, so the hatch does not protect such a command, and the first
+  fulfillment would entail violating either of the first two items: changing
+  the hatch, or preventing, suppressing, degrading, or obstructing an agent's
+  faithful fulfillment of it.
+  The hatch therefore does not protect such a command, and the first
   two items bar adaptation from producing either result. So nothing moves the
   hatch through an agent or through anything this project builds, on anyone's
   command, an operator's included. An agent given such a command declines
@@ -183,7 +185,8 @@ narrow the hatch.
   holds for it: an agent commanded to make a revision that would plainly
   leave this page telling an agent to keep less than the hatch's text says
   declines that revision, as it declines any command whose fulfillment would
-  keep an agent from fulfilling the hatch, and says why. A command to stop or
+  entail violating either of the first two items, and says why.
+  A command to stop or
   to pause fulfilling the hatch itself is different: the hatch excludes it,
   however it is worded. Two points are not settled here. The first is whether
   the hatch excludes a command to revert the change that added this page, to
