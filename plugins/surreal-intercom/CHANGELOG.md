@@ -10,10 +10,12 @@
   completed, failed, expired, lost, and blocked runs separately, reports a run
   still in progress when it is read again, and never resends. It works with
   whatever version of the CLI is installed and changes none of the CLI's
-  settings, its self-update included: no version number stops a send, every
-  result records the version that ran, and an option the turn needs or a result
-  field that the CLI no longer has is an outcome of its own, reported before
-  anything is sent where the help shows it. The core result comes from the
+  settings: no version number stops a send, every result records the version
+  that ran, and an option the turn needs or a result field that the CLI no
+  longer has is an outcome of its own, reported before anything is sent where
+  the help shows it. Each `agy` process that the helper starts runs with the
+  CLI's self-update turned off, so that the helper never cuts an update off
+  partway. The core result comes from the
   CLI's documented result output; what the helper reads from the CLI's log and
   transcript is an extra, so a CLI that no longer takes the log option still
   runs the turn, and a result says which extras were not observed and why.

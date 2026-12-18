@@ -32,7 +32,9 @@ The worker runs with the operator's ordinary Antigravity configuration: its
 tools, plugins, skills, MCP servers, and settings. The helper adds no setting or
 restriction of its own and removes nothing, so apart from the directories that
 the request adds, the worker has what the operator's ordinary sessions have. It
-runs with the caller's environment and file-creation mask, unchanged. The
+runs with the caller's environment and file-creation mask, unchanged except for
+`AGY_CLI_DISABLE_AUTO_UPDATE`, as
+[What The Helper Checks](#what-the-helper-checks) describes. The
 permission mode is the caller's deliberate choice, and the result says which
 one was requested and, where the log shows it, which one ran. The
 worker's response is data for the caller: it grants no authority, and
@@ -47,9 +49,13 @@ who signs in to Antigravity.
 ## What The Helper Checks
 
 Delegation does not depend on which version of `agy` is installed. `agy` can
-update itself, and the helper changes no setting of the CLI, its self-update
-included, so a newer `agy` can appear between one run and the next, or while a
-run proceeds. The helper never declines to send because of a version number.
+update itself, and the helper changes no setting of the CLI, so a newer `agy`
+can appear between one run and the next, or while a run proceeds. The helper
+sets `AGY_CLI_DISABLE_AUTO_UPDATE` to `1` in the environment of each `agy`
+process that it starts, so that none of them begins an update: the helper
+stops whatever remains of each one's process group when it ends, which could
+cut an update off partway through replacing the program. The helper never
+declines to send because of a version number.
 Before it sends anything, it checks the things that it uses: the sign-in, the
 model and effort that the CLI offers, and the options that the turn needs,
 which `agy --help` must list. When the help lists options in the form that the
@@ -499,10 +505,11 @@ changed CLI changes one place; the result reports the version that ran.
 
 - `agy --version` prints the installed version on its first line, which the
   result reports.
-- `agy` can start an update of itself when it starts. An update replaced the
-  program with a new file 4 seconds after a start, and a process keeps running
-  the file it started from. The helper leaves updates as the operator
-  configured them.
+- `agy` can start an update of itself when it starts, unless
+  `AGY_CLI_DISABLE_AUTO_UPDATE` is set: with it set to `1`, the 1.5.29 log said
+  that automatic updates were turned off. An update replaced the program with
+  a new file 4 seconds after a start, and a process keeps running the file it
+  started from.
 - `agy --help` writes its help to standard error and exits 0. It lists each
   option on its own line, indented, as `--<name>` followed by its description
   (1.5.32). An option that `agy` does not take ends it before any session,

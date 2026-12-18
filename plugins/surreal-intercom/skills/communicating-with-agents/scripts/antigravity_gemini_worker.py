@@ -53,10 +53,15 @@ CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part 
 # records the version that ran.
 AGY = "agy"
 VERSION_ARGUMENTS = ("--version",)
-# agy can update itself when it starts. The helper changes no setting of the
-# CLI, so an update can replace the program while a run proceeds: one replaced
-# it with a new file 4 seconds after a start. A process keeps running the file
-# it started from.
+# agy can start an update of itself when it starts, unless this variable is
+# set; with it set to 1, the 1.5.29 log said that automatic updates were
+# turned off. The helper stops what remains of each start's process group when
+# that start ends, which could cut an update off partway through replacing the
+# program, so every start that the helper makes sets it. The helper writes no
+# setting of the CLI, so another program's start can still update agy while a
+# run proceeds: an update replaced the program with a new file 4 seconds after
+# a start. A process keeps running the file it started from.
+AUTO_UPDATE_OFF = {"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
 SIGN_IN_STATUS_ARGUMENTS = ("login", "--status")  # Reports only; never signs in.
 # The help text, written to standard error with exit status 0, lists each
 # option on its own line, indented, as "--name" and then its description.
@@ -872,18 +877,23 @@ def worker_running(directory):
     return current is None or current == start
 
 
+def cli_environment():
+    """The caller's environment, with the CLI's own updater turned off."""
+    return {**os.environ, **AUTO_UPDATE_OFF}
+
+
 def brief(arguments, cwd, seconds, keep_output, umask, with_errors=False):
     """Run a short preflight command in its own group; return (exit, output).
 
     The output is standard output, followed by standard error with_errors. The
-    command runs in the caller's own environment.
+    command runs in cli_environment().
     """
     try:
         process = subprocess.Popen(
             arguments, cwd=cwd, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if keep_output else subprocess.DEVNULL,
             stderr=subprocess.STDOUT if with_errors else subprocess.DEVNULL,
-            start_new_session=True, umask=umask)
+            start_new_session=True, umask=umask, env=cli_environment())
     except OSError:
         return None, None
     try:
@@ -1691,7 +1701,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
             process = subprocess.Popen(
                 arguments, cwd=request["workspace"], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-                umask=state.umask)
+                umask=state.umask, env=cli_environment())
         except (StorageRefusal, OSError) as error:
             raise Refusal("refused", "worker_start_failed", str(error)) from error
         # The worker has started from the program file that is there now.

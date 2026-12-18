@@ -2217,34 +2217,42 @@ class Controls(Caller):
         for name in ("request.json", "claim.json", "result.json"):
             self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600, name)
 
-    def test_every_cli_start_keeps_the_callers_environment_and_the_clis_updater(self):
-        # The helper changes no setting of the CLI, its self-update included:
-        # every start, the version check among them, runs in the caller's
-        # environment as it is. A failed turn adds the sign-in recheck.
+    def test_every_cli_start_turns_off_the_clis_updater_and_keeps_the_rest_of_the_environment(
+            self):
+        # The helper stops what remains of each start's process group when the
+        # start ends, which could cut an update off partway, so every agy start
+        # it makes turns the CLI's updater off, whatever the caller set. A
+        # failed turn adds the sign-in recheck, and a version the checks could
+        # not read adds a reading after the run.
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
                    "error": "model request failed", "duration_seconds": 1.0, "num_turns": 1,
                    "usage": USAGE, "finished_reason": "error"}
-        self.script(turn={"stdout": failure, "exit": 3})
+        turn = "--print=" + reference_request()["payload"]
         for caller_setting in (None, "0", "1"):
-            with self.subTest(caller_setting=caller_setting):
-                self.calls_path.unlink(missing_ok=True)
-                self.env.pop("AGY_CLI_DISABLE_AUTO_UPDATE", None)
-                if caller_setting is not None:
-                    self.env["AGY_CLI_DISABLE_AUTO_UPDATE"] = caller_setting
-                operation = f"updater-{caller_setting}"
-                result = self.run_helper(self.request(
-                    operation_id=operation, message_id=operation, attempt_id=operation))
+            for scenario, script, outcome, starts in (
+                    ("failed turn", {"turn": {"stdout": failure, "exit": 3}}, "failed",
+                     ["--version", "--help", "login", "models", turn, "login"]),
+                    ("version read after the run",
+                     {"turn": {"stdout": success("Done.")}, "version_failures": 1}, "completed",
+                     ["--version", "--help", "login", "models", turn, "--version"])):
+                with self.subTest(caller_setting=caller_setting, scenario=scenario):
+                    self.script(**script)
+                    self.calls_path.unlink(missing_ok=True)
+                    self.env.pop("AGY_CLI_DISABLE_AUTO_UPDATE", None)
+                    if caller_setting is not None:
+                        self.env["AGY_CLI_DISABLE_AUTO_UPDATE"] = caller_setting
+                    operation = f"updater-{caller_setting}-{outcome}"
+                    result = self.run_helper(self.request(
+                        operation_id=operation, message_id=operation, attempt_id=operation))
 
-                self.assertEqual(result["outcome"], "failed", result)
-                calls = self.calls()
-                self.assertEqual([call["argv"][0] for call in calls],
-                                 ["--version", "--help", "login", "models",
-                                  "--print=" + reference_request()["payload"], "login"])
-                self.assertEqual([call["auto_update"] for call in calls],
-                                 [caller_setting] * len(calls))
-                # Nothing else in the caller's environment changes.
-                self.assertEqual({call["setting"] for call in calls}, {"kept"})
-                self.assertEqual({call["home"] for call in calls}, {self.env["HOME"]})
+                    self.assertEqual(result["outcome"], outcome, result)
+                    calls = self.calls()
+                    self.assertEqual([call["argv"][0] for call in calls], starts)
+                    self.assertEqual([call["auto_update"] for call in calls],
+                                     ["1"] * len(calls))
+                    # Nothing else in the caller's environment changes.
+                    self.assertEqual({call["setting"] for call in calls}, {"kept"})
+                    self.assertEqual({call["home"] for call in calls}, {self.env["HOME"]})
 
     def test_an_interruption_just_before_the_worker_starts_sends_nothing(self):
         helper = load_helper(self)
@@ -3018,12 +3026,14 @@ class ProcedureBinding(unittest.TestCase):
         for required in (
             "never declines to send because of a version number", "`agy --help`",
             "`cli_incompatible`", "`option_missing`", "`agy.version`", "`agy.version_read`",
-            "changes no setting of the CLI, its self-update included", "agy --version",
+            "changes no setting of the CLI", "agy --version",
+            "sets `AGY_CLI_DISABLE_AUTO_UPDATE` to `1` in the environment of each `agy` "
+            "process that it starts",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, checks)
         for absent in ("supported_versions", "cli_version_unsupported",
-                       "cli_changed_during_check", "AGY_CLI_DISABLE_AUTO_UPDATE"):
+                       "cli_changed_during_check", "its self-update included"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)
         [(_outcome, _established, sent, next_step)] = [

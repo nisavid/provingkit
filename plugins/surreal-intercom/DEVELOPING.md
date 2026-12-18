@@ -64,7 +64,9 @@ must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
 run's own; and the task must travel first, in one `--print=<task>` argument.
 Every `agy` start that the helper makes must run in the caller's environment
-as it is, with the CLI's self-update as the caller left it. No version, whether
+with `AGY_CLI_DISABLE_AUTO_UPDATE` set to `1` and nothing else changed, so that
+no start of the helper's own begins an update that clearing its process group
+could cut off; the helper writes no setting of the CLI. No version, whether
 never named, older, or unreadable, may stop a send, and no test or check may
 require a particular version; the helper's code names no version. Each result
 must record the version that ran: the one the checks read when the worker
