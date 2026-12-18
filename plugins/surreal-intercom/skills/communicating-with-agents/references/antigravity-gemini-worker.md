@@ -94,7 +94,11 @@ both are `null`. A worker keeps running the program it started from, whatever
 an update writes in its place. A result that the helper returns before any
 worker starts, such as a refusal, carries the version that the checks read,
 with `during_checks`, when they read one and no update replaced the program
-while they read it.
+while they read it. The recorded version is reliable only where an update
+replaces the file that `agy` resolves to on `PATH`, with symbolic links
+followed: when `agy` is a wrapper script that starts another program file, the
+helper does not see an update replace that file, and the result can name a
+version that did not run.
 
 One rule in the helper decides both fields for every result, and it decides
 from observations alone: which program file the checks read and what version
