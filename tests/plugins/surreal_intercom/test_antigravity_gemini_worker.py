@@ -895,6 +895,9 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["reason"], "option_missing")
         self.assertEqual(result["cli_missing"], {"options": ["--print-timeout"]})
         self.assertEqual(result["agy"]["version"], "9.0.0")
+        # No result object was read from the CLI, so no field is named.
+        self.assertIn("result_fields_not_observed", result)
+        self.assertIsNone(result["result_fields_not_observed"])
         for named in ("agy 9.0.0", "--print-timeout", "Nothing was sent"):
             self.assertIn(named, result["detail"])
         self.assertNotIn("resend", result["detail"].lower())
@@ -1104,6 +1107,30 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["sign_in"]["after"], "signed_in")
         self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
 
+    def test_each_failure_signal_alone_keeps_the_outcome_when_needed_fields_are_missing(self):
+        # Any one of the three signals of a failed turn is settled before the
+        # needed fields, whatever else the result lacks, the status included.
+        for signal_given, fields, code, missing in (
+                ("exit status", {}, 1, ["status", "response", "usage"]),
+                ("finished reason", {"finished_reason": "error"}, 0,
+                 ["status", "response", "usage"]),
+                ("status", {"status": "ERROR"}, 0, ["response", "usage"])):
+            with self.subTest(signal=signal_given):
+                request = self.fresh("failed-by-" + signal_given.replace(" ", "-"))
+                self.script(turn={"stdout": {"conversation_id": NEW_CONVERSATION,
+                                             "error": "model request failed",
+                                             "duration_seconds": 1.0, **fields},
+                                  "exit": code})
+                result = self.run_helper(request)
+
+                self.assert_uncertain(result, "failed")
+                self.assertEqual(result["reason"], "harness_reported_failure")
+                self.assertEqual(result["result_fields_not_observed"], missing)
+                self.assertIsNone(result["cli_missing"])
+                # A failed turn has its sign-in checked again.
+                self.assertEqual(result["sign_in"]["after"], "signed_in")
+                self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
     def test_a_turn_cut_short_keeps_its_outcome_when_its_result_lacks_needed_fields(self):
         partial = {"conversation_id": NEW_CONVERSATION, "status": "ERROR",
                    "error": "print timeout", "duration_seconds": 1.0,
@@ -1136,6 +1163,43 @@ class ConsumerExamples(Caller):
         self.assertIsNone(result["worker_activity"]["loaded_skills"])
         self.assertIn("no turn count", result["worker_activity"]["statement"])
         self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
+
+    def test_a_continuation_whose_result_has_no_turn_count_completes(self):
+        # Unless both results record a count, no counts are compared, and the
+        # outcome follows the reported status. Without this run's count, the
+        # helper reads no transcript, so a transcript whose last turn opened
+        # before this run's worker started does not make the turn lost.
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        for case, earlier_counted in (("earlier counted", True), ("neither counted", False)):
+            with self.subTest(case=case):
+                first = self.fresh(case.replace(" ", "-"))
+                earlier = success("Line 3: the date is wrong.")
+                if not earlier_counted:
+                    del earlier["num_turns"]
+                self.script(turn={"stdout": earlier})
+                self.assert_completed(self.run_helper(first),
+                                      response="Line 3: the date is wrong.",
+                                      conversation_id=NEW_CONVERSATION)
+
+                report = success("The correct date is 1969.")
+                del report["num_turns"]
+                self.script(turn={"stdout": report, "transcript": transcript(
+                    [], [(read_file(skill), "DONE")], opened=[BEFORE_START, since_start(-1)])})
+                operation = first["operation_id"] + "-follow-up"
+                follow_up = self.request(operation_id=operation, message_id=operation,
+                                         attempt_id=operation,
+                                         payload="What is the correct date on line 3?",
+                                         previous_operation_id=first["operation_id"])
+                result = self.run_helper(follow_up)
+
+                self.assert_completed(result, response="The correct date is 1969.",
+                                      conversation_id=NEW_CONVERSATION)
+                self.assertEqual(result["continuity"], "same")
+                self.assertIsNone(result["harness"]["num_turns"])
+                self.assertEqual(result["result_fields_not_observed"], [])
+                self.assertIsNone(result["worker_activity"]["loaded_skills"])
+                self.assertIn("no turn count", result["worker_activity"]["statement"])
+                self.assertEqual(self.attempt(operation)["state"], "completed")
 
     def test_sign_in_lost_during_the_run_is_continued_after_the_operator_signs_in(self):
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
@@ -2197,6 +2261,9 @@ class Controls(Caller):
         result = self.run_helper(self.request())
         self.assert_uncertain(result, "lost")
         self.assertEqual(result["reason"], "result_unreadable")
+        # No result object was read from the CLI, so no field is named.
+        self.assertIn("result_fields_not_observed", result)
+        self.assertIsNone(result["result_fields_not_observed"])
 
     def test_worker_ended_by_a_signal_is_lost(self):
         self.script(turn={"die": True})
@@ -3172,6 +3239,34 @@ class ProcedureBinding(unittest.TestCase):
         prose = reference_prose()
         self.assertIn("does not keep the worker from using tools", prose)
         self.assertNotIn("before it edits", prose)
+
+    def test_a_plan_mode_request_example_says_not_to_write_a_plan(self):
+        # With agy 1.5.32, a task in plan mode returned a plan instead of the
+        # answer unless it said not to write one; the example that a caller
+        # copies follows the procedure's own warning.
+        self.assertIn("say in the task not to write a plan", reference_prose())
+        request = reference_request()
+        if request["permission_mode"] == "plan":
+            self.assertRegex(request["payload"], r"\b[Dd]o not write a plan\b")
+
+    def test_the_continuation_rule_states_the_case_without_both_turn_counts(self):
+        prose = reference_prose()
+        for required in (
+            "When either result records no count, the counts are not compared, and the "
+            "outcome follows the status that this run's CLI reports.",
+            # The transcript check needs this run's count, so it applies only
+            # when this run's result records one.
+            "When this run's result records a count, a turn that another run",
+            "Without this run's count, the helper reads no transcript, so this check does not "
+            "apply.",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, prose)
+
+    def test_the_procedure_says_what_a_null_list_of_unobserved_result_fields_means(self):
+        self.assertIn("`result_fields_not_observed` names each one that the result lacks or "
+                      "carries in another type, or is `null` when the helper read no result "
+                      "object from the CLI.", reference_prose())
 
     def test_the_procedure_states_the_reviewed_follow_ups(self):
         prose = reference_prose()

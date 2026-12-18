@@ -73,8 +73,9 @@ in that form stops nothing, and the turn still passes `--log-file`.
 After the run, the helper reads the result fields it needs, those of the core
 result that [Read The Outcome](#read-the-outcome) lists, from the CLI's
 documented result, and `result_fields_not_observed` names each one that the
-result lacks or carries in another type. A turn that the CLI reports as failed
-or cut short is still `failed` or `wait_expired`. When a turn that otherwise
+result lacks or carries in another type, or is `null` when the helper read no
+result object from the CLI. A turn that the CLI reports as failed or cut short
+is still `failed` or `wait_expired`. When a turn that otherwise
 finished lacks one of them, the outcome is `cli_incompatible` with reason
 `result_field_missing`: `cli_missing.result_fields` names them, and whatever
 the CLI did return is kept. When the CLI refuses an option at the start, the
@@ -151,7 +152,7 @@ Write the request as a UTF-8 JSON file:
   "owner": {"thread_id": "caller-example", "host_id": "local"},
   "authority_ref": "synthetic://grant/review-notes",
   "holds": [],
-  "payload": "Read notes.md and list each factual error with its line number.",
+  "payload": "Read notes.md and list each factual error with its line number. Do not write a plan.",
   "model": "gemini-4-neon",
   "effort": "xhigh",
   "permission_mode": "plan",
@@ -448,15 +449,19 @@ continuation whose task needs their skills. A `SKILL.md` that the worker reads i
 a directory that only an earlier request added is placed only by the folders
 that this request names: it keeps a path only within them, and counts as a
 skill only in their skill folders, which include those of their parents up to
-the repository root. The continuation completes only when
-Antigravity reports more turns in the conversation than the earlier result recorded,
-whenever both results record a count; otherwise no new turn is shown, and the
-outcome is `lost`. The count is compared with the named operation's result, so
-name the conversation's latest operation that has a final result. A turn that
-another run, such as a killed one, made after that operation counts as new
-only when the transcript cannot show when its last turn opened; when the
-transcript shows that turn opening before this run's worker started, the
-outcome is `lost` with reason `no_worker_turn`. Run the continuations of one
+the repository root. When both the earlier result and this run's result record
+a turn count, the continuation completes only when Antigravity reports more
+turns in the conversation than the earlier result recorded; otherwise no new
+turn is shown, and the outcome is `lost`. The count is compared with the named
+operation's result, so name the conversation's latest operation that has a
+final result. When either result records no count, the counts are not
+compared, and the outcome follows the status that this run's CLI reports. When
+this run's result records a count, a turn that another run, such as a killed
+one, made after that operation counts as new only when the transcript cannot
+show when its last turn opened; when the transcript shows that turn opening
+before this run's worker started, the outcome is `lost` with reason
+`no_worker_turn`. Without this run's count, the helper reads no transcript, so
+this check does not apply. Run the continuations of one
 conversation one at a time: start one only after the conversation's latest
 operation has a final result and no worker of it may still be running. The
 helper takes no lock for this, and two runs in one conversation at once are not
