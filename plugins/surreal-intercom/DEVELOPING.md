@@ -91,9 +91,13 @@ in the form the helper reads but lacks one that the turn needs must end in
 and help that the helper cannot read must stop nothing. The turn needs
 every option it passes except `--log-file`, whose log serves only extras: help
 in that form without it must leave it out of the turn, and the run must return
-its core result. An option the CLI refuses at the start and a needed result
-field that is missing must each end in `cli_incompatible`, naming what is
-missing, with what the CLI did return kept. Result fields the helper does not
+its core result. An option the CLI refuses at the start must end in
+`cli_incompatible`, naming it. The needed result fields are the core result's,
+and `num_turns` is not one: a turn that the CLI reports as failed or cut short
+must keep that outcome, a turn that otherwise finished without one must end in
+`cli_incompatible`, naming what is missing, with what the CLI did return kept,
+and every result read from the CLI must name the needed fields it lacked as not
+observed. Result fields the helper does not
 know are ignored. A run whose log and transcript cannot be read, or that
 requested no log, must still return its core result and list each extra not
 observed, with a reason that is true for that result.

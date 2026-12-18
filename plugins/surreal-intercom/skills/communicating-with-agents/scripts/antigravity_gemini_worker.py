@@ -85,15 +85,15 @@ SUCCESS_EXIT = 0
 # types. The result reports them under these names, and ignores any other
 # field. finished_reason appears only when the turn ended early, and error
 # only when it failed; every result observed, finished or failed, with 1.5.28
-# and 1.5.32, carried the rest, which the helper needs.
+# and 1.5.32, carried the rest. A turn that finished must carry those of the
+# core result; num_turns is kept when it is there.
 RESULT_FIELD_TYPES = (
     ("conversation_id", str), ("status", str), ("response", str), ("error", str),
     ("duration_seconds", (int, float)), ("num_turns", int), ("usage", dict),
     ("finished_reason", str),
 )
 RESULT_FIELDS = tuple(name for name, _ in RESULT_FIELD_TYPES)
-NEEDED_RESULT_FIELDS = ("conversation_id", "status", "response", "duration_seconds",
-                        "num_turns", "usage")
+NEEDED_RESULT_FIELDS = ("conversation_id", "status", "response", "duration_seconds", "usage")
 SUCCESS_STATUS, ERROR_STATUS = "SUCCESS", "ERROR"
 PRINT_TIMEOUT_FINISH, ERROR_FINISH = "print_timeout", "error"
 AGY_ERROR_PREFIX = "AGY_ERROR: "
@@ -685,6 +685,8 @@ def base_result(request):
         # settle_version adds the version and when it was read.
         "agy": {"path": None},
         "cli_missing": None,
+        # classify lists the needed fields that the CLI's result lacked.
+        "result_fields_not_observed": None,
         "extras_not_observed": [
             {"extra": name, "source": source, "reason": NO_RUN_READ}
             for name, source in EXTRAS],
@@ -1215,9 +1217,10 @@ def unknown_activity(statement):
 
 
 def reported_turn(result):
-    """Whether this run's report named a conversation and at least one turn."""
+    """Whether this run's report named a conversation and, when it counted the
+    conversation's turns, at least one."""
     turns = result["harness"]["num_turns"]
-    return result["continuity"] != "unobserved" and turns is not None and turns >= 1
+    return result["continuity"] != "unobserved" and (turns is None or turns >= 1)
 
 
 def no_new_turn(result, previous_turns):
@@ -1354,13 +1357,13 @@ def read_activity(app_data, result, request, previous_turns=None, unread=None):
     Returns (worker_activity, placement), where placement is turn_placement's
     answer for a transcript of the observed form, or None. unread says why
     this run's log was not read, or is None when it was. The activity is
-    unknown, never none, when this run's report names no conversation or turn,
-    the CLI answered in a different conversation or its count shows no turn
-    after the earlier operation's, the log was not read or names no app data
-    folder, the transcript is missing, unreadable, or not of the form the
-    adapter facts describe, or its last turn is not shown to be this run's
-    alone. Each place is kept as a folder's role and a path relative to that
-    folder, or withheld, never as a host or home path.
+    unknown, never none, when this run's report names no conversation, no turn,
+    or no turn count, the CLI answered in a different conversation or its count
+    shows no turn after the earlier operation's, the log was not read or names
+    no app data folder, the transcript is missing, unreadable, or not of the
+    form the adapter facts describe, or its last turn is not shown to be this
+    run's alone. Each place is kept as a folder's role and a path relative to
+    that folder, or withheld, never as a host or home path.
     """
     hide = Withholding()
     conversation, turns = result["conversation_id"], result["harness"]["num_turns"]
@@ -1372,6 +1375,11 @@ def read_activity(app_data, result, request, previous_turns=None, unread=None):
         return unknown_activity("The CLI answered in a different conversation, which has no "
                                 "earlier count to show which turn is this operation's, so this "
                                 f"result {CANNOT_SHOW}."), None
+    if turns is None:
+        return unknown_activity("The CLI reported no turn count for this run, which this "
+                                "helper needs to tell which turn of the conversation "
+                                "transcript is this operation's, so this result "
+                                f"{CANNOT_SHOW}."), None
     if no_new_turn(result, previous_turns):
         return unknown_activity(f"The earlier operation's result recorded "
                                 f"{plural(previous_turns, 'turn')} and this run's CLI reported "
@@ -1446,7 +1454,12 @@ def read_activity(app_data, result, request, previous_turns=None, unread=None):
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):
-    """Name the outcome; previous is the earlier operation's (conversation, turns) or None."""
+    """Name the outcome; previous is the earlier operation's (conversation, turns) or None.
+
+    The turn's own status and finish come first, so a turn that failed or was
+    cut short keeps that outcome whichever needed fields its result lacks. Only
+    a turn that otherwise finished must carry every needed field.
+    """
     harness = result["harness"]
     conversation = None
     if report is not None:
@@ -1456,6 +1469,7 @@ def classify(result, report, code, stopped_by, interrupted, previous):
                        duration_seconds=turn["duration_seconds"])
         result["usage"] = turn["usage"]
         result["response"] = turn["response"]
+        result["result_fields_not_observed"] = missing_result_fields(report)
         conversation = turn["conversation_id"] if nonempty(turn["conversation_id"]) else None
     previous_conversation, previous_turns = previous or (None, None)
     if previous_conversation is None:
@@ -1475,15 +1489,17 @@ def classify(result, report, code, stopped_by, interrupted, previous):
         return "lost", "worker_ended_by_signal"
     if report is None:
         return "lost", "result_unreadable"
-    missing = missing_result_fields(report)
-    if missing:
-        result["cli_missing"] = {"result_fields": missing}
-        return "cli_incompatible", "result_field_missing"
     if finished == PRINT_TIMEOUT_FINISH:
         return "wait_expired", "harness_print_timeout"
     if finished not in (None, ERROR_FINISH):
         return "lost", "unrecognized_finish"
-    if status == SUCCESS_STATUS and code == SUCCESS_EXIT and finished is None:
+    if status == ERROR_STATUS or code != SUCCESS_EXIT or finished == ERROR_FINISH:
+        return "failed", "harness_reported_failure"
+    missing = result["result_fields_not_observed"]
+    if missing:
+        result["cli_missing"] = {"result_fields": missing}
+        return "cli_incompatible", "result_field_missing"
+    if status == SUCCESS_STATUS:
         if not reported_turn(result):
             return "lost", "no_worker_turn"
         if result["continuity"] == "different":
@@ -1491,8 +1507,6 @@ def classify(result, report, code, stopped_by, interrupted, previous):
         if no_new_turn(result, previous_turns):
             return "lost", "no_worker_turn"
         return "completed", "worker_turn_finished"
-    if status == ERROR_STATUS or code != SUCCESS_EXIT or finished == ERROR_FINISH:
-        return "failed", "harness_reported_failure"
     return "lost", "unrecognized_status"
 
 

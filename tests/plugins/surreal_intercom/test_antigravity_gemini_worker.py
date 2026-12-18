@@ -645,8 +645,8 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["harness"]["status"], report["status"])
         self.assertEqual(result["conversation_id"], report["conversation_id"] or None)
         self.assertEqual(result["harness"]["duration_seconds"], report["duration_seconds"])
-        self.assertEqual(result["harness"]["num_turns"], report["num_turns"])
         self.assertEqual(result["usage"], report["usage"])
+        self.assertEqual(result["result_fields_not_observed"], [])
 
     def fresh(self, operation):
         self.calls_path.unlink(missing_ok=True)
@@ -1062,6 +1062,80 @@ class ConsumerExamples(Caller):
         again = self.run_helper(request)
         self.assertEqual(again["outcome"], "cli_incompatible")
         self.assertEqual(len(self.turns()), 1)
+
+    def test_a_finished_turn_without_a_core_field_is_its_own_outcome(self):
+        # The procedure's own list of the core result names the fields that a
+        # turn that finished must carry.
+        listed = reference_prose().split(
+            "The core result comes from the CLI's documented result output:", 1)[1]
+        listed = re.split(r"\.\s", listed, maxsplit=1)[0]
+        core = [name.rsplit(".", 1)[-1] for name in re.findall(r"`([a-z_.]+)`", listed)]
+        self.assertEqual(sorted(core), sorted(load_helper(self).NEEDED_RESULT_FIELDS))
+        for field in core:
+            with self.subTest(field=field):
+                report = success("Line 3: the date is wrong.")
+                del report[field]
+                self.script(turn={"stdout": report}, version="9.0.0")
+                request = self.fresh(f"finished-without-{field}")
+                result = self.run_helper(request)
+
+                self.assert_uncertain(result, "cli_incompatible")
+                self.assertEqual(result["reason"], "result_field_missing")
+                self.assertEqual(result["cli_missing"], {"result_fields": [field]})
+                self.assertEqual(result["result_fields_not_observed"], [field])
+                self.assertIn(field, result["detail"])
+                self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
+    def test_a_failed_turn_keeps_its_outcome_when_its_result_lacks_needed_fields(self):
+        failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR",
+                   "error": "model request failed", "duration_seconds": 1.0,
+                   "finished_reason": "error"}
+        self.script(turn={"stdout": failure, "exit": 1})
+        request = self.request()
+        result = self.run_helper(request)
+
+        self.assert_uncertain(result, "failed")
+        self.assertEqual(result["reason"], "harness_reported_failure")
+        self.assertEqual(result["result_fields_not_observed"], ["response", "usage"])
+        self.assertIsNone(result["cli_missing"])
+        self.assertEqual(result["harness"]["error"], "model request failed")
+        self.assertEqual(result["conversation_id"], NEW_CONVERSATION)
+        # A failed turn has its sign-in checked again.
+        self.assertEqual(result["sign_in"]["after"], "signed_in")
+        self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
+    def test_a_turn_cut_short_keeps_its_outcome_when_its_result_lacks_needed_fields(self):
+        partial = {"conversation_id": NEW_CONVERSATION, "status": "ERROR",
+                   "error": "print timeout", "duration_seconds": 1.0,
+                   "finished_reason": "print_timeout"}
+        self.script(turn={"sleep": 5, "timeout_result": partial})
+        request = self.request(wait_seconds=1)
+        result = self.run_helper(request)
+
+        self.assert_uncertain(result, "wait_expired")
+        self.assertEqual(result["reason"], "harness_print_timeout")
+        self.assertEqual(result["result_fields_not_observed"], ["response", "usage"])
+        self.assertIsNone(result["cli_missing"])
+        self.assertEqual(result["conversation_id"], NEW_CONVERSATION)
+        self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
+    def test_a_finished_turn_without_a_turn_count_completes(self):
+        report = success("Line 3: the date is wrong.")
+        del report["num_turns"]
+        self.script(turn={"stdout": report, "log": NEON_XHIGH_LOG})
+        request = self.request()
+        result = self.run_helper(request)
+
+        self.assert_completed(result, response="Line 3: the date is wrong.",
+                              conversation_id=NEW_CONVERSATION)
+        self.core_result(result, report)
+        self.assertIsNone(result["harness"]["num_turns"])
+        self.assertIsNone(result["cli_missing"])
+        # Without the CLI's count, no turn of the transcript can be told to be
+        # this operation's, and the result says so.
+        self.assertIsNone(result["worker_activity"]["loaded_skills"])
+        self.assertIn("no turn count", result["worker_activity"]["statement"])
+        self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
 
     def test_sign_in_lost_during_the_run_is_continued_after_the_operator_signs_in(self):
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
@@ -2986,7 +3060,8 @@ class ProcedureBinding(unittest.TestCase):
             "answered in a different conversation",
             "only when its opening step's time is at or after this run's worker start, to "
             "the second", "including when the earlier result recorded no count",
-            "reports no conversation or no turn for this run, the helper reads no transcript",
+            "reports no conversation, no turn, or no turn count for this run, the helper reads "
+            "no transcript",
             "more than one turn may have opened after this run's worker started",
             "one at a time", "takes no lock",
             "is the string `withheld`", "the run's own included",

@@ -70,13 +70,16 @@ the turn runs without it and returns its core result, and
 `extras_not_observed` says that no log was requested. Help that lists no option
 in that form stops nothing, and the turn still passes `--log-file`.
 
-After the run, the helper reads the result fields it needs from the CLI's
-documented result. When one of them is missing or not of its documented type,
-the outcome is `cli_incompatible` with reason `result_field_missing`:
-`cli_missing.result_fields` names them, and whatever the CLI did return is
-kept. When the CLI refuses an option at the start, the outcome is
-`cli_incompatible` with reason `option_rejected`, and `cli_missing.options`
-names it.
+After the run, the helper reads the result fields it needs, those of the core
+result that [Read The Outcome](#read-the-outcome) lists, from the CLI's
+documented result, and `result_fields_not_observed` names each one that the
+result lacks or carries in another type. A turn that the CLI reports as failed
+or cut short is still `failed` or `wait_expired`. When a turn that otherwise
+finished lacks one of them, the outcome is `cli_incompatible` with reason
+`result_field_missing`: `cli_missing.result_fields` names them, and whatever
+the CLI did return is kept. When the CLI refuses an option at the start, the
+outcome is `cli_incompatible` with reason `option_rejected`, and
+`cli_missing.options` names it.
 
 Every result records, as a fact, the version that ran: `agy.version` is what
 `agy --version` printed for the program the worker started from, and
@@ -266,7 +269,9 @@ and its `continuity` is not `different`; see
 The core result comes from the CLI's documented result output: `response`, the
 terminal status in `harness.status`, `conversation_id`, the duration in
 `harness.duration_seconds`, and the token counts in `usage`. Fields of that
-output that the helper does not know are ignored. Anything that the helper reads
+output that the helper does not know are ignored. The CLI's turn count is kept
+in `harness.num_turns` when its result has one; the core result does not need
+it. Anything that the helper reads
 from a place the CLI does not document, its log or its conversation transcript,
 is an extra: `model_observed`, `permission_mode.observed`, and
 `worker_activity`. When an extra cannot be read, the run still returns its core
@@ -274,7 +279,7 @@ result, and `extras_not_observed` lists each extra that was not observed, with
 its `source` and the `reason`. The documented result does not name the model
 that ran, so when the log names none, `model_observed` is not observed, and
 `selection` records the model and effort that were requested. A result also
-carries `agy` and `cli_missing`, as
+carries `agy`, `cli_missing`, and `result_fields_not_observed`, as
 [What The Helper Checks](#what-the-helper-checks) describes.
 
 A full result also carries `conversation_id` for continuation, `selection` with
@@ -321,9 +326,9 @@ operation's only when its opening step's time is at or after this run's worker
 start, to the second; otherwise the result cannot show the activity, including
 when the earlier result recorded no count. An earlier turn, including one that
 another run made or that was stopped, is not in it. When this run's CLI
-reports no conversation or no turn for this run, the helper reads no
-transcript. When the CLI's count shows no turn after the count that the earlier
-operation's result recorded, the transcript's last turn is not this
+reports no conversation, no turn, or no turn count for this run, the helper
+reads no transcript. When the CLI's count shows no turn after the count that
+the earlier operation's result recorded, the transcript's last turn is not this
 operation's, and the result cannot show the activity. When the CLI answered in
 a different conversation, which has no earlier count to show which turn is
 this operation's, the result cannot show it either. When the transcript shows
@@ -528,7 +533,9 @@ changed CLI changes one place; the result reports the version that ran.
   `num_turns`, `usage`, and `finished_reason`, which appears only when the turn
   ended early. Exit status 0 means success. The error field appears only when
   the turn failed; every result observed, finished or failed, with 1.5.28 and
-  1.5.32, carried the others, and the helper needs them. It ignores any other
+  1.5.32, carried the others. The helper needs those of the core result from a
+  turn that otherwise finished, and keeps `num_turns` when it is there. It
+  ignores any other
   field, such as the `command` that 1.5.28 added for a turn that it handled as
   one of its own commands. The task text is on the command
   line, so the local process list shows it while the worker runs.
