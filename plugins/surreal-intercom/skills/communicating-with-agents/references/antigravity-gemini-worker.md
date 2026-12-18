@@ -176,7 +176,11 @@ given, and is empty only when none applies.
   because nobody is present to approve them. `plan` asks the worker to plan its
   work, but it does not keep the worker from using tools: in an observed run in
   `plan`, the worker ran a command that the operator's settings allowed and
-  wrote a plan file. The operator's own permission settings still apply.
+  wrote a plan file. With `agy` 1.5.32, a task in `plan` that asked the worker
+  to read a file and answer from it returned, as its `response`, a plan
+  awaiting approval instead of the answer, unless the task said not to write a
+  plan. To get the answer in `plan`, say in the task not to write a plan. The
+  operator's own permission settings still apply.
 - `workspace` is the absolute directory where the worker runs. An optional
   `additional_directories` list adds absolute directories to its workspace,
   and the result records them. Each one must exist when the operation starts.
