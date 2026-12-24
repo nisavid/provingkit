@@ -2,11 +2,10 @@
 
 System One and the TypeSafe image-model effort exchanged their existing
 findings and planned methods. The image-model work is now represented by
-[Fathomwork's accepted visual-evaluation trial](https://github.com/nisavid/fathomwork/issues/121#issuecomment-6283769197)
-and [prototype](https://github.com/nisavid/fathomwork/issues/122).
+a downstream product's accepted visual-evaluation trial and prototype.
 This exchange changed neither experiment.
 
-## Fathomwork to System One
+## Downstream product to System One
 
 The owner reports a bounded visible-appearance question: whether the host/base
 slab reads as credible stone, contradicts stone, or lacks enough visible
@@ -34,7 +33,7 @@ boundary: existing consumers should keep their behavior after an opt-in format
 is added. The image design does not prove that text interpretation is cheap,
 that a semantic check adds value, or that either domain's results generalize.
 
-## System One to Fathomwork
+## System One to downstream product
 
 The [direct-versus-decomposed result](../jev-axi-decomposed-judgment-results-2026-10-15/results.md)
 retains the concrete ambiguity failures. Jev 1.14 treated “the screening” and
@@ -66,7 +65,7 @@ selection/acquisition finished 40.762 seconds afterward. That acknowledgment
 does not establish actual review start. A correct answer on supplied input
 therefore would not establish that a check arrived early enough to help.
 
-The Fathomwork owner identified these concrete ambiguity categories, matched
+The product's owner identified these concrete ambiguity categories, matched
 comparisons, preparation burdens, and downstream-effect evidence as useful for
 interpreting its later results. Public pointers were sent; no images, private
 labels, request bodies, or raw experiment logs were exchanged.

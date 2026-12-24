@@ -34,7 +34,7 @@ flowchart TD
   V --> X["Separate collection acceptance"]
   X -.-> F["Fog: early delivery, benefit, and complete cost?"]
 
-  I["Fathomwork visual-evaluation trial and prototype<br/>Development design; no observed image results"]
+  I["Downstream product visual-evaluation trial and prototype<br/>Development design; no observed image results"]
   M -. "Question design and cost lessons" .-> I
   I -. "Observable target and validation discipline" .-> M
   U -.-> R["Fog: supported catalog assignments and rollout proposals"]
@@ -45,8 +45,7 @@ flowchart TD
 - [Compatibility preparation](https://github.com/nisavid/provingkit/issues/471)
 - [Summary-delivery preparation](https://github.com/nisavid/provingkit/issues/695)
 - [Deferred Windows qualification](https://github.com/nisavid/provingkit/issues/530)
-- [Fathomwork trial](https://github.com/nisavid/fathomwork/issues/121) and
-  [prototype](https://github.com/nisavid/fathomwork/issues/122)
+- Downstream product trial and prototype
 
 The completed predecessor map,
 [Learn from Sys1 incidents and qualify the first correction](https://github.com/nisavid/provingkit/issues/229),

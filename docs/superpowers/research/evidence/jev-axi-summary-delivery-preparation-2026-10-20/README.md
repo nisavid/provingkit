@@ -22,7 +22,7 @@ The observer-created package stays with the observer. The study can establish ti
 
 ## Remaining prerequisite
 
-Metadata scouting has not yet established an eligible upcoming event. The TypeSafe/Fathomwork design task has no report-summary event planned, and the preview-rollout coordinator reports that its recent summaries followed completed report consumption. Neither is a substitute workload. Other metadata inquiries remain pending.
+Metadata scouting has not yet established an eligible upcoming event. The TypeSafe/downstream-product design task has no report-summary event planned, and the preview-rollout coordinator reports that its recent summaries followed completed report consumption. Neither is a substitute workload. Other metadata inquiries remain pending.
 
 Before proposing execution, the coordinator must bind an actual task, owner, saved draft and section, report, remaining decision, permitted evidence locations, output destination, and current event window. Final independent review must cover that concrete binding and the protocol together. The author continues at its normal pace; no new task, extra checkpoint, or pause is requested to make the observation possible.
 

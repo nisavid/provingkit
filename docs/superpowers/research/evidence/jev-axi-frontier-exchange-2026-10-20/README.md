@@ -8,8 +8,8 @@ would add work without a new reason to expect a usable event.
 
 This checkpoint joins an independent source/profile audit with a coordinator
 trace of the retained startup failure, and records a two-way research exchange
-with Fathomwork. It selects no assessment package and runs no native authoring
-episode, metadata invocation, Jev request, or model comparison.
+with a downstream product. It selects no assessment package and runs no native
+authoring episode, metadata invocation, Jev request, or model comparison.
 
 ## What the two lanes establish
 
@@ -45,7 +45,7 @@ deterministic assistance, omission, and the applicable model alternatives.
 ## What transfers between the research efforts
 
 The [exchange record](research-exchange.md) distinguishes shared methods from
-domain-specific results. Fathomwork contributes an explicitly observable target,
+domain-specific results. The product contributes an explicitly observable target,
 human labels supplied before trial answers, and a clear distinction between
 development cases and independent validation. System One contributes observed
 ambiguity failures, direct-versus-decomposed comparisons, a probability-contract
@@ -53,7 +53,7 @@ limit, and evidence that input availability can precede useful preparation by
 enough time to miss an intended checking opportunity.
 
 Neither effort supplies the other's accuracy, calibration, or economic result.
-No image inference or baseline review had executed when the Fathomwork owner
+No image inference or baseline review had executed when the product's owner
 reported this protocol. Its initial experiment remains unchanged.
 
 ## Dispatch and join
