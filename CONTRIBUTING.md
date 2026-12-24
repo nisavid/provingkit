@@ -127,7 +127,8 @@ A pull request should tell a reviewer:
 - which compatibility aliases or historical links remain and why;
 - for a change that both the Claude and Codex harnesses use, which harness's
   part was not reviewed, and the issue that tracks it; where that part waits
-  for ChatGPT access, it says only that; and
+  for ChatGPT access, the pull request says so and gives no other reason for
+  the missing review; and
 - which source-stage checks passed at the published revision.
 
 Keep release and runtime claims no broader than the evidence. A green
