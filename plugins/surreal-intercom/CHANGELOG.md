@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.8
 
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing

@@ -22,7 +22,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "plugins/rolecasting/content-lock.json",
-          "sha256": "sha256:11c4578ac2325c7b6f8d19eac8f5fb78bcbda7c2616914e29dd1ee16c068ba91"
+          "sha256": "sha256:310d18af6b9669de53056566b27784a2e9dcad9becc912f3a15729e9048bcf8c"
         },
         "display_name": "Rolecasting",
         "distribution_kind": "agent-plugin",
@@ -31,7 +31,7 @@
           "canonical": "plugins/rolecasting/plugin.json",
           "claude": "plugins/rolecasting/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       },
       {
         "content_identity": {
@@ -46,13 +46,13 @@
           "canonical": "plugins/tricritical/plugin.json",
           "claude": "plugins/tricritical/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       },
       {
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/versionkeeping.json",
-          "sha256": "sha256:ec7454226207d64d1a2b12ef7a96532edc225dd5dd515c740ea5bfa3d4d3718d"
+          "sha256": "sha256:806b108c86ab7cdc71a49bb90155985a8350e4ada7db78486036296024dce0b9"
         },
         "display_name": "Versionkeeping",
         "distribution_kind": "agent-plugin",
@@ -61,13 +61,13 @@
           "canonical": "plugins/versionkeeping/plugin.json",
           "claude": "plugins/versionkeeping/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       },
       {
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/mergecraft.json",
-          "sha256": "sha256:06a93216bf556f69579a106b232962c535576249417d8b5b35e1b6c292715b45"
+          "sha256": "sha256:3034843c441b8af6094aa2e35be159601c27c1fdce71e6ccff0b7886653e44ed"
         },
         "display_name": "Mergecraft",
         "distribution_kind": "agent-plugin",
@@ -76,13 +76,13 @@
           "canonical": "plugins/mergecraft/plugin.json",
           "claude": "plugins/mergecraft/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       },
       {
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/artifact-customs.json",
-          "sha256": "sha256:589255c6800221bf5071439826b38edde067873d707ab917176651ec3f9fc4d1"
+          "sha256": "sha256:ca4095eff339b2956e11405e70b595bbdcd29a85bcb6bdfedf1e73cbd9e4324a"
         },
         "display_name": "Artifact Customs",
         "distribution_kind": "agent-plugin",
@@ -91,13 +91,13 @@
           "canonical": "plugins/artifact-customs/plugin.json",
           "claude": "plugins/artifact-customs/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       },
       {
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "plugins/proseweaving/content-lock.json",
-          "sha256": "sha256:c23fe01c983cd97036e6ca1fed79bcf63678ed2d04a82ed04e3cf1fbb33ac0b3"
+          "sha256": "sha256:e3a5c5a09f1d3566c6f435937a8c9cff44478885b71ea8dbbf7aaca21f2bb8b3"
         },
         "display_name": "Proseweaving",
         "distribution_kind": "agent-plugin",
@@ -106,13 +106,13 @@
           "canonical": "plugins/proseweaving/plugin.json",
           "claude": "plugins/proseweaving/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       },
       {
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/surreal-intercom.json",
-          "sha256": "sha256:f441ea575679eaa947474d63dd386e144794308cae150fe3fbdcf59c1a49cd2c"
+          "sha256": "sha256:cf2b92846b66fae65afef25f786deb3f351c8c1328abeacc9a39db6374e1875f"
         },
         "display_name": "Surreal Intercom",
         "distribution_kind": "agent-plugin",
@@ -121,7 +121,7 @@
           "canonical": "plugins/surreal-intercom/plugin.json",
           "claude": "plugins/surreal-intercom/.claude-plugin/plugin.json"
         },
-        "version": "0.1.0-trunk"
+        "version": "0.1.0-alpha.8"
       }
     ],
     "mode": "exact",

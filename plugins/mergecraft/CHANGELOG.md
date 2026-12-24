@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.8
 
 - Add `configuring-repositories` for GitHub repository creation, assessment,
   contextual defaults, authorized focused changes, and project-specific CI

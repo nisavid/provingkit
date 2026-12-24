@@ -1,9 +1,9 @@
 # Changelog
 
-## 0.1.0-trunk
+## 0.1.0-alpha.8
 
-- Align the source and Claude adapter versions with the Kit's synchronized
-  `0.1.0-trunk` development identity.
+- Synchronize the source and Claude adapter versions with Provingkit
+  `0.1.0-alpha.8`.
 
 - Choose prose register and organization for the medium, purpose, and audience,
   with subject-led publication openings and useful first-person evidence.
