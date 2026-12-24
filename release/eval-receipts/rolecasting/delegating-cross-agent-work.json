@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "candidate_revision": "174ce3a53b180597d22787375b03e5d5f01af0c4",
+  "candidate_revision": "3e38c38ae4d2dea10b03e97d7b100b71af98bdf3",
   "snapshot": {
-    "candidate_revision": "174ce3a53b180597d22787375b03e5d5f01af0c4",
+    "candidate_revision": "3e38c38ae4d2dea10b03e97d7b100b71af98bdf3",
     "inputs": {
       "evals/comparative-review-lifecycle-matrix.json": {
         "mode": "100644",
@@ -14,7 +14,7 @@
       },
       "plugins/rolecasting/content-lock.json": {
         "mode": "100644",
-        "sha256": "a7861e6bd3bfa357efa723d0fc1c5336fcd4d1100ddd442b08d3c335da6ae9fe"
+        "sha256": "310d18af6b9669de53056566b27784a2e9dcad9becc912f3a15729e9048bcf8c"
       },
       "plugins/rolecasting/evals/delivery.json": {
         "mode": "100644",
@@ -50,7 +50,7 @@
       },
       "plugins/rolecasting/skills/choosing-agent-models/references/general-tiers.md": {
         "mode": "100644",
-        "sha256": "7c8a42b2a7a1af74a579b1fe7f81d3fa1aabf9bcd984058a3b29291a1aa764d8"
+        "sha256": "c058ea1be2441e5d1ef6d01d08298241d6766b6a73dd48e4b00f88d111f38679"
       },
       "plugins/rolecasting/skills/choosing-agent-models/references/jev-suitability.md": {
         "mode": "100644",
@@ -210,7 +210,7 @@
       },
       "plugins/rolecasting/skills/delegating-cross-agent-work/references/invocation-topology-receipt.md": {
         "mode": "100644",
-        "sha256": "57d901964ba3a6a1c76c6cc0977201230b96453b5d3d512b5ee61af69b79fa8e"
+        "sha256": "0700ce5867e74adb2f0a5c32229d8412ae3aaabff08a7e5be88fa4397246e2dd"
       },
       "plugins/rolecasting/skills/delegating-cross-agent-work/references/native-codex-subagents.md": {
         "mode": "100644",
@@ -266,11 +266,11 @@
       },
       "release/provingkit/definition-v1.json": {
         "mode": "100644",
-        "sha256": "c5f697a3802eb5375d92f61653e4d6db0fc18687eaf16692513429fd9b0c7bc5"
+        "sha256": "1f19303bba1143712643d6cf7d314fa0528919a0a71eb35cb68d23bdb3b6de80"
       },
       "scripts/behavior_eval_corpora.py": {
         "mode": "100644",
-        "sha256": "0900ceef2a402beeca42a95b5ab3ef8fa08136c8b2c2c77c664146630ee5d64a"
+        "sha256": "74e49962c8fbb6f1f47f7d48e55e3b0b5fc1481e50f408302e2e44272123159d"
       },
       "scripts/behavior_eval_inventory.py": {
         "mode": "100644",
@@ -512,14 +512,14 @@
     }
   },
   "kind": "waiver",
-  "reason": "On 2026-11-25, the maintainer answered \"Waive for these, refresh once\". The decision waives the stale-receipt check for rolecasting/choosing-agent-models and rolecasting/delegating-cross-agent-work on #945, #1168, the #469 Daybreak caller fix, and the first-wave casting change (positions 1 and 7). Refresh both receipts once after the last of those changes lands and before the next release.",
+  "reason": "On 2026-12-24, the operator granted a bounded waiver extension for rolecasting/choosing-agent-models and rolecasting/delegating-cross-agent-work for v0.1.0-alpha.8, superseding the 2026-11-25 after_release v0.1.0-alpha.7 waiver, with disclosure in the v0.1.0-alpha.8 release notes. Refresh both behavior-eval receipts before the next release after v0.1.0-alpha.8.",
   "operator_decision": {
     "issued_by": "operator",
-    "decision_sha256": "614d372444044d0898f2e214079648cf9661bc42dba469da206d3bd1a44a0bef"
+    "decision_sha256": "4e32354c66e82f54b292991d0877a278431473668cae0367c133b435ba310372"
   },
   "expiry": {
     "event": "next-release",
-    "after_release": "v0.1.0-alpha.7"
+    "after_release": "v0.1.0-alpha.8"
   },
   "attestation": null
 }
