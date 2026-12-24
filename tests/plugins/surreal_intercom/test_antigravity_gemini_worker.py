@@ -2779,6 +2779,7 @@ class Interruption(Caller):
         request = self.request()
         helper = self.start_helper(request)
         worker = self.wait_for_turn()
+        self.wait_for_worker_record(request["operation_id"])
         helper.kill()
         helper.communicate(timeout=10)
         try:
