@@ -11,10 +11,10 @@
   still in progress when it is read again, and never resends. It works with
   whatever version of the CLI is installed and changes none of the CLI's
   settings: no version number stops a send, every result records the version
-  that ran, and an option the turn needs or a result field that the CLI no
-  longer has is an outcome of its own, reported before anything is sent where
-  the help shows it. Each `agy` process that the helper starts runs with the
-  CLI's self-update turned off, so that the helper never cuts an update off
+  that ran, and an option the turn needs or a needed result field that the CLI
+  no longer has is an outcome of its own, reported before anything is sent
+  where the help shows it. Each `agy` process that the helper starts runs with
+  the CLI's self-update turned off, so that the helper never cuts an update off
   partway. The core result comes from the
   CLI's documented result output; what the helper reads from the CLI's log and
   transcript is an extra, so a CLI that no longer takes the log option still
@@ -30,15 +30,11 @@
   file lies in another account's home folder, its other `SKILL.md` reads, and
   each of its connector tool calls, as the CLI's conversation transcript shows
   them, with a call that ended in an error as refused or failed, and one whose
-  ending the transcript does not show as unknown. The turn is
-  this operation's only when it opened after the worker started; a run whose
-  last turn opened before then is lost, not completed. When the CLI answers in
-  another conversation, names no conversation, or shows no new turn, when the
-  transcript does not show that only this run's turn opened since its worker
-  started, when it does not show whether a `SKILL.md` read completed, or for a
-  transcript that is missing or not of the form the helper reads, the result
-  says that it cannot show them. No value kept from the log
-  or the transcript holds the signed-in account.
+  ending the transcript does not show as unknown. The procedure's
+  [Read The Outcome](skills/communicating-with-agents/references/antigravity-gemini-worker.md#read-the-outcome)
+  section says which turn counts as this operation's, when a run without one is
+  lost, and when the result says that it cannot show these reads and calls. No
+  value kept from the log or the transcript holds the signed-in account.
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing
   identity in both bounded samples.

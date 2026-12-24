@@ -117,25 +117,21 @@ path must be `withheld` when the folder is `/` or
 holds a home folder, the run's own included, or when the file lies in another
 account's home folder, with one example for each case; a home folder is the
 run's `HOME` or one that the system's user database lists, a listed `/` aside.
-A run whose transcript shows its last turn opening before its worker started,
-for a new conversation or a continuation, including one after an earlier
-result that recorded no count, must be `lost` with `no_worker_turn` when it
-would otherwise complete, and `failed` must stay `failed`. The report must say
-when another run made turns since the earlier result and that this turn opened
-after this run's worker started, say only what it looked for and what it does
-not cover, and report unknown, never none, when this run's report names no
-conversation, when the CLI answered in a different conversation or its count
-shows no turn after the earlier result's, when
-the last turn's opening time cannot be read or the turn before it is not shown
-to have opened before the start, for a completed `read_file` of a `SKILL.md`
-by a path that is not absolute, and for a transcript whose turn is missing,
-unreadable, or not of the observed form, including one nested too deeply to
-parse. The stand-in stamps each turn's opening relative to the run start it
-reads from the helper's worker record. The tests must show both a damaged step
-in an earlier turn that leaves this turn's report and one that leaves it
-unknown, under the rules that the reference states. `worker_activity` must
-number each withheld value within the result so that two different names stay
-different, and keep no step content and no value that holds the signed-in
+The helper must follow the rules of the reference's
+[Read The Outcome](skills/communicating-with-agents/references/antigravity-gemini-worker.md#read-the-outcome)
+and
+[Continue A Conversation](skills/communicating-with-agents/references/antigravity-gemini-worker.md#continue-a-conversation)
+sections for which turn is this run's, when a run without one is `lost` with
+`no_worker_turn`, when the report says that another run made turns since the
+earlier result, and when the report is unknown, never none. The report must say
+only what it looked for and what it does not cover, and must also be unknown
+when a step of this run's turn, or an argument that the report needs, is nested
+too deeply to parse. The stand-in stamps each turn's opening relative to the
+run start it reads from the helper's worker record. The tests must show both a
+damaged step in an earlier turn that leaves this turn's report and one that
+leaves it unknown, under the rules that the reference states. `worker_activity`
+must number each withheld value within the result so that two different names
+stay different, and keep no step content and no value that holds the signed-in
 account. A log longer than
 the helper reads must leave `model_observed.matches_selection` unsettled. The
 worker's output and the CLI's error text are kept as the CLI wrote them.

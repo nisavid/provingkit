@@ -30,7 +30,8 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SKILL = ROOT / "plugins/surreal-intercom/skills/communicating-with-agents"
+PLUGIN = ROOT / "plugins/surreal-intercom"
+SKILL = PLUGIN / "skills/communicating-with-agents"
 SCRIPTS = SKILL / "scripts"
 HELPER = SCRIPTS / "antigravity_gemini_worker.py"
 MAILBOX = SCRIPTS / "native_codex_mailbox.py"
@@ -1087,6 +1088,24 @@ class ConsumerExamples(Caller):
                 self.assertEqual(result["cli_missing"], {"result_fields": [field]})
                 self.assertEqual(result["result_fields_not_observed"], [field])
                 self.assertIn(field, result["detail"])
+                self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+
+    def test_a_finished_turn_with_a_core_field_of_another_type_is_its_own_outcome(self):
+        # A field that is present but unusable is as good as gone. JSON true is
+        # an int to Python, but it is no duration.
+        core = load_helper(self).NEEDED_RESULT_FIELDS
+        for field, value in (*((name, None) for name in core),
+                             ("duration_seconds", "41.5"), ("duration_seconds", True)):
+            with self.subTest(field=field, value=value):
+                report = {**success("Line 3: the date is wrong."), field: value}
+                self.script(turn={"stdout": report}, version="9.0.0")
+                request = self.fresh(f"finished-with-{field}-{value}")
+                result = self.run_helper(request)
+
+                self.assert_uncertain(result, "cli_incompatible")
+                self.assertEqual(result["reason"], "result_field_missing")
+                self.assertEqual(result["cli_missing"], {"result_fields": [field]})
+                self.assertEqual(result["result_fields_not_observed"], [field])
                 self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
 
     def test_a_failed_turn_keeps_its_outcome_when_its_result_lacks_needed_fields(self):
@@ -3262,6 +3281,32 @@ class ProcedureBinding(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)
+
+    def test_the_developer_page_and_the_changelog_point_to_the_rules_for_a_runs_turn(self):
+        # The reference owns which turn is this run's, when a run without one is
+        # lost, and when the activity report is unknown. Restated in these two
+        # files, the rule for a lost run went stale when a finished turn
+        # without a turn count became ordinary.
+        reference = REFERENCE.read_text(encoding="utf-8")
+        target = REFERENCE.relative_to(PLUGIN).as_posix()
+        for name, titles in (("DEVELOPING.md", ("Read The Outcome", "Continue A Conversation")),
+                             ("CHANGELOG.md", ("Read The Outcome",))):
+            prose = " ".join((PLUGIN / name).read_text(encoding="utf-8").split())
+            links = re.findall(r"\[[^\]]+\]\([^)]+\)", prose)
+            with self.subTest(name=name, rule="restated"):
+                self.assertIsNone(re.search(r"last turn open(?:ed|ing) before", prose))
+            for title in titles:
+                with self.subTest(name=name, section=title):
+                    self.assertIn(f"\n## {title}\n", reference)
+                    anchor = title.lower().replace(" ", "-")
+                    self.assertIn(f"[{title}]({target}#{anchor})", links)
+
+    def test_the_changelog_gives_only_a_needed_result_field_its_own_outcome(self):
+        # The helper also reads result fields that it does not need, such as
+        # num_turns, and a turn that lacks one of those completes.
+        changelog = " ".join((PLUGIN / "CHANGELOG.md").read_text(encoding="utf-8").split())
+        self.assertEqual(re.findall(r"(\w+) result field that the CLI no longer has", changelog),
+                         ["needed"])
 
     def test_the_procedure_says_what_a_null_list_of_unobserved_result_fields_means(self):
         self.assertIn("`result_fields_not_observed` names each one that the result lacks or "
