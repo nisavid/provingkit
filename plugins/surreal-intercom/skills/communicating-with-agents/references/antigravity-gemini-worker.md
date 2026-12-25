@@ -137,10 +137,12 @@ installed plugin, and select a mailbox that the
 mailbox once with `python -B native_codex_mailbox.py --store "$MAILBOX" init`
 from this skill's `scripts/`. Keep both for as long as the obligation lasts.
 Of the mailbox procedure, which is written for native Codex messages, a caller
-of this procedure uses only the `init` step: the helper itself plans the
-message, claims the attempt, and records its observations. The one later use is
-the observe command, for an uncertain attempt that a continuation settles, as
-[Continue A Conversation](#continue-a-conversation) describes.
+of this procedure uses the `init` step, and its `show` and `observe` commands
+only for an attempt that the helper left open, as
+[Continue A Conversation](#continue-a-conversation) and
+[Reconcile Without Resending](#reconcile-without-resending) describe. The
+helper itself plans the message, claims the attempt, and records its
+observations.
 
 Write the request as a UTF-8 JSON file:
 
@@ -531,13 +533,15 @@ the worker starts, marked `unknown` while it may be running, and then marked
 `completed`, or kept `unknown` with the outcome. When the worker never started
 after the claim, the attempt is marked `refused` and then `not_delivered`; a
 later attempt then names it in `after_attempt` with the owning task's
-`decision_ref`. But a helper killed right after the claim leaves neither entry:
-when `show` gives `interrupted_before_send` and the mailbox holds the attempt
-with an empty `observations` list, record `not_delivered` for it with the
-mailbox helper's
+`decision_ref`. But the helper can leave an attempt with neither entry, such as
+when it is killed right after the claim or cannot write to the mailbox. Read
+such an attempt's `observations` with the mailbox helper's `show MESSAGE_ID`.
+When that list is empty, and this helper's `show` gives
+`interrupted_before_send`, or gives `task_sent` `no` with `mailbox.claimed`
+`true`, record `not_delivered` for the attempt with the mailbox helper's
 [observe command](native-codex-mailbox.md#capture-claim-and-observe), citing
-that result, before a later attempt. When the list is not empty, record nothing
-and reconcile the attempt from it: another operation may have sent the task.
+this helper's result, before a later attempt. Otherwise, record nothing and
+reconcile the attempt: this operation or another one may have sent the task.
 A refusal before the claim leaves no attempt, so the same message and attempt
 identities can be used again under a new `operation_id`.
 

@@ -21,6 +21,7 @@ import re
 import selectors
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -3228,41 +3229,72 @@ class Interruption(Caller):
             time.sleep(0.1)
         self.assertEqual(len(self.turns()), 1)
 
-    def test_an_attempt_left_open_by_a_kill_is_closed_before_a_later_one(self):
-        # Killed between the mailbox claim and everything that follows it, the
-        # helper leaves the attempt without an entry that says it sent nothing.
-        request = self.request()
-        path = self.base / "killed-at-the-claim.json"
-        path.write_text(json.dumps(request), encoding="utf-8")
-        killed = subprocess.run(
-            [sys.executable, "-B", "-c",
-             "import os, signal, sys\n"
-             "sys.path.insert(0, sys.argv[1])\n"
-             "import antigravity_gemini_worker as helper\n"
-             "helper.launch = lambda *_: os.kill(os.getpid(), signal.SIGKILL)\n"
-             "helper.main(sys.argv[2:])",
-             str(SCRIPTS), "--root", str(self.root), "run", "--input", str(path)],
-            env=self.env, capture_output=True, timeout=60)
-        self.assertEqual(killed.returncode, -signal.SIGKILL)
-        shown = self.show(request["operation_id"])
-        self.assertEqual((shown["outcome"], shown["reason"], shown["task_sent"]),
-                         ("refused", "interrupted_before_send", "no"))
-        self.assertEqual(self.observations(request["message_id"]), [])
+    def test_an_attempt_left_without_an_entry_is_closed_before_a_later_one(self):
+        # The helper is killed between the mailbox claim and everything that
+        # follows it, or another program keeps the mailbox busy for longer than
+        # the helper waits to write there. Either way no worker started, and the
+        # attempt has no entry that says so.
+        launch, busy = load_helper(self).launch, []
 
-        later = {"attempt_id": "later", "after_attempt": request["attempt_id"],
-                 "decision_ref": "synthetic decision"}
-        blocked = self.run_helper(self.request(operation_id="blocked", **later))
-        self.assertEqual((blocked["reason"], blocked["task_sent"]), ("attempt_not_claimed", "no"))
-        evidence = self.base / "show-result.json"
-        evidence.write_text(json.dumps(shown), encoding="utf-8")
-        subprocess.run([sys.executable, "-B", str(MAILBOX), "--store", str(self.mailbox), "observe",
-                        request["message_id"], request["attempt_id"], "not_delivered",
-                        "--evidence-ref", str(evidence), "--detail-file", str(evidence)],
-                       check=True, capture_output=True)
-        result = self.run_helper(self.request(operation_id="later", **later))
-        self.assert_completed(result, response="No factual errors found.",
-                              conversation_id=NEW_CONVERSATION)
-        self.assertEqual(len(self.turns()), 1)
+        def killed_right_after_the_claim(request):
+            path = self.base / "killed-at-the-claim.json"
+            path.write_text(json.dumps(request), encoding="utf-8")
+            killed = subprocess.run(
+                [sys.executable, "-B", "-c",
+                 "import os, signal, sys\n"
+                 "sys.path.insert(0, sys.argv[1])\n"
+                 "import antigravity_gemini_worker as helper\n"
+                 "helper.launch = lambda *_: os.kill(os.getpid(), signal.SIGKILL)\n"
+                 "helper.main(sys.argv[2:])",
+                 str(SCRIPTS), "--root", str(self.root), "run", "--input", str(path)],
+                env=self.env, capture_output=True, timeout=60)
+            self.assertEqual(killed.returncode, -signal.SIGKILL)
+
+        def launch_while_the_mailbox_is_busy(*arguments):
+            other = sqlite3.connect(self.mailbox, isolation_level=None)
+            busy.append(other)
+            other.execute("BEGIN EXCLUSIVE")
+            return launch(*arguments)
+
+        def busy_mailbox_after_the_claim(request):
+            try:
+                self.in_process(request, launch=launch_while_the_mailbox_is_busy)
+            finally:
+                for other in busy:
+                    other.close()
+
+        for left_open, reason in (
+                (killed_right_after_the_claim, "interrupted_before_send"),
+                (busy_mailbox_after_the_claim, "mailbox_observation_failed")):
+            case = left_open.__name__
+            with self.subTest(case):
+                request = self.request(operation_id=case, message_id=case, attempt_id=case)
+                left_open(request)
+                turns = len(self.turns())
+                later = {"message_id": case, "attempt_id": f"{case}-later", "after_attempt": case,
+                         "decision_ref": "synthetic decision"}
+                blocked = self.run_helper(self.request(operation_id=f"{case}-blocked", **later))
+                self.assertEqual((blocked["reason"], blocked["task_sent"]),
+                                 ("attempt_not_claimed", "no"))
+
+                # The procedure's step, taken from what the two show commands print.
+                shown = self.show(case)
+                self.assertEqual((shown["outcome"], shown["reason"], shown["task_sent"]),
+                                 ("refused", reason, "no"))
+                if self.observations(case) == [] and (
+                        shown["reason"] == "interrupted_before_send"
+                        or (shown["task_sent"] == "no" and shown["mailbox"]["claimed"] is True)):
+                    evidence = self.base / f"{case}-shown.json"
+                    evidence.write_text(json.dumps(shown), encoding="utf-8")
+                    subprocess.run([sys.executable, "-B", str(MAILBOX), "--store",
+                                    str(self.mailbox), "observe", case, case, "not_delivered",
+                                    "--evidence-ref", str(evidence),
+                                    "--detail-file", str(evidence)],
+                                   check=True, capture_output=True)
+                result = self.run_helper(self.request(operation_id=f"{case}-later", **later))
+                self.assert_completed(result, response="No factual errors found.",
+                                      conversation_id=NEW_CONVERSATION)
+                self.assertEqual(len(self.turns()), turns + 1)
 
     def test_a_conversation_goes_on_after_a_killed_continuation(self):
         self.script(turn={"stdout": success("Line 3: the date is wrong.")})
@@ -3850,7 +3882,8 @@ class ProcedureBinding(unittest.TestCase):
             # Where the helper is, without guessing a plugin folder.
             "base directory", "the folder that holds the skill's `SKILL.md`",
             # Which part of the mailbox procedure applies.
-            "uses only the `init` step",
+            "a caller of this procedure uses the `init` step, and its `show` and `observe` "
+            "commands only for an attempt that the helper left open",
             # What a test skill's frontmatter holds.
             "name: release-notes-check", "description: Use when",
             # What a real caller puts in the authority and hold fields.
@@ -3943,10 +3976,10 @@ class ProcedureBinding(unittest.TestCase):
             "In that shorter result, `mailbox` carries only `claimed`",
             "`output_truncated`",
             "`log_complete`, which is `true` when the whole log was read",
-            "a helper killed right after the claim leaves neither entry",
-            "when `show` gives `interrupted_before_send` and the mailbox holds the attempt with "
-            "an empty `observations` list, record `not_delivered` for it",
-            "When the list is not empty, record nothing and reconcile the attempt from it",
+            "Read such an attempt's `observations` with the mailbox helper's `show MESSAGE_ID`",
+            "When that list is empty, and this helper's `show` gives `interrupted_before_send`, "
+            "or gives `task_sent` `no` with `mailbox.claimed` `true`, record `not_delivered`",
+            "Otherwise, record nothing and reconcile the attempt",
             "`possibly` means that no finished turn was shown",
             "a turn count, which in a continuation must be above the earlier operation's",
             "shows that the worker had the task",
