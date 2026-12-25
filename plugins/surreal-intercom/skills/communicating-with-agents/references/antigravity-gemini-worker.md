@@ -276,10 +276,9 @@ left no such folder.
 | `in_progress` | The original invocation is still running, so no final result is retained yet. `show` and a repeated `run` report it; of two concurrent runs of the same request, the one that does not start the worker reports it. | possibly | Do not resend the task. Wait until the original invocation exits, then read the operation again. |
 | `refused` | This command sent nothing. `reason` says why it was refused, and `task_sent` says what the operation's records establish. | no, or `null` when no record establishes it | If `task_sent` is `null`, this command sent nothing and read no record that settles the operation: if this `operation_id` was used before, do not start a new operation for the same task; correct the capture root or the request, and read the operation with `show`. When `reason` is `operation_conflict`, this `operation_id` already holds a different request: read that operation with `show` and reconcile it. When `reason` is `attempt_not_claimed`, the mailbox already holds an attempt for this message: reconcile that attempt instead of sending under fresh identities. Otherwise, if `task_sent` is `no`, correct the request and start a new operation. |
 
-`possibly` means that no finished turn was shown. Unless `reason` is
-`no_worker_turn`, a nonempty `response`, a turn count, which in a continuation
-must be above the earlier operation's, or activity reported in
-`worker_activity` in the same result shows that the worker had the task.
+`possibly` means that the result does not establish a completed turn. A skill
+read or connector call listed in `worker_activity` shows that the worker had
+the task; a `response` or a turn count alone does not.
 
 The helper can continue a conversation when the result has a `conversation_id`
 and its `continuity` is not `different`; a killed continuation leaves no

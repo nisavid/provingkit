@@ -4027,9 +4027,9 @@ class ProcedureBinding(unittest.TestCase):
             "When that list is empty, and this helper's `show` gives `interrupted_before_send`, "
             "or gives `task_sent` `no` with `mailbox.claimed` `true`, record `not_delivered`",
             "Otherwise, record nothing and reconcile the attempt",
-            "`possibly` means that no finished turn was shown",
-            "a turn count, which in a continuation must be above the earlier operation's",
-            "shows that the worker had the task",
+            "`possibly` means that the result does not establish a completed turn. A skill read "
+            "or connector call listed in `worker_activity` shows that the worker had the task; a "
+            "`response` or a turn count alone does not.",
             "a changed CLI changes both that block of the helper and this section",
         ):
             with self.subTest(required=required):
