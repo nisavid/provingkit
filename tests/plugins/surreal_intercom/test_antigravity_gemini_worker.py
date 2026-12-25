@@ -2354,6 +2354,23 @@ class Controls(Caller):
                 self.assert_unestablished(result, "invalid_request")
         self.assertEqual(self.calls(), [])
 
+    def test_text_that_is_not_valid_unicode_is_refused_before_any_harness_call(self):
+        # JSON can spell half of a surrogate pair, as a cut-off emoji leaves it,
+        # and no record, argument, or mailbox entry can hold it.
+        broken = "Cut off \ud83d"
+        for number, changes in enumerate((
+                {"payload": broken}, {"operation_id": broken}, {"message_id": broken},
+                {"correlation_id": broken},
+                {"sender": {"thread_id": broken, "host_id": "local"}})):
+            with self.subTest(changes=changes):
+                result = self.run_helper(self.request(
+                    **{"operation_id": f"unicode-{number}", **changes}))
+                self.assert_unestablished(result, "invalid_request")
+        with self.subTest(command="show"):
+            # An argument that is not UTF-8 reaches the helper as such text too.
+            self.assert_unestablished(self.show(os.fsdecode(b"review-\xff")), "invalid_request")
+        self.assertEqual(self.calls(), [])
+
     def test_a_claimed_attempt_is_not_claimed_again_under_a_new_operation(self):
         request = self.request()
         self.run_helper(request)

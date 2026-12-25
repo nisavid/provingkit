@@ -562,6 +562,15 @@ def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def encodable(text):
+    """Whether text can be written as UTF-8, which half of a surrogate pair cannot."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def checked(outcome):
     if outcome not in OUTCOMES:
         raise ValueError(f"outcome outside the vocabulary: {outcome!r}")
@@ -616,6 +625,8 @@ def validate(request):
             check(nonempty(request[name]), f"{name} must be a nonempty string")
     check(("after_attempt" in request) == ("decision_ref" in request),
           "after_attempt and decision_ref must be supplied together")
+    check(encodable(json.dumps(request, ensure_ascii=False)),
+          "the request holds text that is not valid Unicode")
     if request["payload"].lstrip().startswith(COMMAND_PREFIX):
         raise Refusal("refused", "task_reads_as_command",
                       "Antigravity would run task text that begins with / as its own command.")
@@ -1913,6 +1924,8 @@ def show(arguments):
     named = {"operation_id": arguments.operation_id}
     if not nonempty(arguments.operation_id):
         return command_refusal("invalid_request", "operation_id must be a nonempty string")
+    if not encodable(arguments.operation_id):
+        return command_refusal("invalid_request", "operation_id is not valid Unicode")
     try:
         writer = capture_writer(arguments.root)
         directory = operation_directory(arguments.root, writer, arguments.operation_id)
