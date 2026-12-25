@@ -4030,10 +4030,35 @@ class ProcedureBinding(unittest.TestCase):
             "Otherwise, reconcile the attempt before you record anything",
             "except that a request with `after_attempt` keeps the `message_id` and the message of "
             "the attempt it names",
+            "write a request for a new operation, with the same `owner` and with "
+            "`previous_operation_id` naming the earlier operation",
+            "Anything kept from the worker is not taken as a finished turn",
+            "A turn that the CLI reports as failed or cut short keeps its outcome whichever of them "
+            "its result lacks",
+            "A result rebuilt from the retained records when the retained request cannot be read "
+            "carries only",
+            "Running `run` again with the same request starts no other worker, even when",
+            "`show` returns a readable final result as it was retained, and so does a repeated "
+            "`run` that can compare its request with the retained one. - Otherwise, when the records "
+            "show that the worker may have started, the outcome is `lost`",
+            "`retained_records_unreadable` when the request or the final result cannot be read",
+            "Otherwise, when the records show that the worker never started, the outcome is "
+            "`refused`",
+            "A retained request that cannot be read is never reported as a different request",
             "`possibly` means that the result does not establish a completed turn. A skill read "
             "or connector call listed in `worker_activity` shows that the worker had the task; a "
             "`response` or a turn count alone does not.",
             "a changed CLI changes both that block of the helper and this section",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, prose)
+
+    def test_the_developer_page_requires_only_what_the_helper_does_for_every_result(self):
+        prose = " ".join((PLUGIN / "DEVELOPING.md").read_text(encoding="utf-8").split())
+        for required in (
+            "a killed helper or a missing or unreadable final result after the claim as `lost`",
+            "a turn that the CLI reports as failed or cut short must keep its outcome whichever of "
+            "them its result lacks",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)

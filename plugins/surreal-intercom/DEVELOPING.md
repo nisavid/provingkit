@@ -56,10 +56,11 @@ interrupted helper and a worker that outlives the wait end as `lost` or
 `wait_expired` with no worker left running. Reading an operation must report a
 run still in progress as `in_progress`, a helper killed before the worker
 started as having sent nothing, and a killed helper or a missing or unreadable
-record after the claim as `lost`, with whether the worker still runs. A refusal
-that no retained record settles, such as a conflicting request or an operation
-folder that cannot be read, must report `task_sent` as `null`. No outcome that
-possibly sent the task may direct a resend in the outcome table. Added folders
+final result after the claim as `lost`, with whether the worker still runs. A
+refusal that no retained record settles, such as a conflicting request or an
+operation folder that cannot be read, must report `task_sent` as `null`. No
+outcome that possibly sent the task may direct a resend in the outcome table.
+Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
 run's own; and the task must travel first, in one `--print=<task>` argument.
@@ -94,10 +95,10 @@ in that form without it must leave it out of the turn, and the run must return
 its core result. An option the CLI refuses at the start must end in
 `cli_incompatible`, naming it. The needed result fields are the core result's,
 and `num_turns` is not one: a turn that the CLI reports as failed or cut short
-must keep that outcome, a turn that otherwise finished without one must end in
-`cli_incompatible`, naming what is missing, with what the CLI did return kept,
-and every result read from the CLI must name the needed fields it lacked as not
-observed. Result fields the helper does not
+must keep its outcome whichever of them its result lacks, a turn that otherwise
+finished without one must end in `cli_incompatible`, naming what is missing,
+with what the CLI did return kept, and every result read from the CLI must name
+the needed fields it lacked as not observed. Result fields the helper does not
 know are ignored. A run whose log and transcript cannot be read, or that
 requested no log, must still return its core result and list each extra not
 observed, with a reason that is true for that result.

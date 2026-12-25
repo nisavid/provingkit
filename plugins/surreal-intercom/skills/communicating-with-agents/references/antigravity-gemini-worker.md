@@ -78,11 +78,11 @@ result that [Read The Outcome](#read-the-outcome) lists, from the CLI's
 documented result, and `result_fields_not_observed` names each one that the
 result lacks or carries in another type, or is `null` when the helper read no
 result object from the CLI. A turn that the CLI reports as failed or cut short
-is still `failed` or `wait_expired`. When a turn that otherwise
-finished lacks one of them, the outcome is `cli_incompatible` with reason
-`result_field_missing`: `cli_missing.result_fields` names them, and whatever
-the CLI did return is kept. When the CLI refuses an option at the start, the
-outcome is `cli_incompatible` with reason `option_rejected`, and
+keeps its outcome whichever of them its result lacks. When a turn that
+otherwise finished lacks one of them, the outcome is `cli_incompatible` with
+reason `result_field_missing`: `cli_missing.result_fields` names them, and
+whatever the CLI did return is kept. When the CLI refuses an option at the
+start, the outcome is `cli_incompatible` with reason `option_rejected`, and
 `cli_missing.options` names it.
 
 Every result records, as a fact, the version that ran: `agy.version` is what
@@ -271,7 +271,7 @@ left no such folder.
 | `completed` | The worker finished its turn and returned `response`. | yes | Use the response as data. Continue the conversation if more work is needed. |
 | `failed` | Antigravity reported a failure, given in `harness`. | possibly | Read the failure. Do not resend the task, even when `harness.agy_error` calls the failure retryable. Continue the conversation when the helper can continue it; otherwise hand the retained attempt to the owning task. |
 | `wait_expired` | The wait ran out, and the turn was cut off, or the worker was still running and the helper stopped it or tried to; `worker_process` says whether it ended. Any partial response is kept. | possibly | The worker may have done part of the task. Do not resend the task. Continue the conversation to ask when the helper can continue it; otherwise hand the retained attempt to the owning task. |
-| `lost` | The worker ended, the helper was interrupted, or the retained records stop, and no finished turn in the expected conversation was established. Anything the worker returned is kept but not taken as a finished turn. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
+| `lost` | The worker ended, the helper was interrupted, or the retained records stop, and no finished turn in the expected conversation was established. Anything kept from the worker is not taken as a finished turn. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `sign_in_required` | Antigravity has no usable sign-in. | no, or possibly when found after the worker started | Ask the operator to sign in to Antigravity. If `task_sent` is `no`, start a new operation; the same message and attempt identities can be used again, because nothing was planned or claimed. If `task_sent` is `possibly`, do not resend the task: after the sign-in, continue the conversation when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `unsupported_selection` | The installed CLI does not offer the selected model and effort. | no | Choose an offered selection, listed in `selection.offered_efforts`, and start a new operation. An empty `selection.offered_efforts` means that the model itself is not offered: choose another model with the operator, or from those `agy models` lists. |
 | `cli_incompatible` | Something the helper needs is gone from the installed CLI: an option that its help does not list or that it refused, or a field that its result lacks. `cli_missing` names it, and `agy.version` gives the version. | no, or possibly when the worker started | Report it to the owning task with `cli_missing` and `agy.version`; the helper's [adapter facts](#adapter-facts) need a revision for that CLI, as [What The Helper Checks](#what-the-helper-checks) describes. Do not resend: if `task_sent` is `possibly`, the worker may have run, and its kept `response` and `conversation_id` say what is known. If `task_sent` is `no`, nothing was sent, and once the helper is revised, start a new operation. |
@@ -322,7 +322,7 @@ carries `output_truncated` with the bytes dropped from each, and the helper
 reads no result object from a standard output that was cut short.
 Two kinds of result carry less. A refusal with `task_sent` `null` carries only
 `schema`, `caller_support`, `outcome`, `reason`, `detail`, `task_sent`, and
-`operation_id` when the command names one. A result read from the retained
+`operation_id` when the command names one. A result rebuilt from the retained
 records when the retained request cannot be read carries only `schema`,
 `caller_support`, `operation_id`, `outcome`, `reason`, `detail`, `task_sent`,
 `worker_process`, `mailbox`, `agy`, and `refs`. In that shorter result,
@@ -461,8 +461,8 @@ task's decision. A failure that Antigravity calls retryable is no such decision.
 ## Continue A Conversation
 
 To send a follow-up task to a conversation that this caller started, write a
-new request with fresh `operation_id`, `message_id`, and `attempt_id`, the same
-`owner`, and `previous_operation_id` naming the earlier operation. The helper
+request for a new operation, with the same `owner` and with
+`previous_operation_id` naming the earlier operation. The helper
 continues only a conversation whose identity it retained in the same capture
 root for the same owner, in an earlier operation's final result; it refuses any
 other conversation. A continuation sends only its own payload and does not
@@ -501,10 +501,10 @@ the continuation's retained result as evidence.
 ## Reconcile Without Resending
 
 Run `python -B "$HELPER" --root "$CAPTURE_ROOT" show OPERATION_ID` to read the
-retained result. Running `run` again with the same request returns the retained
-result without starting another worker, even when the workspace or an added
-directory has since been removed. A different request under the same
-`operation_id` is refused as `operation_conflict`.
+retained result. Running `run` again with the same request starts no other
+worker, even when the workspace or an added directory has since been removed. A
+different request under the same `operation_id` is refused as
+`operation_conflict`.
 
 `show` and a repeated `run` are conclusive only after the original invocation
 has exited. Once the original invocation has recorded the operation, and while
@@ -512,17 +512,18 @@ it still runs, they report `in_progress`; a read made before that finds no
 operation. After it exits, they report only what the retained records
 establish:
 
-- A readable final result is returned as it was retained.
-- When the records show that the worker may have started but hold no readable
-  final result, the outcome is `lost` with `task_sent` `possibly`. The reason is
-  `no_terminal_record`, or `retained_records_unreadable` when a record cannot be
+- `show` returns a readable final result as it was retained, and so does a
+  repeated `run` that can compare its request with the retained one.
+- Otherwise, when the records show that the worker may have started, the outcome
+  is `lost` with `task_sent` `possibly`. The reason is `no_terminal_record`, or
+  `retained_records_unreadable` when the request or the final result cannot be
   read. `worker_process.running` says whether the worker's process group still
   runs, or is `null` when that cannot be checked. Reconcile the original attempt
   and do not resend the task.
-- When the records show that the worker never started, the outcome is `refused`
-  with `task_sent` `no`.
+- Otherwise, when the records show that the worker never started, the outcome is
+  `refused` with `task_sent` `no`.
 
-A record that cannot be read is reported as unreadable, never as a different
+A retained request that cannot be read is never reported as a different
 request. When the operation's folder cannot be read at all, or the capture root
 holds no operation under that identity, the refusal has `task_sent` `null`: it
 concerns this read, not the operation.
