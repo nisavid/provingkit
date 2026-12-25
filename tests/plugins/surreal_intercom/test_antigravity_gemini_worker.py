@@ -3883,9 +3883,11 @@ class ProcedureBinding(unittest.TestCase):
             "`output_truncated`",
             "`log_complete`, which is `true` when the whole log was read",
             "a helper killed right after the claim leaves neither entry",
-            "when `show` gives `interrupted_before_send` and the mailbox holds the attempt, "
-            "record `not_delivered` for it",
+            "when `show` gives `interrupted_before_send` and the mailbox holds the attempt with "
+            "an empty `observations` list, record `not_delivered` for it",
+            "When the list is not empty, record nothing and reconcile the attempt from it",
             "`possibly` means that no finished turn was shown",
+            "a turn count, which in a continuation must be above the earlier operation's",
             "shows that the worker had the task",
             "a changed CLI changes both that block of the helper and this section",
         ):

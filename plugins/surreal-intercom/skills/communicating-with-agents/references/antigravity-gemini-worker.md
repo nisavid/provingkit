@@ -275,9 +275,9 @@ left no such folder.
 | `refused` | This command sent nothing. `reason` says why it was refused, and `task_sent` says what the operation's records establish. | no, or `null` when no record establishes it | If `task_sent` is `null`, this command sent nothing and read no record that settles the operation: if this `operation_id` was used before, do not start a new operation for the same task; correct the capture root or the request, and read the operation with `show`. When `reason` is `operation_conflict`, this `operation_id` already holds a different request: read that operation with `show` and reconcile it. When `reason` is `attempt_not_claimed`, the mailbox already holds an attempt for this message: reconcile that attempt instead of sending under fresh identities. Otherwise, if `task_sent` is `no`, correct the request and start a new operation. |
 
 `possibly` means that no finished turn was shown. Unless `reason` is
-`no_worker_turn`, a nonempty `response`, a turn count above the earlier
-operation's, or activity reported in `worker_activity` in the same result shows
-that the worker had the task.
+`no_worker_turn`, a nonempty `response`, a turn count, which in a continuation
+must be above the earlier operation's, or activity reported in
+`worker_activity` in the same result shows that the worker had the task.
 
 The helper can continue a conversation when the result has a `conversation_id`
 and its `continuity` is not `different`; a killed continuation leaves no
@@ -531,12 +531,14 @@ the worker starts, marked `unknown` while it may be running, and then marked
 after the claim, the attempt is marked `refused` and then `not_delivered`; a
 later attempt then names it in `after_attempt` with the owning task's
 `decision_ref`. But a helper killed right after the claim leaves neither entry:
-when `show` gives `interrupted_before_send` and the mailbox holds the attempt,
-record `not_delivered` for it with the mailbox helper's
+when `show` gives `interrupted_before_send` and the mailbox holds the attempt
+with an empty `observations` list, record `not_delivered` for it with the
+mailbox helper's
 [observe command](native-codex-mailbox.md#capture-claim-and-observe), citing
-that result, before a later attempt. A refusal before the claim leaves no
-attempt, so the same message and attempt identities can be used again under a
-new `operation_id`.
+that result, before a later attempt. When the list is not empty, record nothing
+and reconcile the attempt from it: another operation may have sent the task.
+A refusal before the claim leaves no attempt, so the same message and attempt
+identities can be used again under a new `operation_id`.
 
 ## Adapter Facts
 
