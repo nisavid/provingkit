@@ -27,7 +27,8 @@
   turn only, the skills that the worker read from the folders where the CLI
   looks for skills, each placed by its folder's role and a relative path, or
   with the path withheld where the folder is `/` or holds a home folder or the
-  file lies in another account's home folder, its other `SKILL.md` reads, and
+  file lies in another account's home folder or can no longer be found, its
+  other `SKILL.md` reads, and
   each of its connector tool calls, as the CLI's conversation transcript shows
   them, with a call that ended in an error as refused or failed, and one whose
   ending the transcript does not show as unknown. The procedure's

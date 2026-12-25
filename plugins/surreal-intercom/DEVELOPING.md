@@ -115,8 +115,9 @@ results differ reported with `ended` as `unknown`, and a `SKILL.md` read among
 results that differ, or fewer result steps than calls, reported as unknown. The
 path must be `withheld` when the folder is `/` or
 holds a home folder, the run's own included, or when the file lies in another
-account's home folder, with one example for each case; a home folder is the
-run's `HOME` or one that the system's user database lists, a listed `/` aside.
+account's home folder or can no longer be found after the run, with one example
+for each case; a home folder is the run's `HOME` or one that the system's user
+database lists, a listed `/` aside.
 The helper must follow the rules of the reference's
 [Read The Outcome](skills/communicating-with-agents/references/antigravity-gemini-worker.md#read-the-outcome)
 and
