@@ -382,8 +382,8 @@ file is placed by the path that the CLI recorded.
 `path` is the string `withheld` when that folder is `/` or holds a home
 folder, the run's own included, or when the file lies in another account's
 home folder or can no longer be found after the run; the entry then keeps only
-the folder's role, the skill's name, and
-the plugin's. A home folder is the run's own, from `HOME`, or one that the
+the folder's role, the skill's name, and the plugin's. A home folder is the
+run's own, from `HOME`, or one that the
 system's user database lists for an account; a listed `/` is not counted,
 since it would hold every path. A place is never kept as an absolute path, so
 two skills of one name differ in `found_in`, `path`, or `plugin`, except where
@@ -415,13 +415,16 @@ request's folders.
 
 The transcript is the CLI's internal format, not a stable interface. When it is
 missing, cannot be read in full within the helper's 64 MiB limit, or this turn
-does not have the form that the helper reads, shows a completed `read_file`
+does not have the form that the helper reads, ends before the worker's answer
+although the CLI reported it as finished, shows a completed `read_file`
 of a `SKILL.md` by a path that is not absolute, or shows a `read_file` of a
 `SKILL.md` among calls made in one step whose results did not all end the same
 way, the three lists are `null` and the statement says that the result cannot
 show whether the worker loaded a skill or
-called a connector tool; a result that read no transcript says so too. A
-damaged step in an earlier turn does not prevent the report, as long as the
+called a connector tool; a result that read no transcript says so too. For a
+turn that the CLI did not report as finished, the lists hold what the
+transcript shows, and the statement says that it may lack the turn's last
+steps. A damaged step in an earlier turn does not prevent the report, as long as the
 turns that the helper finds match the CLI's count and the turn just before the
 last shows that it opened before this run's worker started; when that turn's
 opening time cannot be read, the result cannot show the activity. Without a
@@ -612,7 +615,11 @@ changed CLI changes one place; the result reports the version that ran.
   the other, by an id or by the tool's name, so the helper gives a step's calls
   the `GENERIC` steps after it in number: when their statuses agree, each call
   has that status, and when they differ, no call's status is shown; fewer
-  `GENERIC` steps than calls do not have the observed form. A file read is
+  `GENERIC` steps than calls do not have the observed form. That a finished
+  turn ends with its answer, a `PLANNER_RESPONSE` step without `tool_calls`
+  after the last call's `GENERIC` step, is inferred, not observed in a
+  transcript: one 1.5.32 turn's event stream ended that way. The helper accepts
+  a `SYSTEM_MESSAGE` step after the answer. A file read is
   `read_file` with its `Path`, and a connector call is `call_mcp_tool` with
   `ServerName` and `ToolName`. A connector call that Antigravity refused ended
   `ERROR`, with an error saying that the tool is not enabled for the server. A

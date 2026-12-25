@@ -2343,6 +2343,11 @@ class ConsumerExamples(Caller):
                                         (read_file("notes/SKILL.md"), "DONE")])},
              "a completed read_file of a SKILL.md by a path that is not absolute"),
             ("a call with no result step", {"transcript": unfinished}, unfamiliar),
+            # The CLI reported a finished turn, so its answer should follow the
+            # last call's result; without it, later steps may be missing.
+            ("only the opening step", {"transcript": steps[:1]}, "ends before the worker's answer"),
+            ("nothing after the first call's result", {"transcript": steps[:3]},
+             "ends before the worker's answer"),
             ("a result status not observed", {"transcript": running}, unfamiliar),
             ("more turns than the CLI reported", {"transcript": transcript([], [])}, unfamiliar),
             ("a damaged step that may hide a turn",
@@ -2370,6 +2375,30 @@ class ConsumerExamples(Caller):
                 self.assertIn({"extra": "worker_activity", "source": "cli-transcript",
                                "reason": activity["statement"]}, result["extras_not_observed"])
 
+    def test_a_turn_that_did_not_finish_reports_what_its_transcript_shows(self):
+        skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
+        whole = transcript([(read_file(skill), "DONE")])
+        notice = {**whole[0], "type": "SYSTEM_MESSAGE", "step_index": len(whole)}
+        partial = ("The CLI did not report this turn as finished, so the transcript may lack its "
+                   "last steps.")
+        for case, turn, steps, unfinished in (
+                ("failed", {"stdout": success("", status="ERROR", error="synthetic failure"),
+                            "exit": 1}, whole[:3], True),
+                ("cut off", {"stdout": success("Partial.", finished_reason="print_timeout")},
+                 whole[:3], True),
+                ("finished", {"stdout": success("Done.")}, whole, False),
+                ("finished, then a system message", {"stdout": success("Done.")},
+                 [*whole, notice], False)):
+            with self.subTest(case):
+                self.script(turn={**turn, "transcript": steps})
+                result = self.run_helper(self.request(
+                    operation_id=case, message_id=case, attempt_id=case))
+                self.assertEqual(result["outcome"] == "completed", not unfinished)
+                activity = result["worker_activity"]
+                self.assertEqual([entry["skill"] for entry in activity["loaded_skills"]],
+                                 ["release-notes-check"])
+                self.assertEqual(partial in activity["statement"], unfinished)
+
     def test_a_log_longer_than_the_helper_reads_does_not_settle_the_model(self):
         filler = [f"I1210 15:42:01.{n:06d} 1 noise.go:1] unrelated line {n}" for n in range(200)]
         beyond = ['I1210 15:42:09.200000 1 model_config_manager.go:379] Propagating selected '
@@ -2390,7 +2419,7 @@ class ConsumerExamples(Caller):
         scope = ("It covers only read_file reads of a SKILL.md and call_mcp_tool calls, not "
                  "shell commands, file writes, or other tools.")
         self.assertEqual(
-            helper.activity_statement([], [], [], 2, 1),
+            helper.activity_statement([], [], [], 2, 1, True),
             "In this operation's turn, turn 2 of the conversation, the CLI's conversation "
             "transcript shows no completed read_file of a SKILL.md in the skill folders that this "
             "helper recognizes for this request's folders. It shows no call_mcp_tool call. "
@@ -2404,7 +2433,7 @@ class ConsumerExamples(Caller):
         calls = [{"server": "docs_docs", "tool": "search", "ended": "done"},
                  {"server": "context7_context7", "tool": "resolve-library-id", "ended": "error"}]
         self.assertEqual(
-            helper.activity_statement(skills, others, calls, 4, 1),
+            helper.activity_statement(skills, others, calls, 4, 1, True),
             "In this operation's turn, turn 4 of the conversation, the CLI's conversation "
             "transcript shows the worker completing read_file reads of the SKILL.md of these "
             "skills: style-guide (workspace: .agents/skills/style-guide/SKILL.md), proof from "
@@ -3512,6 +3541,9 @@ class ProcedureBinding(unittest.TestCase):
             "and the turn just before the last shows that it opened before this run's "
             "worker started",
             "It is `unknown` when", "did not all end the same way",
+            "ends before the worker's answer although the CLI reported it as finished",
+            "it may lack the turn's last steps",
+            "is inferred, not observed in a transcript",
             "Neither a call nor a `GENERIC` step names the other",
         ):
             with self.subTest(required=required):

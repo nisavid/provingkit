@@ -123,7 +123,10 @@ WITHHELD = "<withheld {number}>"
 # three were observed, whose argument values are JSON text, and one GENERIC
 # step follows for each call, holding a status. Neither names the other, so N
 # calls take the N GENERIC steps after them: when their statuses agree, each
-# call has that status, and when they differ, no call's status is shown. A
+# call has that status, and when they differ, no call's status is shown. That
+# a finished turn ends with its answer, a PLANNER_RESPONSE step without tool
+# calls after the last call's result, is inferred from one 1.5.32 event stream,
+# not seen in a transcript; a SYSTEM_MESSAGE step may follow the answer. A
 # line nested too deeply for the JSON parser reads as not of this form. A
 # skill counts as loaded when the worker read its SKILL.md in a skill folder
 # and that read was DONE. A connector call that ran, to a connector
@@ -405,12 +408,13 @@ def transcript_path(app_data, conversation_id):
 def transcript_activity(data, turns):
     """The SKILL.md files read and the connector calls in a transcript's last turn.
 
-    Returns (paths, calls, opened, unsettled), or None when the last turn
-    cannot be bounded or does not have the observed form. paths are the
+    Returns (paths, calls, opened, unsettled, answered), or None when the last
+    turn cannot be bounded or does not have the observed form. paths are the
     SKILL.md reads that ended DONE; each call is a (server, tool, status)
     triple, its status None when it is not shown; opened is each turn's opening
-    time from utc_second; and unsettled says whether a SKILL.md read's status
-    is not shown. The last turn opens at the last step that reads as a
+    time from utc_second; unsettled says whether a SKILL.md read's status is
+    not shown; and answered whether the turn ends with the worker's answer.
+    The last turn opens at the last step that reads as a
     USER_INPUT. The steps before it are only counted, so a damaged one there
     does not matter: the turns found must equal the CLI's own count, so a
     damaged step cannot hide a turn's opening.
@@ -432,7 +436,7 @@ def transcript_activity(data, turns):
             opened.append(utc_second(step.get(TURN_OPENED)))
     if turns < 1 or len(openings) != turns:
         return None
-    paths, calls, unsettled = [], [], False
+    paths, calls, unsettled, answered = [], [], False, False
     pending, statuses = [], []
     for position, line in enumerate(lines[openings[-1]:], openings[-1]):
         step = parse_step(line)
@@ -444,6 +448,8 @@ def transcript_activity(data, turns):
         # One GENERIC step follows each tool call, and nothing else.
         if (kind == CALL_RESULT_STEP) != (len(statuses) < len(pending)):
             return None
+        if kind in (CALL_STEP, CALL_RESULT_STEP):
+            answered = kind == CALL_STEP and tool_calls is None
         if kind == CALL_RESULT_STEP:
             statuses.append(step["status"])
             if len(statuses) < len(pending):
@@ -477,7 +483,7 @@ def transcript_activity(data, turns):
         pending = tool_calls
     if pending:
         return None
-    return paths, calls, opened, unsettled
+    return paths, calls, opened, unsettled, answered
 
 # End of adapter facts.
 
@@ -1254,6 +1260,13 @@ def reported_turn(result):
     return result["continuity"] != "unobserved" and (turns is None or turns >= 1)
 
 
+def finished_turn(result):
+    """Whether the CLI reported this run's turn as finished, and ended by itself."""
+    harness, process = result["harness"], result["worker_process"]
+    return (harness["status"] == SUCCESS_STATUS and harness["finished_reason"] is None
+            and process["exit_status"] == SUCCESS_EXIT and process["stopped_by"] is None)
+
+
 def no_new_turn(result, previous_turns):
     """Whether the CLI's count shows no turn after the earlier operation's, in a
     conversation not seen to change: another conversation's count is not
@@ -1267,11 +1280,12 @@ def plural(count, noun):
     return f"{count} {noun}{'s' if count != 1 else ''}"
 
 
-def activity_statement(skills, others, calls, turns, earlier):
+def activity_statement(skills, others, calls, turns, earlier, finished):
     """The activity in words: what was looked for and found, and what it does not cover.
 
-    earlier is the earlier operation's turn count, or None. It is written only
-    for a last turn that opened after this run's worker started.
+    earlier is the earlier operation's turn count, or None, and finished is
+    finished_turn's answer. It is written only for a last turn that opened
+    after this run's worker started.
     """
     read, call = SKILL_READ[0], CONNECTOR_CALL[0]
     opening = (f"In this operation's turn, turn {turns} of the conversation, the CLI's "
@@ -1296,6 +1310,9 @@ def activity_statement(skills, others, calls, turns, earlier):
             for entry in calls) + ".")
     else:
         sentences.append(f"It shows no {call} call.")
+    if not finished:
+        sentences.append("The CLI did not report this turn as finished, so the transcript may "
+                         "lack its last steps.")
     sentences.append("The report covers only this turn, so an earlier turn, including one "
                      "that another run made or that was stopped, is not in it.")
     if earlier is not None and turns > earlier + 1:
@@ -1444,8 +1461,9 @@ def read_activity(app_data, result, folders, previous_turns=None, unread=None):
     or no turn count, the CLI answered in a different conversation or its count
     shows no turn after the earlier operation's, the log was not read or names
     no app data folder, the transcript is missing, unreadable, or not of the
-    form the adapter facts describe, or its last turn is not shown to be this
-    run's alone. Each place is kept as a folder's role and a path relative to
+    form the adapter facts describe, its last turn is not shown to be this
+    run's alone, or that turn finished without its answer being shown. Each
+    place is kept as a folder's role and a path relative to
     that folder, or withheld, never as a host or home path.
     """
     hide = Withholding()
@@ -1491,10 +1509,15 @@ def read_activity(app_data, result, folders, previous_turns=None, unread=None):
     if found is None:
         return unknown_activity("The CLI's conversation transcript does not have the form that "
                                 f"this helper reads, so this result {CANNOT_SHOW}."), None
-    paths, found_calls, opened, unsettled = found
+    paths, found_calls, opened, unsettled, answered = found
     placement = turn_placement(opened, result["started_at"])
     if placement != "own":
         return unknown_activity(PLACEMENT_STATEMENTS[placement].format(CANNOT_SHOW)), placement
+    finished = finished_turn(result)
+    if finished and not answered:
+        return unknown_activity("The CLI reported a finished turn, but its conversation "
+                                "transcript ends before the worker's answer, so steps may be "
+                                f"missing from it and this result {CANNOT_SHOW}."), placement
     if unsettled:
         return unknown_activity(f"The CLI's conversation transcript shows a {SKILL_READ[0]} of "
                                 f"a {SKILL_FILE} among calls made in one step whose results did "
@@ -1530,7 +1553,8 @@ def read_activity(app_data, result, folders, previous_turns=None, unread=None):
     calls = [{"server": hide(server), "tool": hide(tool), "ended": ENDED[status]}
              for server, tool, status in found_calls]
     return activity(skills, others, calls,
-                    activity_statement(skills, others, calls, turns, previous_turns)), placement
+                    activity_statement(skills, others, calls, turns, previous_turns,
+                                       finished)), placement
 
 
 def classify(result, report, code, stopped_by, interrupted, previous):
