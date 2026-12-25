@@ -3964,7 +3964,7 @@ class ProcedureBinding(unittest.TestCase):
         prose = reference_prose()
         for required in (
             "When the earlier result records no turn, or this run's records no count, the "
-            "counts are not compared, and the outcome follows what this run's CLI reports.",
+            "counts are not compared.",
             # The transcript check needs this run's count, so it applies only
             # when this run's result records one.
             "When this run's result records a count, an older turn that the counts do not rule "
@@ -4027,7 +4027,9 @@ class ProcedureBinding(unittest.TestCase):
             "Read such an attempt's `observations` with the mailbox helper's `show MESSAGE_ID`",
             "When that list is empty, and this helper's `show` gives `interrupted_before_send`, "
             "or gives `task_sent` `no` with `mailbox.claimed` `true`, record `not_delivered`",
-            "Otherwise, record nothing and reconcile the attempt",
+            "Otherwise, reconcile the attempt before you record anything",
+            "except that a request with `after_attempt` keeps the `message_id` and the message of "
+            "the attempt it names",
             "`possibly` means that the result does not establish a completed turn. A skill read "
             "or connector call listed in `worker_activity` shows that the worker had the task; a "
             "`response` or a turn count alone does not.",

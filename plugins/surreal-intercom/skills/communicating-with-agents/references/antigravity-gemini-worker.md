@@ -176,7 +176,9 @@ lists each hold that applies to the task, one string each, in the words it was
 given, and is empty only when none applies.
 
 - `operation_id`, `message_id`, and `attempt_id` are fresh nonempty strings for
-  a new operation. `correlation_id` names the exchange.
+  a new operation, except that a request with `after_attempt` keeps the
+  `message_id` and the message of the attempt it names. `correlation_id` names
+  the exchange.
 - `model` and `effort` are the selection, such as `gemini-4-neon` and `xhigh`.
   The helper refuses, before anything is sent, a selection that the installed
   CLI does not list, and keeps the requested selection in the record.
@@ -473,27 +475,24 @@ that this request names: it keeps a path only within them, and counts as a
 skill only in their skill folders, which include those of their parents up to
 the repository root. When the earlier result records a turn and this run's
 result records a count, the continuation completes only when Antigravity
-reports more turns in the conversation than the earlier result recorded;
-otherwise no new turn is shown, and the outcome is `lost`. So name the
-operation on this conversation whose final result records the most turns, or,
-when none records a turn, the latest that has a final result. An operation is
-on this conversation when the `conversation_id` in its result names this
-conversation. A result records a turn when its turn count is at least 1. When
-the earlier result records no turn, or this run's records no count, the counts
-are not compared, and the outcome follows what this run's CLI reports. When
-this run's result records a count, an older turn that the counts do not rule
-out, such as one that a killed run made after that operation, counts as new
-only when the transcript cannot show when its last turn opened; when the
-transcript shows that turn opening before this run's worker started, the
-outcome is `lost` with reason `no_worker_turn`. Without this run's count, the
-helper reads no transcript, so this check does not apply. Run the continuations
-of one conversation one at a time: start one only when no worker of that
-conversation can still be running. After a helper was killed, `show` says so
-when `worker_process.running` is `false`; that operation has no final result,
-so name an earlier one by the same rule. The helper takes no lock for this, and
+reports more turns in the conversation than the earlier result recorded. So
+name the operation on this conversation whose final result records the most
+turns, or, when none records a turn, the latest that has a final result. An
+operation is on this conversation when the `conversation_id` in its result
+names this conversation. A result records a turn when its turn count is at
+least 1. When the earlier result records no turn, or this run's records no
+count, the counts are not compared. When this run's result records a count, an
+older turn that the counts do not rule out, such as one that a killed run made
+after that operation, counts as new only when the transcript cannot show when
+its last turn opened. Without this run's count, the helper reads no transcript,
+so this check does not apply. Run the continuations of one conversation one at
+a time: start one only when no worker of that conversation can still be
+running. After a helper was killed, `show` says so when
+`worker_process.running` is `false`; that operation has no final result, so
+name an earlier one by the same rule. The helper takes no lock for this, and
 two runs in one conversation at once are not told apart by their outcomes.
-If Antigravity answers in a different conversation, the outcome is `lost`, with
-`continuity` set to `different`. When the earlier outcome was uncertain, its
+When `continuity` is `different`, Antigravity reported another conversation,
+and the run is not `completed`. When the earlier outcome was uncertain, its
 mailbox attempt stays uncertain after a continuation; close it with the mailbox
 helper's
 [observe command](native-codex-mailbox.md#capture-claim-and-observe), citing
@@ -531,21 +530,21 @@ concerns this read, not the operation.
 The mailbox keeps the attempt under the recipient
 `antigravity:new-conversation`, or `antigravity:` followed by the conversation
 identity for a continuation, on the host `local`. The attempt is claimed before
-the worker starts, marked `unknown` while it may be running, and then marked
-`completed`, or kept `unknown` with the outcome. When the worker never started
-after the claim, the attempt is marked `refused` and then `not_delivered`; a
-later attempt then names it in `after_attempt` with the owning task's
-`decision_ref`. But the helper can leave an attempt with neither entry, such as
-when it is killed right after the claim or cannot write to the mailbox. Read
-such an attempt's `observations` with the mailbox helper's `show MESSAGE_ID`.
-When that list is empty, and this helper's `show` gives
+the worker starts and marked `unknown` while it may be running; it is marked
+`completed` only when the worker finished its turn. When the worker never
+started after the claim, the attempt is marked `refused` and then
+`not_delivered`; a later attempt then names it in `after_attempt` with the
+owning task's `decision_ref`. But the helper can leave an attempt with neither
+entry, such as when it is killed right after the claim or cannot write to the
+mailbox. Read such an attempt's `observations` with the mailbox helper's
+`show MESSAGE_ID`. When that list is empty, and this helper's `show` gives
 `interrupted_before_send`, or gives `task_sent` `no` with `mailbox.claimed`
 `true`, record `not_delivered` for the attempt with the mailbox helper's
 [observe command](native-codex-mailbox.md#capture-claim-and-observe), citing
-this helper's result, before a later attempt. Otherwise, record nothing and
-reconcile the attempt: this operation or another one may have sent the task.
-A refusal before the claim leaves no attempt, so the same message and attempt
-identities can be used again under a new `operation_id`.
+this helper's result, before a later attempt. Otherwise, reconcile the attempt
+before you record anything: this operation or another one may have sent the
+task. A refusal before the claim leaves no attempt, so the same message and
+attempt identities can be used again under a new `operation_id`.
 
 ## Adapter Facts
 
