@@ -290,6 +290,22 @@ if turn.get("sleep"):
     time.sleep(turn["sleep"])
 if turn.get("die"):
     os.kill(os.getpid(), signal.SIGKILL)
+if turn.get("leaves_process"):
+    # A process in the worker's group that outlives the worker, holds none of
+    # its streams, and obeys or ignores the request to end.
+    marker = os.environ["FAKE_AGY_CALLS"] + ".left"
+    if os.fork() == 0:
+        if turn["leaves_process"] == "ignores SIGTERM":
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        for stream in (0, 1, 2):
+            os.dup2(os.open(os.devnull, os.O_RDWR), stream)
+        with open(marker + ".new", "w") as left:
+            left.write(str(os.getpid()))
+        os.replace(marker + ".new", marker)
+        time.sleep(60)
+        os._exit(0)
+    while not os.path.exists(marker):
+        time.sleep(0.02)
 stdout = turn.get("stdout", "")
 sys.stdout.write(stdout if isinstance(stdout, str) else json.dumps(stdout) + "\n")
 sys.stderr.write(turn.get("stderr", ""))
@@ -418,6 +434,25 @@ class Caller(unittest.TestCase):
             code = helper.main(["--root", str(self.root), "run", "--input", str(path)])
         self.assertEqual(code, 0)
         return json.loads(output.getvalue())
+
+    def writer_refusing(self, record):
+        """The helper's capture_writer, for writers that refuse the named record."""
+        helper = load_helper(self)
+        writer_for = helper.capture_writer
+
+        def refusing(root):
+            writer = writer_for(root)
+            write_json = writer.write_json
+
+            def write(path, value):
+                if Path(path).name == record:
+                    raise helper.StorageRefusal(f"synthetic refusal of {record}")
+                return write_json(path, value)
+
+            writer.write_json = write
+            return writer
+
+        return refusing
 
     def calls(self):
         if not self.calls_path.exists():
@@ -859,25 +894,10 @@ class ConsumerExamples(Caller):
         # and then the helper failed. The helper saw the worker start from the
         # program whose version the checks read, so the result keeps that
         # version although no record ties it.
-        helper = load_helper(self)
-        writer_for = helper.capture_writer
-
-        def refusing_the_worker_record(root):
-            writer = writer_for(root)
-            write_json = writer.write_json
-
-            def write(path, value):
-                if Path(path).name == "worker.json":
-                    raise helper.StorageRefusal("synthetic refusal of the worker record")
-                return write_json(path, value)
-
-            writer.write_json = write
-            return writer
-
         def failing(*arguments):
             raise RuntimeError("synthetic failure after the worker's start")
 
-        result = self.in_process(self.request(), capture_writer=refusing_the_worker_record,
+        result = self.in_process(self.request(), capture_writer=self.writer_refusing("worker.json"),
                                  parse_report=failing)
         self.assert_uncertain(result, "lost")
         self.assertEqual(result["reason"], "helper_failed")
@@ -2448,6 +2468,27 @@ class Controls(Caller):
         self.assertEqual(self.observations(request["message_id"]),
                          ["unknown", "refused", "not_delivered"])
 
+    def test_a_claim_record_that_cannot_be_written_starts_no_worker(self):
+        # A missing claim record is what lets a later read say that nothing was
+        # sent, so no worker starts before that record exists. Each start is
+        # seen when the helper asks for it, whatever the program does later.
+        starts, start = [], subprocess.Popen
+
+        def recorded(arguments, *rest, **options):
+            starts.append(arguments)
+            return start(arguments, *rest, **options)
+
+        request = self.request()
+        with mock.patch.object(subprocess, "Popen", recorded):
+            result = self.in_process(request, capture_writer=self.writer_refusing("claim.json"))
+        self.assertIn("models", [arguments[1] for arguments in starts])
+        self.assertEqual([arguments for arguments in starts
+                          if any(item.startswith("--print=") for item in arguments)], [])
+        self.assert_not_sent(result, "refused")
+        self.assertEqual(result["reason"], "worker_start_failed")
+        self.assertEqual(self.observations(request["message_id"]), ["refused", "not_delivered"])
+        self.assertEqual(self.show(request["operation_id"])["task_sent"], "no")
+
     def test_outcomes_outside_the_vocabulary_are_rejected(self):
         helper = load_helper(self)
         with self.assertRaises(ValueError):
@@ -2727,7 +2768,7 @@ class Interruption(Caller):
                 return
             time.sleep(0.05)
         os.kill(pid, signal.SIGKILL)
-        self.fail("the worker outlived the helper")
+        self.fail("the process outlived the helper")
 
     def test_interrupted_helper_stops_the_worker_and_records_lost(self):
         self.script(turn={"sleep": 30, "honor_print_timeout": False})
@@ -2870,6 +2911,19 @@ class Interruption(Caller):
                 self.assertEqual(result["worker_process"]["stopped_by"], stopped_by)
                 self.assert_gone(int(Path(str(self.calls_path) + ".pid").read_text()))
                 self.assertEqual(os.umask(0o022), 0o022)
+
+    def test_a_process_that_the_worker_leaves_in_its_group_is_stopped(self):
+        left = Path(str(self.calls_path) + ".left")
+        for term, remaining in (("obeys SIGTERM", "terminated"), ("ignores SIGTERM", "killed")):
+            with self.subTest(term=term):
+                left.unlink(missing_ok=True)
+                self.script(turn={"stdout": success("Done."), "leaves_process": term})
+                result = self.in_process(
+                    self.request(operation_id=term, message_id=term, attempt_id=term),
+                    TERMINATE_GRACE_SECONDS=1)
+                self.assert_gone(int(left.read_text()))
+                self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+                self.assertEqual(result["worker_process"]["remaining_processes"], remaining)
 
 
 class ProcedureBinding(unittest.TestCase):
