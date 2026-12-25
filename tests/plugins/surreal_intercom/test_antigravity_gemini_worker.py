@@ -2017,6 +2017,29 @@ class ConsumerExamples(Caller):
             with self.subTest(shown=shown):
                 self.assertIn(shown, activity["statement"])
 
+    def test_a_continuation_after_one_without_a_count_still_finds_no_new_turn(self):
+        # The operation that recorded no count cannot show that an answer is
+        # old, so the procedure names the latest one whose result has a count.
+        uncounted = success("Second answer.")
+        del uncounted["num_turns"]
+        results, previous = {}, {}
+        for operation, report in (("first", success("First answer.")), ("second", uncounted)):
+            self.script(turn={"stdout": report})
+            results[operation] = self.run_helper(self.request(
+                operation_id=operation, message_id=operation, attempt_id=operation, **previous))
+            self.assertEqual(results[operation]["outcome"], "completed")
+            previous = {"previous_operation_id": operation}
+        named = [operation for operation, result in results.items()
+                 if result["harness"]["num_turns"] is not None][-1]
+        self.assertEqual(named, "first")
+
+        self.script(turn={"stdout": success("First answer.")})
+        result = self.run_helper(self.request(
+            operation_id="third", message_id="third", attempt_id="third",
+            previous_operation_id=named))
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "no_worker_turn")
+
     def test_a_turn_made_by_another_run_is_named_and_left_out(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
         first_turn = [(read_file(skill), "DONE")]
@@ -2585,6 +2608,22 @@ class Controls(Caller):
         self.assert_uncertain(result, "lost")
         self.assertEqual(result["reason"], "conversation_changed")
         self.assertEqual(result["continuity"], "different")
+
+    def test_an_operation_answered_in_another_conversation_is_not_continued(self):
+        # That conversation was not started by this caller, so no task goes to it.
+        first = self.request()
+        self.run_helper(first)
+        self.script(turn={"stdout": success("Answer.", conversation=OTHER_CONVERSATION)})
+        elsewhere = self.run_helper(self.request(
+            operation_id="next", message_id="next", attempt_id="next-1",
+            previous_operation_id=first["operation_id"]))
+        self.assertEqual(elsewhere["continuity"], "different")
+        result = self.run_helper(self.request(
+            operation_id="after", message_id="after", attempt_id="after-1",
+            previous_operation_id="next"))
+        self.assertEqual((result["outcome"], result["reason"], result["task_sent"]),
+                         ("refused", "previous_conversation_unavailable", "no"))
+        self.assertEqual(len(self.turns()), 2)
 
     def test_a_log_naming_another_model_is_reported(self):
         log = [line.replace("(XHigh)", "(High)") for line in NEON_XHIGH_LOG]
@@ -3159,6 +3198,38 @@ class Interruption(Caller):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.1)
         self.assertEqual(len(self.turns()), 1)
+
+    def test_a_conversation_goes_on_after_a_killed_continuation(self):
+        self.script(turn={"stdout": success("Line 3: the date is wrong.")})
+        first = self.request()
+        self.run_helper(first)
+        self.script(turn={"sleep": 30, "honor_print_timeout": False})
+        Path(str(self.calls_path) + ".pid").unlink(missing_ok=True)
+        killed = self.request(operation_id="killed", message_id="killed", attempt_id="killed",
+                              previous_operation_id=first["operation_id"])
+        helper = self.start_helper(killed)
+        worker = self.wait_for_turn()
+        self.wait_for_worker_record("killed")
+        helper.kill()
+        helper.communicate(timeout=10)
+        os.kill(worker, signal.SIGKILL)
+        deadline = time.monotonic() + 10
+        while (shown := self.show("killed"))["worker_process"]["running"] is not False:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.1)
+
+        # The killed operation retained no conversation; the earlier one did.
+        self.assert_uncertain(shown, "lost")
+        self.assertIsNone(shown["conversation_id"])
+        self.script(turn={"stdout": success("The correct date is 1969.", num_turns=3)})
+        for previous, outcome in (("killed", "refused"), (first["operation_id"], "completed")):
+            with self.subTest(previous=previous):
+                result = self.run_helper(self.request(
+                    operation_id=f"after-{previous}", message_id=f"after-{previous}",
+                    attempt_id=f"after-{previous}", previous_operation_id=previous))
+                self.assertEqual(result["outcome"], outcome)
+        self.assertEqual(result["conversation_id"], NEW_CONVERSATION)
+        self.assertEqual(len(self.turns()), 3)
 
     def test_a_killed_helpers_result_names_no_version_the_records_do_not_tie_to_the_run(self):
         # An update replaces agy between the checks and the start, so the
@@ -3765,7 +3836,13 @@ class ProcedureBinding(unittest.TestCase):
         for required in (
             "(native-codex-mailbox.md#capture-claim-and-observe)",
             "choose another model with the operator, or from those `agy models` lists",
-            "name the conversation's latest operation that has a final result",
+            "name the conversation's latest operation whose final result records a turn count, "
+            "or, when none does, its latest operation that has a final result",
+            "start one only when no worker of that conversation can still be running",
+            "After a helper was killed, `show` says so when `worker_process.running` is `false`; "
+            "that operation has no final result, so name an earlier one by the same rule",
+            "a killed continuation leaves no `conversation_id`, and the conversation goes on "
+            "from an earlier operation",
             "In that shorter result, `mailbox` carries only `claimed`",
             "`output_truncated`",
             "`log_complete`, which is `true` when the whole log was read",

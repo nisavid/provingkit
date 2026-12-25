@@ -275,7 +275,8 @@ left no such folder.
 | `refused` | This command sent nothing. `reason` says why it was refused, and `task_sent` says what the operation's records establish. | no, or `null` when no record establishes it | If `task_sent` is `null`, this command sent nothing and read no record that settles the operation: if this `operation_id` was used before, do not start a new operation for the same task; correct the capture root or the request, and read the operation with `show`. When `reason` is `operation_conflict`, this `operation_id` already holds a different request: read that operation with `show` and reconcile it. When `reason` is `attempt_not_claimed`, the mailbox already holds an attempt for this message: reconcile that attempt instead of sending under fresh identities. Otherwise, if `task_sent` is `no`, correct the request and start a new operation. |
 
 The helper can continue a conversation when the result has a `conversation_id`
-and its `continuity` is not `different`; see
+and its `continuity` is not `different`; a killed continuation leaves no
+`conversation_id`, and the conversation goes on from an earlier operation. See
 [Continue A Conversation](#continue-a-conversation).
 
 The core result comes from the CLI's documented result output: `response`, the
@@ -465,8 +466,9 @@ the repository root. When both the earlier result and this run's result record
 a turn count, the continuation completes only when Antigravity reports more
 turns in the conversation than the earlier result recorded; otherwise no new
 turn is shown, and the outcome is `lost`. The count is compared with the named
-operation's result, so name the conversation's latest operation that has a
-final result. When either result records no count, the counts are not
+operation's result, so name the conversation's latest operation whose final
+result records a turn count, or, when none does, its latest operation that has
+a final result. When either result records no count, the counts are not
 compared, and the outcome follows the status that this run's CLI reports. When
 this run's result records a count, a turn that another run, such as a killed
 one, made after that operation counts as new only when the transcript cannot
@@ -474,8 +476,10 @@ show when its last turn opened; when the transcript shows that turn opening
 before this run's worker started, the outcome is `lost` with reason
 `no_worker_turn`. Without this run's count, the helper reads no transcript, so
 this check does not apply. Run the continuations of one
-conversation one at a time: start one only after the conversation's latest
-operation has a final result and no worker of it may still be running. The
+conversation one at a time: start one only when no worker of that conversation
+can still be running. After a helper was killed, `show` says so when
+`worker_process.running` is `false`; that operation has no final result, so name
+an earlier one by the same rule. The
 helper takes no lock for this, and two runs in one conversation at once are not
 told apart by their outcomes.
 If Antigravity answers in a different conversation, the outcome is `lost`, with
