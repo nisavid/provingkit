@@ -354,6 +354,15 @@ def load_helper(case):
     return importlib.import_module("antigravity_gemini_worker")
 
 
+def files_read(steps):
+    """The paths of a transcript's read_file calls, where they can be read."""
+    for step in steps:
+        for call in (step.get("tool_calls") or []) if isinstance(step, dict) else []:
+            with contextlib.suppress(KeyError, TypeError, ValueError, RecursionError):
+                if call["name"] == "read_file":
+                    yield Path(json.loads(call["args"]["Path"]))
+
+
 class Caller(unittest.TestCase):
     """A caller with a private capture root, a mailbox, and a workspace."""
 
@@ -398,6 +407,12 @@ class Caller(unittest.TestCase):
         if version_after_replace is not None:
             scenario["version_after_replace"] = version_after_replace
         self.scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
+        # A file that the worker read is there when the helper reports it.
+        steps = turn.get("transcript")
+        for path in files_read(steps if isinstance(steps, list) else []):
+            if path.is_relative_to(self.base):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
 
     def request(self, **changes):
         value = reference_request()
@@ -1693,6 +1708,152 @@ class ConsumerExamples(Caller):
             {"found_in": "added folder 1", "path": "withheld"},
             {"found_in": "added folder 2", "path": "notes/SKILL.md"}])
 
+    def changing_after_the_run(self, change):
+        """The helper's supervise, for a worker that changed the filesystem in its turn."""
+        supervise = load_helper(self).supervise
+
+        def supervised(*arguments):
+            ended = supervise(*arguments)
+            change()
+            return ended
+
+        return supervised
+
+    def linked(self, name, target):
+        """A link in the test's folder, which leads to target."""
+        link = self.base / name
+        link.symlink_to(target)
+        return link
+
+    def test_a_folder_named_through_a_link_places_a_read_by_either_path(self):
+        repository, added = self.base / "repository", self.base / "added"
+        workspace, shared = repository / "work", self.base / "shared"
+        for folder in (repository / ".git", workspace / ".agents/skills", added, shared):
+            folder.mkdir(parents=True)
+        # A skill folder that is itself a link is recorded by its path in the workspace.
+        (workspace / ".agents/skills/shared-style").symlink_to(shared)
+        named, home = self.linked("named", workspace), self.linked("home-link", self.home)
+        self.env["HOME"] = str(home)
+        skill = ".agents/skills/{}/SKILL.md".format
+        reads = [workspace / skill("by-real-path"), named / skill("by-named-path"),
+                 workspace / skill("by-named-path"), workspace / skill("shared-style"),
+                 repository / skill("team-style"), added / skill("added-style"),
+                 self.home / ".gemini/skills/house-style/SKILL.md", workspace / "docs/SKILL.md"]
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(path), "DONE") for path in reads])})
+        for case, folder in (("link", str(named)), ("two leading slashes", f"/{workspace}")):
+            with self.subTest(case):
+                result = self.run_helper(self.request(
+                    operation_id=case, message_id=case, attempt_id=case, workspace=folder,
+                    additional_directories=[str(self.linked(f"added-{len(case)}", added))]))
+                self.assert_completed(result, response="No factual errors found.",
+                                      conversation_id=NEW_CONVERSATION)
+                activity = result["worker_activity"]
+                placed = [(entry["skill"], entry["found_in"], entry["path"])
+                          for entry in activity["loaded_skills"]]
+                expected = [
+                    ("by-real-path", "workspace", skill("by-real-path")),
+                    # One skill, read once by each of its paths.
+                    ("by-named-path", "workspace", skill("by-named-path")),
+                    ("shared-style", "workspace", skill("shared-style")),
+                    ("team-style", "workspace repository", skill("team-style")),
+                    ("added-style", "added folder 1", skill("added-style")),
+                    ("house-style", "global skills", "skills/house-style/SKILL.md")]
+                self.assertEqual(placed, expected)
+                self.assertIn({"found_in": "workspace", "path": "docs/SKILL.md"},
+                              activity["other_skill_files"])
+
+    def test_a_home_folder_reached_through_a_link_is_withheld(self):
+        homes = self.base / "homes"
+        own, other = homes / "acct-name", self.base / "people/other"
+        for folder in (own, other):
+            folder.mkdir(parents=True)
+        (self.workspace / "shared").symlink_to(other)
+        accounts = types.SimpleNamespace(
+            getpwuid=lambda uid: types.SimpleNamespace(pw_dir=str(self.home)),
+            getpwall=lambda: [types.SimpleNamespace(
+                pw_dir=str(self.linked("other-link", other)))])
+        for case, home, workspace, read in (
+                ("the workspace leads to a folder that holds the home folder", own,
+                 self.linked("homes-link", homes), "acct-name/notes/SKILL.md"),
+                ("the home folder is named through a link", self.linked("own-link", own),
+                 homes, "acct-name/notes/SKILL.md"),
+                ("the file lies in another account's home folder", own,
+                 self.workspace, "shared/notes/SKILL.md")):
+            with self.subTest(case):
+                (self.base / "other-link").unlink(missing_ok=True)
+                self.env["HOME"] = str(home)
+                self.script(turn={"stdout": success("No factual errors found."),
+                                  "transcript": transcript([(read_file(workspace / read), "DONE")])})
+                result = self.in_process(self.request(
+                    operation_id=case, message_id=case, attempt_id=case,
+                    workspace=str(workspace)), pwd=accounts)
+                activity = result["worker_activity"]
+                self.assertEqual(activity["other_skill_files"],
+                                 [{"found_in": "workspace", "path": "withheld"}])
+                self.assertNotIn("notes", activity["statement"])
+
+    def test_what_the_worker_changes_does_not_change_where_a_read_is_placed(self):
+        repository, elsewhere = self.base / "repository", self.base / "elsewhere"
+        workspace = repository / "work"
+        for folder in (repository / ".git", workspace, elsewhere):
+            folder.mkdir(parents=True)
+        named = self.linked("named", workspace)
+
+        def change():
+            (workspace / ".git").mkdir()
+            named.unlink()
+            named.symlink_to(elsewhere)
+
+        reads = [workspace / ".agents/skills/work-style/SKILL.md",
+                 repository / ".agents/skills/team-style/SKILL.md"]
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(path), "DONE") for path in reads])})
+        result = self.in_process(self.request(workspace=str(named)),
+                                 supervise=self.changing_after_the_run(change))
+        self.assertEqual([(entry["skill"], entry["found_in"], entry["path"])
+                          for entry in result["worker_activity"]["loaded_skills"]],
+                         [("work-style", "workspace", ".agents/skills/work-style/SKILL.md"),
+                          ("team-style", "workspace repository",
+                           ".agents/skills/team-style/SKILL.md")])
+
+    def test_what_the_worker_changes_shows_no_name_that_is_withheld(self):
+        homes, plain, other = self.base / "homes", self.base / "plain", self.base / "people/other"
+        for folder in (homes / "acct-name/notes", plain / "acct-name/notes", other):
+            folder.mkdir(parents=True)
+        # The file is there whichever folder the link leads to.
+        for folder in (homes, plain):
+            (folder / "acct-name/notes/SKILL.md").touch()
+        self.env["HOME"] = str(homes / "acct-name")
+        accounts = types.SimpleNamespace(
+            getpwuid=lambda uid: types.SimpleNamespace(pw_dir=self.env["HOME"]),
+            getpwall=lambda: [types.SimpleNamespace(pw_dir=str(other))])
+        for number, (before, after) in enumerate((
+                # The workspace led to the folder that holds the home folder,
+                # or came to lead there, or a link in it led to another
+                # account's home folder and was removed.
+                (homes, plain), (plain, homes), (other, None))):
+            with self.subTest(before=before.name, after=after and after.name):
+                link = (self.linked(f"named-{number}", before) if after
+                        else self.linked("workspace/acct-name", before))
+                workspace = link if after else self.workspace
+
+                def change():
+                    link.unlink()
+                    if after:
+                        link.symlink_to(after)
+
+                self.script(turn={
+                    "stdout": success("No factual errors found."),
+                    "transcript": transcript([
+                        (read_file(workspace / "acct-name/notes/SKILL.md"), "DONE")])})
+                result = self.in_process(
+                    self.request(operation_id=f"change-{number}", message_id=f"change-{number}",
+                                 attempt_id=f"change-{number}", workspace=str(workspace)),
+                    supervise=self.changing_after_the_run(change), pwd=accounts)
+                self.assertEqual(result["worker_activity"]["other_skill_files"],
+                                 [{"found_in": "workspace", "path": "withheld"}])
+
     def test_a_relative_read_that_ended_in_an_error_leaves_the_report(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
         self.script(turn={"stdout": success("No factual errors found."),
@@ -2483,6 +2644,24 @@ class Controls(Caller):
         self.assertEqual(result["reason"], "helper_interrupted")
         self.assertEqual(self.observations(request["message_id"]),
                          ["unknown", "refused", "not_delivered"])
+
+    def test_a_named_folder_that_is_gone_at_the_start_starts_no_worker(self):
+        # It was there when the request was checked, and the checks of the CLI
+        # took their time.
+        added, preflight = self.base / "added", load_helper(self).preflight
+        added.mkdir()
+
+        def then_gone(*arguments):
+            checked = preflight(*arguments)
+            added.rmdir()
+            return checked
+
+        request = self.request(additional_directories=[str(added)])
+        result = self.in_process(request, preflight=then_gone)
+        self.assert_not_sent(result, "refused")
+        self.assertEqual(result["reason"], "worker_start_failed")
+        self.assertEqual(self.turns(), [])
+        self.assertEqual(self.observations(request["message_id"])[-1], "not_delivered")
 
     def test_a_claim_record_that_cannot_be_written_starts_no_worker(self):
         # A missing claim record is what lets a later read say that nothing was
@@ -3327,6 +3506,8 @@ class ProcedureBinding(unittest.TestCase):
             "one at a time", "takes no lock",
             "is the string `withheld`", "the run's own included",
             "lies in another account's home folder", "the system's user database lists",
+            "by its path as given and by the path that its links lead to",
+            "or can no longer be found after the run",
             "`created_at`",
             "and the turn just before the last shows that it opened before this run's "
             "worker started",

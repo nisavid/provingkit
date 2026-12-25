@@ -375,10 +375,14 @@ and `path`, the file's path relative to that folder. `found_in` is `workspace`
 for the working folder; `added folder N` for the Nth directory in this
 request's `additional_directories`; `workspace repository` or
 `added folder N repository` for the repository root of that folder, when the
-skill lies in a parent of it; and `global skills` for `~/.gemini`.
+skill lies in a parent of it; and `global skills` for `~/.gemini`. Each folder
+that the request names, and each home folder, is matched by its path as given
+and by the path that its links lead to, both read before the worker starts; a
+file is placed by the path that the CLI recorded.
 `path` is the string `withheld` when that folder is `/` or holds a home
 folder, the run's own included, or when the file lies in another account's
-home folder; the entry then keeps only the folder's role, the skill's name, and
+home folder or can no longer be found after the run; the entry then keeps only
+the folder's role, the skill's name, and
 the plugin's. A home folder is the run's own, from `HOME`, or one that the
 system's user database lists for an account; a listed `/` is not counted,
 since it would hold every path. A place is never kept as an absolute path, so

@@ -206,23 +206,26 @@ def customization_folders(named):
     return found
 
 
-def skill_location(path, folders, home):
+def skill_location(path, folders, homes):
     """(role, root, plugin, name) for a SKILL.md in a folder where the CLI looks
     for skills, or None. path is absolute and normalized, folders comes from
-    customization_folders, and root is the folder that the role names."""
+    customization_folders, homes are the paths of the run's home folder, and
+    root is the folder that the role names."""
     if os.path.basename(path) != SKILL_FILE:
         return None
     skill = os.path.dirname(path)
     name, skills = os.path.basename(skill), os.path.dirname(skill)
-    global_root = os.path.join(home, GLOBAL_ROOT)
-    if any(skills == os.path.join(global_root, *parts) for parts in CLI_SKILL_FOLDERS):
-        return GLOBAL_SKILLS, global_root, None, name
+    global_roots = [os.path.join(home, GLOBAL_ROOT) for home in homes]
+    for global_root in global_roots:
+        if any(skills == os.path.join(global_root, *parts) for parts in CLI_SKILL_FOLDERS):
+            return GLOBAL_SKILLS, global_root, None, name
     if os.path.basename(skills) != SKILLS_FOLDER:
         return None
 
     def placed(root):
-        if root == os.path.join(global_root, *PERSONAL_ROOT):
-            return GLOBAL_SKILLS, global_root
+        for global_root in global_roots:
+            if root == os.path.join(global_root, *PERSONAL_ROOT):
+                return GLOBAL_SKILLS, global_root
         owner = os.path.dirname(root)
         if os.path.basename(root) == WORKSPACE_ROOT and owner in folders:
             return folders[owner]
@@ -1309,15 +1312,31 @@ def within(path, folder):
     return os.path.commonpath([path, folder]) == folder
 
 
+def plain(path):
+    """An absolute path normalized by its name alone, with one leading slash."""
+    return os.sep + os.path.normpath(path).lstrip(os.sep)
+
+
+def both_paths(path, strict=False):
+    """An absolute path as given and with its links followed; none for a relative one.
+
+    strict raises OSError when its links cannot be followed to something there.
+    """
+    if not os.path.isabs(path):
+        return ()
+    return tuple(dict.fromkeys((plain(path), os.path.realpath(path, strict=strict))))
+
+
 def home_folders():
-    """The run's own home folders and every other account's, as two sets.
+    """The run's own home folders and every other account's, as two sets, each
+    folder by both of its paths.
 
     A home folder is the run's HOME or one that the system's user database
     lists for an account; the run's own are HOME and its own account's. A
     listed "/" is left out, since it would hold every path.
     """
     def folders(paths):
-        return {os.path.normpath(path) for path in paths if os.path.isabs(path)}
+        return {form for path in paths for form in both_paths(path)}
 
     try:
         account = [pwd.getpwuid(os.getuid()).pw_dir]
@@ -1325,6 +1344,44 @@ def home_folders():
         account = []
     own = folders([os.path.expanduser("~"), *account])
     return own, folders(entry.pw_dir for entry in pwd.getpwall()) - own - {os.sep}
+
+
+class Folders:
+    """The folders that place this turn's reads, and the home folders, each by
+    both of its paths, since the CLI may record either.
+
+    They are read before the worker starts, which can change what a link leads
+    to and where a repository begins.
+    """
+
+    def __init__(self, request):
+        """Raises OSError when a folder that the request names is not there."""
+        self.named = [(role, form) for role, folder in (
+            (WORKSPACE_ROLE, request["workspace"]),
+            *((ADDED_ROLE.format(number=number), folder) for number, folder
+              in enumerate(request.get("additional_directories", []), 1)))
+            for form in both_paths(folder, strict=True)]
+        self.skill_roots = customization_folders(self.named)
+        self.home = both_paths(os.path.expanduser("~"))
+        self.own_homes, self.other_homes = home_folders()
+        self.closed = {root for _, root in self.skill_roots.values() if self.holds_a_home(root)}
+
+    def holds_a_home(self, root):
+        """Whether a folder is "/" or holds a home folder, by either of its paths."""
+        return any(form == os.sep or any(home != form and within(home, form)
+                                         for home in self.own_homes | self.other_homes)
+                   for form in both_paths(root))
+
+    def withhold(self, path, root):
+        """Whether a file's path from root is withheld: root is "/" or holds a
+        home folder, before the run or now, or the file lies in another
+        account's home folder, or can no longer be found to tell."""
+        try:
+            forms = both_paths(path, strict=True)
+        except (OSError, ValueError):
+            return True
+        return (root in self.closed or self.holds_a_home(root)
+                or any(within(form, home) for form in forms for home in self.other_homes))
 
 
 class Withholding:
@@ -1342,13 +1399,10 @@ class Withholding:
         """value with each token that holds an email address withheld."""
         return ACCOUNT_SHAPE.sub(lambda match: self.whole(match.group(0)), value)
 
-    def path(self, path, root, homes):
+    def path(self, path, root, folders):
         """A path in root as relative to it, with each name that holds an email
-        address withheld; or WITHHELD_PATH when root is "/" or holds a home
-        folder, or the path lies in another account's home folder."""
-        own, others = homes
-        if (root == os.sep or any(home != root and within(home, root) for home in own | others)
-                or any(within(path, home) for home in others)):
+        address withheld; or WITHHELD_PATH where folders withholds it."""
+        if folders.withhold(path, root):
             return WITHHELD_PATH
         return "/".join(self(part) for part in os.path.relpath(path, root).split(os.sep))
 
@@ -1379,11 +1433,12 @@ PLACEMENT_STATEMENTS = {
 }
 
 
-def read_activity(app_data, result, request, previous_turns=None, unread=None):
+def read_activity(app_data, result, folders, previous_turns=None, unread=None):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
     Returns (worker_activity, placement), where placement is turn_placement's
-    answer for a transcript of the observed form, or None. unread says why
+    answer for a transcript of the observed form, or None. folders is this
+    run's Folders, made before its worker started. unread says why
     this run's log was not read, or is None when it was. The activity is
     unknown, never none, when this run's report names no conversation, no turn,
     or no turn count, the CLI answered in a different conversation or its count
@@ -1450,30 +1505,27 @@ def read_activity(app_data, result, request, previous_turns=None, unread=None):
                                 f"{SKILL_READ[0]} of a {SKILL_FILE} by a path that is not "
                                 "absolute, so this helper cannot tell which folder it came "
                                 f"from, and this result {CANNOT_SHOW}."), placement
-    named = [(role, os.path.normpath(folder)) for role, folder in (
-        (WORKSPACE_ROLE, request["workspace"]),
-        *((ADDED_ROLE.format(number=number), folder) for number, folder
-          in enumerate(request.get("additional_directories", []), 1)))]
-    places = customization_folders(named)
-    home = os.path.normpath(os.path.expanduser("~"))
     found_skills, found_others, seen = [], [], set()
-    # One entry per file read, so two skills of one name stay two entries.
-    for path in map(os.path.normpath, paths):
-        if path in seen:
+    for path in map(plain, paths):
+        location = skill_location(path, folders.skill_roots, folders.home)
+        role, root = location[:2] if location else next(
+            ((role, folder) for role, folder in folders.named if within(path, folder)),
+            (None, None))
+        # One entry for each place read, by whichever of its paths, so two
+        # skills of one name stay two entries.
+        place = (role, os.path.relpath(path, root) if root else path)
+        if place in seen:
             continue
-        seen.add(path)
-        location = skill_location(path, places, home)
+        seen.add(place)
         if location is None:
-            found_others.append(next(((role, path, folder) for role, folder in named
-                                      if within(path, folder)), (None, path, None)))
+            found_others.append((role, path, root))
         else:
             found_skills.append((path, *location))
-    homes = home_folders() if found_skills or found_others else None
     # Built in the result's order, so withheld values are numbered as they appear.
     skills = [{"skill": hide(name), "plugin": plugin and hide(plugin), "found_in": role,
-               "path": hide.path(path, root, homes)}
+               "path": hide.path(path, root, folders)}
               for path, role, root, plugin, name in found_skills]
-    others = [{"found_in": role, "path": root and hide.path(path, root, homes)}
+    others = [{"found_in": role, "path": root and hide.path(path, root, folders)}
               for role, path, root in found_others]
     calls = [{"server": hide(server), "tool": hide(tool), "ended": ENDED[status]}
              for server, tool, status in found_calls]
@@ -1713,6 +1765,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
                 log_directory = Path(tempfile.mkdtemp(prefix="antigravity-worker-"))
                 log_path = log_directory / "agy.log"
             arguments = turn_arguments(agy, request, log_path, conversation)
+            folders = Folders(request)
             check_interrupt(state)
             # The operation directory and its request record, made under the
             # operation's lock, keep any later invocation from starting this
@@ -1791,7 +1844,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
             else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
         result["worker_activity"], placement = read_activity(
-            app_data, result, request, previous[1] if previous else None, unread)
+            app_data, result, folders, previous[1] if previous else None, unread)
         # A turn that the transcript shows opening before this worker started
         # is not this run's, whatever the count says.
         if outcome == "completed" and placement == "before":
