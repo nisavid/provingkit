@@ -1285,19 +1285,25 @@ def activity_statement(skills, others, calls, turns, earlier, finished):
 
     earlier is the earlier operation's turn count, or None, and finished is
     finished_turn's answer. It is written only for a last turn that opened
-    after this run's worker started.
+    after this run's worker started. Each name and path that a worker or a
+    repository chose is quoted, so that none can read as the helper's words.
     """
+    def place(path):
+        return path if path == WITHHELD_PATH else json.dumps(path)
+
     read, call = SKILL_READ[0], CONNECTOR_CALL[0]
     opening = (f"In this operation's turn, turn {turns} of the conversation, the CLI's "
                "conversation transcript shows")
-    shown = [entry["skill"] + (f" from plugin {entry['plugin']}" if entry["plugin"] else "")
-             + f" ({entry['found_in']}: {entry['path']})" for entry in skills]
+    shown = [json.dumps(entry["skill"])
+             + (f" from plugin {json.dumps(entry['plugin'])}" if entry["plugin"] else "")
+             + f" ({entry['found_in']}: {place(entry['path'])})" for entry in skills]
     sentences = [f"{opening} the worker completing {read} reads of the {SKILL_FILE} of these "
                  "skills: " + ", ".join(shown) + "." if shown
                  else f"{opening} no completed {read} of a {SKILL_FILE} in the skill folders "
                       "that this helper recognizes for this request's folders."]
     if others:
-        kept = [f"{entry['path']} ({entry['found_in']})" for entry in others if entry["path"]]
+        kept = [f"{place(entry['path'])} ({entry['found_in']})"
+                for entry in others if entry["path"]]
         if outside := len(others) - len(kept):
             kept.append(f"{plural(outside, 'file')} outside the working and added folders that "
                         "this request names")
@@ -1306,7 +1312,8 @@ def activity_statement(skills, others, calls, turns, earlier, finished):
                          + ", ".join(kept) + ".")
     if calls:
         sentences.append(f"It shows these {call} calls: " + ", ".join(
-            f"{entry['server']}/{entry['tool']} ({CALL_ENDINGS[entry['ended']]})"
+            f"{json.dumps(entry['server'])}/{json.dumps(entry['tool'])} "
+            f"({CALL_ENDINGS[entry['ended']]})"
             for entry in calls) + ".")
     else:
         sentences.append(f"It shows no {call} call.")
