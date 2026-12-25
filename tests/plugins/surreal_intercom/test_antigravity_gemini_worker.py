@@ -72,7 +72,16 @@ NEON_XHIGH_LOG = [
     'model override to backend: label="Gemini 4 Neon (XHigh)"',
 ]
 ACCOUNT = "someone@example.invalid"
-ACCOUNT_LINE = f"I1210 15:42:01.471042 1 printmode.go:442] Print mode: authenticated as {ACCOUNT}"
+# The line that names the account, and one of each kind that the helper reads,
+# as if the account stood in a place where no run has shown it.
+ACCOUNT_LINES = [
+    f"I1210 15:42:01.471042 1 printmode.go:442] Print mode: authenticated as {ACCOUNT}",
+    f'I1210 15:42:01.5 1 printmode.go:209] Print mode: starting (promptLength=70, '
+    f'model="gemini-4-neon-xhigh", conversationID="{ACCOUNT}")',
+    f"I1210 15:42:01.6 1 printmode.go:966] Print mode: applying agent mode {ACCOUNT}",
+    f'I1210 15:42:01.7 1 model_config_manager.go:379] Propagating selected model override to '
+    f'backend: label="{ACCOUNT}"',
+]
 # Conversation transcripts in the shapes observed with agy 1.5.28: one step per
 # line, each turn opening with a USER_INPUT step, tool calls in a
 # PLANNER_RESPONSE step followed by one GENERIC step for each call, which holds
@@ -1380,9 +1389,10 @@ class ConsumerExamples(Caller):
         skill = added / ".agents/skills/release-notes-check/SKILL.md"
         workspace_skill = self.workspace / ".agents/skills/style-guide/SKILL.md"
         own_skill = self.home / ".gemini/antigravity-cli/skills/house-style/SKILL.md"
+        account_skill = self.workspace / f".agents/skills/{ACCOUNT}/SKILL.md"
         self.script(turn={
             "stdout": success("Line 3: the date is wrong."),
-            "log": NEON_XHIGH_LOG + [ACCOUNT_LINE],
+            "log": NEON_XHIGH_LOG + ACCOUNT_LINES,
             "transcript": transcript([
                 (read_file(skill), "DONE"),
                 (read_file(self.workspace / "draft-outline.txt"), "DONE"),
@@ -1390,10 +1400,11 @@ class ConsumerExamples(Caller):
                 (read_file(added / ".agents/skills/missing/SKILL.md"), "ERROR"),
                 (read_file(own_skill), "DONE"),
                 (read_file(skill), "DONE"),
+                (read_file(account_skill), "DONE"),
                 (run_command("ls -la"), "DONE"),
                 (mcp_call("docs_docs", "search"), "DONE"),
                 (mcp_call("context7_context7", "resolve-library-id"), "ERROR"),
-                (mcp_call(f"mail_{ACCOUNT}", "read"), "DONE"),
+                (mcp_call(f"mail_{ACCOUNT}", f"read_{ACCOUNT}"), "DONE"),
             ])})
         request = self.request(additional_directories=[str(added)])
         result = self.run_helper(request)
@@ -1411,6 +1422,9 @@ class ConsumerExamples(Caller):
                  "path": ".agents/skills/style-guide/SKILL.md"},
                 {"skill": "house-style", "plugin": None, "found_in": "global skills",
                  "path": "antigravity-cli/skills/house-style/SKILL.md"},
+                # A name holding an email address is withheld, not dropped.
+                {"skill": "<withheld 1>", "plugin": None, "found_in": "workspace",
+                 "path": ".agents/skills/<withheld 1>/SKILL.md"},
             ],
             "other_skill_files": [],
             "connector_tool_calls": [
@@ -1418,8 +1432,7 @@ class ConsumerExamples(Caller):
                 # A call that ended in an error may still have reached the
                 # server: it was refused or failed, and no success was seen.
                 {"server": "context7_context7", "tool": "resolve-library-id", "ended": "error"},
-                # A name holding an email address is withheld, not dropped.
-                {"server": "<withheld 1>", "tool": "read", "ended": "done"},
+                {"server": "<withheld 2>", "tool": "<withheld 3>", "ended": "done"},
             ],
             "statement": (
                 "In this operation's turn, turn 1 of the conversation, the CLI's conversation "
@@ -1427,11 +1440,13 @@ class ConsumerExamples(Caller):
                 'these skills: "release-notes-check" (added folder 1: '
                 '".agents/skills/release-notes-check/SKILL.md"), "style-guide" (workspace: '
                 '".agents/skills/style-guide/SKILL.md"), "house-style" (global skills: '
-                '"antigravity-cli/skills/house-style/SKILL.md"). It shows these call_mcp_tool '
+                '"antigravity-cli/skills/house-style/SKILL.md"), "<withheld 1>" (workspace: '
+                '".agents/skills/<withheld 1>/SKILL.md"). It shows these call_mcp_tool '
                 'calls: "docs_docs"/"search" (marked done, as an observed call that ran ended), '
                 '"context7_context7"/"resolve-library-id" (refused or '
                 "failed, with no success seen; it may still have reached the server), "
-                '"<withheld 1>"/"read" (marked done, as an observed call that ran ended). The '
+                '"<withheld 2>"/"<withheld 3>" (marked done, as an observed call that ran '
+                "ended). The "
                 "report covers only this turn, so an earlier turn, "
                 "including one that another run made or that was stopped, is not in it. It "
                 "covers only read_file reads of a SKILL.md and call_mcp_tool calls, not shell "
@@ -1439,8 +1454,13 @@ class ConsumerExamples(Caller):
         })
         self.assertNotIn("not made", json.dumps(result))
         self.assertNotIn(str(self.base), json.dumps(result["worker_activity"]))
+        # What the log says of the mode and the model stands without the lines
+        # that name the account.
+        self.assertEqual(result["permission_mode"]["observed"], "plan")
+        self.assertEqual(result["model_observed"]["labels"], ["Gemini 4 Neon (XHigh)"])
         # Neither the signed-in account nor any of the transcript's text is kept
         # or reported, and the log is read without keeping the account either.
+        self.assertEqual(list((self.base / "tmp").glob("antigravity-worker-*")), [])
         directory = self.records(request["operation_id"])
         retained = "".join(path.read_text(encoding="utf-8", errors="replace")
                            for path in directory.iterdir() if path.is_file())
@@ -2349,6 +2369,13 @@ class ConsumerExamples(Caller):
         running[2]["status"] = "RUNNING"
         untyped = [dict(step) for step in steps]
         del untyped[1]["type"]
+        unnamed = [dict(step) for step in transcript([(mcp_call("docs_docs", "search"), "DONE")])]
+        unnamed[1]["tool_calls"] = [{"name": "call_mcp_tool",
+                                     "args": {"ServerName": "docs_docs", "ToolName": "search"}}]
+        # A call and its result are gone, or the call alone.
+        gap = transcript([(mcp_call("docs_docs", "search"), "DONE"), (read_file(skill), "DONE")])
+        del gap[1:3]
+        uncalled = numbered([step for n, step in enumerate(steps) if n != 1])
         # A line that cannot be read may hide a turn's opening step, so the
         # turns found no longer match the CLI's count.
         hidden = numbered(["{not json", *steps[1:], *steps])
@@ -2370,6 +2397,9 @@ class ConsumerExamples(Caller):
              {"transcript": transcript([(read_file(skill), "DONE"),
                                         (read_file("notes/SKILL.md"), "DONE")])},
              "a completed read_file of a SKILL.md by a path that is not absolute"),
+            ("a connector name that is not JSON text", {"transcript": unnamed}, unfamiliar),
+            ("a gap in the steps", {"transcript": gap}, unfamiliar),
+            ("a result step with no call", {"transcript": uncalled}, unfamiliar),
             ("a call with no result step", {"transcript": unfinished}, unfamiliar),
             # The CLI reported a finished turn, so its answer should follow the
             # last call's result; without it, later steps may be missing.
