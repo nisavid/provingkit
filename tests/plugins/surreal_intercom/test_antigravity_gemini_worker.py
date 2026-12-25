@@ -1811,6 +1811,28 @@ class ConsumerExamples(Caller):
                 self.assertIn({"found_in": "workspace", "path": "docs/SKILL.md"},
                               activity["other_skill_files"])
 
+    def test_same_name_skills_of_two_repositories_joined_by_a_link_are_two_entries(self):
+        # The workspace is a link in one repository to a folder of another, so
+        # each of its two paths lies in a repository of its own.
+        first, second = self.base / "first", self.base / "second"
+        for folder in (first / ".git", second / ".git", second / "work"):
+            folder.mkdir(parents=True)
+        workspace = self.linked("first/linked", second / "work")
+        skill = ".agents/skills/team-style/SKILL.md"
+        self.script(turn={"stdout": success("No factual errors found."),
+                          "transcript": transcript([(read_file(first / skill), "DONE"),
+                                                    (read_file(second / skill), "DONE"),
+                                                    (read_file(first / skill), "DONE")])})
+        result = self.run_helper(self.request(workspace=str(workspace)))
+
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        # The two entries read alike, but neither skill is missing, and the one
+        # that was read twice is one entry.
+        entry = {"skill": "team-style", "plugin": None, "found_in": "workspace repository",
+                 "path": skill}
+        self.assertEqual(result["worker_activity"]["loaded_skills"], [entry, entry])
+
     def test_a_home_folder_reached_through_a_link_is_withheld(self):
         homes = self.base / "homes"
         own, other = homes / "acct-name", self.base / "people/other"

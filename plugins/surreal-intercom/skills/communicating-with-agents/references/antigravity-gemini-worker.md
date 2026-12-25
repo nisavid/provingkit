@@ -391,11 +391,13 @@ home folder or can no longer be found after the run; the entry then keeps only
 the folder's role, the skill's name, and the plugin's. A home folder is the
 run's own, from `HOME`, or one that the
 system's user database lists for an account; a listed `/` is not counted,
-since it would hold every path. A place is never kept as an absolute path, so
-two skills of one name differ in `found_in`, `path`, or `plugin`, except where
-their paths are withheld. Antigravity names a plugin's skill
-`<plugin>:<skill>`, and the plugin's name may differ from its folder's. A
-skill that Antigravity only listed is not a loaded skill.
+since it would hold every path. A place is never kept as an absolute path. Two
+skills of one name are two entries, which differ in `found_in`, `path`, or
+`plugin`, but can read alike where their paths are withheld, or where a link
+leads to a named folder from another repository and each repository holds one.
+Antigravity names a plugin's skill `<plugin>:<skill>`, and the plugin's name
+may differ from its folder's. A skill that Antigravity only listed is not a
+loaded skill.
 
 `worker_activity.other_skill_files` lists each other file named `SKILL.md`
 that the worker read to completion by an absolute path, such as one in an

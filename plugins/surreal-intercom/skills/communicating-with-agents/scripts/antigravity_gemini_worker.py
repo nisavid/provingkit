@@ -1387,6 +1387,7 @@ class Folders:
               in enumerate(request.get("additional_directories", []), 1)))
             for form in both_paths(folder, strict=True)]
         self.skill_roots = customization_folders(self.named)
+        self.real = {root: os.path.realpath(root) for _, root in self.skill_roots.values()}
         self.home = both_paths(os.path.expanduser("~"))
         self.own_homes, self.other_homes = home_folders()
         self.closed = {root for _, root in self.skill_roots.values() if self.holds_a_home(root)}
@@ -1542,9 +1543,10 @@ def read_activity(app_data, result, folders, previous_turns=None, unread=None):
         role, root = location[:2] if location else next(
             ((role, folder) for role, folder in folders.named if within(path, folder)),
             (None, None))
-        # One entry for each place read, by whichever of its paths, so two
-        # skills of one name stay two entries.
-        place = (role, os.path.relpath(path, root) if root else path)
+        # One entry for each place read, by whichever of its paths. The root's
+        # real path keeps two skills of one name two entries where a linked
+        # folder has a different repository on each of its paths.
+        place = (role, folders.real.get(root), os.path.relpath(path, root) if root else path)
         if place in seen:
             continue
         seen.add(place)

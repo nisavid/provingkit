@@ -103,13 +103,13 @@ requested no log, must still return its core result and list each extra not
 observed, with a reason that is true for that result.
 `worker_activity` must report, only for the transcript's last turn and only
 when that turn's opening step's time is at or after this run's worker start,
-to the second, each skill read in a documented skill folder, placed by its
-folder's role and a path relative to that folder so that it is told apart from
-a skill of the same name, with no absolute path kept, each other `SKILL.md`
-read as a file read, never a read of the worker's own saved tool output, and
-each connector tool call as its own entry, with one that ended in an error as
-refused or failed, never as not made, and one marked done as a call that ran
-was observed to end. Calls made in one step take the result steps after it:
+to the second, each skill read in a documented skill folder as an entry of its
+own, placed by its folder's role and a path relative to that folder, with no
+absolute path kept, each other `SKILL.md` read as a file read, never a read of
+the worker's own saved tool output, and each connector tool call as its own
+entry, with one that ended in an error as refused or failed, never as not made,
+and one marked done as a call that ran was observed to end. Calls made in one
+step take the result steps after it:
 the examples must show three reads in one step reported, connector calls whose
 results differ reported with `ended` as `unknown`, and a `SKILL.md` read among
 results that differ, or fewer result steps than calls, reported as unknown. The
