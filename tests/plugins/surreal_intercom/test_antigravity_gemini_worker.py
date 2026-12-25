@@ -2040,9 +2040,15 @@ class ConsumerExamples(Caller):
             with self.subTest(shown=shown):
                 self.assertIn(shown, activity["statement"])
 
+    def to_continue(self, results):
+        """The operation that the procedure names for the next continuation."""
+        counts = {operation: result["harness"]["num_turns"] or 0
+                  for operation, result in results.items()}
+        return max(counts, key=counts.get) if any(counts.values()) else list(results)[-1]
+
     def test_a_continuation_after_one_without_a_count_still_finds_no_new_turn(self):
         # The operation that recorded no count cannot show that an answer is
-        # old, so the procedure names the latest one whose result has a count.
+        # old, so the procedure names the one whose result has the most turns.
         uncounted = success("Second answer.")
         del uncounted["num_turns"]
         results, previous = {}, {}
@@ -2052,8 +2058,7 @@ class ConsumerExamples(Caller):
                 operation_id=operation, message_id=operation, attempt_id=operation, **previous))
             self.assertEqual(results[operation]["outcome"], "completed")
             previous = {"previous_operation_id": operation}
-        named = [operation for operation, result in results.items()
-                 if result["harness"]["num_turns"] is not None][-1]
+        named = self.to_continue(results)
         self.assertEqual(named, "first")
 
         self.script(turn={"stdout": success("First answer.")})
@@ -2062,6 +2067,44 @@ class ConsumerExamples(Caller):
             previous_operation_id=named))
         self.assert_uncertain(result, "lost")
         self.assertEqual(result["reason"], "no_worker_turn")
+
+    def test_a_continuation_after_one_that_counted_no_turn(self):
+        # The second message is one of the CLI's own commands, which runs no
+        # turn and reports a count of 0. That says nothing of how many turns
+        # the conversation holds, so nothing is concluded from it.
+        counted = success("First answer.")
+        uncounted = {key: value for key, value in counted.items() if key != "num_turns"}
+        new_turn = {"stdout": success("Third answer.", num_turns=2),
+                    "transcript": transcript([], [])}
+        for case, first, turn, outcome, reason in (
+                ("old answer after a count", counted, {"stdout": counted},
+                 "lost", "no_worker_turn"),
+                ("new turn after a count", counted, new_turn,
+                 "completed", "worker_turn_finished"),
+                ("new turn after no count", uncounted, new_turn,
+                 "completed", "worker_turn_finished")):
+            with self.subTest(case):
+                results, previous = {}, {}
+                for number, report in (
+                        ("first", first),
+                        ("second", success("handled", conversation="", num_turns=0))):
+                    operation = f"{case}, {number}"
+                    self.script(turn={"stdout": report})
+                    results[operation] = self.run_helper(self.request(
+                        operation_id=operation, message_id=operation, attempt_id=operation,
+                        **previous))
+                    previous = {"previous_operation_id": operation}
+                self.assertEqual([result["harness"]["num_turns"] for result in results.values()],
+                                 [first.get("num_turns"), 0])
+
+                self.script(turn=turn)
+                operation = f"{case}, third"
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation,
+                    previous_operation_id=self.to_continue(results)))
+                self.assertEqual((result["outcome"], result["reason"]), (outcome, reason))
+                self.assertNotIn("another run made at least",
+                                 result["worker_activity"]["statement"])
 
     def test_a_turn_made_by_another_run_is_named_and_left_out(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
@@ -3919,11 +3962,12 @@ class ProcedureBinding(unittest.TestCase):
     def test_the_continuation_rule_states_the_case_without_both_turn_counts(self):
         prose = reference_prose()
         for required in (
-            "When either result records no count, the counts are not compared, and the "
-            "outcome follows the status that this run's CLI reports.",
+            "When the earlier result records no turn, or this run's records no count, the "
+            "counts are not compared, and the outcome follows what this run's CLI reports.",
             # The transcript check needs this run's count, so it applies only
             # when this run's result records one.
-            "When this run's result records a count, a turn that another run",
+            "When this run's result records a count, an older turn that the counts do not rule "
+            "out",
             "Without this run's count, the helper reads no transcript, so this check does not "
             "apply.",
         ):
@@ -3966,8 +4010,11 @@ class ProcedureBinding(unittest.TestCase):
         for required in (
             "(native-codex-mailbox.md#capture-claim-and-observe)",
             "choose another model with the operator, or from those `agy models` lists",
-            "name the conversation's latest operation whose final result records a turn count, "
-            "or, when none does, its latest operation that has a final result",
+            "name the operation on this conversation whose final result records the most turns, "
+            "or, when none records a turn, the latest that has a final result",
+            "An operation is on this conversation when the `conversation_id` in its result names "
+            "this conversation",
+            "A result records a turn when its turn count is at least 1",
             "start one only when no worker of that conversation can still be running",
             "After a helper was killed, `show` says so when `worker_process.running` is `false`; "
             "that operation has no final result, so name an earlier one by the same rule",

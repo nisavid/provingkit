@@ -250,7 +250,8 @@ status 0: read `outcome`, not the exit status.
 The worker runs in a process group of its own. If the helper itself is killed,
 for example when its background run is stopped, the worker may outlive it. It
 can keep running until its own time limit, about `wait_seconds` after it
-started, or longer if Antigravity does not stop it. Reading the operation afterward reports `lost`, as described under
+started, or longer if Antigravity does not stop it. Reading the operation
+afterward reports `lost`, as described under
 [Reconcile Without Resending](#reconcile-without-resending). As for any `lost`
 result, reconcile the original attempt and do not resend the task, and do not
 reuse the workspace while the worker may still be running. The helper's private
@@ -355,10 +356,11 @@ the last turn opening before this run's worker started, a run that would
 otherwise be `completed` is `lost` with reason `no_worker_turn`. When it does
 not show that the turn before the last opened before this run's worker started,
 more than one turn may have opened after this run's worker started, and the
-result cannot show the activity rather than pick one of them. When the count is
-more than one past the earlier count, the `statement` says that another run
-made at least that many turns since and that this turn opened after this run's
-worker started. The transcript is an extra: the helper reads it in the form
+result cannot show the activity rather than pick one of them. When the earlier
+result recorded a turn and this run's count is more than one past its count,
+the `statement` says that another run made at least that many turns since and
+that this turn opened after this run's worker started. The transcript is an
+extra: the helper reads it in the form
 that the [adapter facts](#adapter-facts) describe, and when it is missing or has
 another form, `worker_activity` says that it cannot show the activity, and the
 run's outcome does not change. The report looks only for completed `read_file` reads of a `SKILL.md` and
@@ -470,26 +472,27 @@ continuation whose task needs their skills. A `SKILL.md` that the worker reads i
 a directory that only an earlier request added is placed only by the folders
 that this request names: it keeps a path only within them, and counts as a
 skill only in their skill folders, which include those of their parents up to
-the repository root. When both the earlier result and this run's result record
-a turn count, the continuation completes only when Antigravity reports more
-turns in the conversation than the earlier result recorded; otherwise no new
-turn is shown, and the outcome is `lost`. The count is compared with the named
-operation's result, so name the conversation's latest operation whose final
-result records a turn count, or, when none does, its latest operation that has
-a final result. When either result records no count, the counts are not
-compared, and the outcome follows the status that this run's CLI reports. When
-this run's result records a count, a turn that another run, such as a killed
-one, made after that operation counts as new only when the transcript cannot
-show when its last turn opened; when the transcript shows that turn opening
-before this run's worker started, the outcome is `lost` with reason
-`no_worker_turn`. Without this run's count, the helper reads no transcript, so
-this check does not apply. Run the continuations of one
-conversation one at a time: start one only when no worker of that conversation
-can still be running. After a helper was killed, `show` says so when
-`worker_process.running` is `false`; that operation has no final result, so name
-an earlier one by the same rule. The
-helper takes no lock for this, and two runs in one conversation at once are not
-told apart by their outcomes.
+the repository root. When the earlier result records a turn and this run's
+result records a count, the continuation completes only when Antigravity
+reports more turns in the conversation than the earlier result recorded;
+otherwise no new turn is shown, and the outcome is `lost`. So name the
+operation on this conversation whose final result records the most turns, or,
+when none records a turn, the latest that has a final result. An operation is
+on this conversation when the `conversation_id` in its result names this
+conversation. A result records a turn when its turn count is at least 1. When
+the earlier result records no turn, or this run's records no count, the counts
+are not compared, and the outcome follows what this run's CLI reports. When
+this run's result records a count, an older turn that the counts do not rule
+out, such as one that a killed run made after that operation, counts as new
+only when the transcript cannot show when its last turn opened; when the
+transcript shows that turn opening before this run's worker started, the
+outcome is `lost` with reason `no_worker_turn`. Without this run's count, the
+helper reads no transcript, so this check does not apply. Run the continuations
+of one conversation one at a time: start one only when no worker of that
+conversation can still be running. After a helper was killed, `show` says so
+when `worker_process.running` is `false`; that operation has no final result,
+so name an earlier one by the same rule. The helper takes no lock for this, and
+two runs in one conversation at once are not told apart by their outcomes.
 If Antigravity answers in a different conversation, the outcome is `lost`, with
 `continuity` set to `different`. When the earlier outcome was uncertain, its
 mailbox attempt stays uncertain after a continuation; close it with the mailbox

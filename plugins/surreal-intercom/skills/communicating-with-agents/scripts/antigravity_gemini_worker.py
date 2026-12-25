@@ -1109,7 +1109,11 @@ def settle_version(result, observed):
 
 
 def continuation_target(root, writer, request):
-    """The earlier operation's conversation and its recorded turn count."""
+    """The earlier operation's conversation, and its recorded turn count or None.
+
+    A count of 0 says nothing of how many turns the conversation holds, so it
+    gives no count to compare, the same as a result without one.
+    """
     directory = operation_directory(root, writer, request["previous_operation_id"])
     try:
         previous_request = read_json(directory / "request.json")
@@ -1135,7 +1139,7 @@ def continuation_target(root, writer, request):
                       "The earlier operation retained no conversation that this caller started.")
     harness = previous.get("harness")
     turns = harness.get("num_turns") if isinstance(harness, dict) else None
-    return conversation, (turns if type(turns) is int else None)
+    return conversation, (turns if type(turns) is int and turns >= 1 else None)
 
 
 class Sink:
