@@ -44,8 +44,9 @@ CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part 
 
 # Adapter facts.
 # Every contact with the Antigravity CLI is described in this block, as
-# observed with agy 1.5.28 on 2026-12-10 and agy 1.5.32 on 2026-12-17, so that
-# a changed CLI changes one place. The release notes, not observation, supply
+# observed with agy 1.5.28 on 2026-12-10 and agy 1.5.32 on 2026-12-17. A
+# changed CLI changes this block and the reference's adapter facts, which say
+# the same to the caller. The release notes, not observation, supply
 # the print-timeout finish and the AGY_ERROR line; the help text supplies
 # --add-dir, and says that print mode expands skills unless
 # --disable-slash-commands, which the helper never passes, is given.
@@ -1749,8 +1750,10 @@ def execute(root, writer, directory, request, result, state, observed):
                    observed)
         except BaseException as error:
             if not result["worker_process"]["started"]:
-                # A claimed attempt whose worker never started always ends in a
+                # A claimed attempt whose worker never started ends in a
                 # conclusive entry, so the owning task can decide a later attempt.
+                # A helper killed before this point leaves it to the caller, as
+                # the reference says.
                 reason = error.reason if isinstance(error, Refusal) else "helper_failed"
                 mailbox_observe(mailbox, request, result, [
                     ("refused", reason), ("not_delivered", "The worker did not start.")])

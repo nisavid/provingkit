@@ -3199,6 +3199,42 @@ class Interruption(Caller):
             time.sleep(0.1)
         self.assertEqual(len(self.turns()), 1)
 
+    def test_an_attempt_left_open_by_a_kill_is_closed_before_a_later_one(self):
+        # Killed between the mailbox claim and everything that follows it, the
+        # helper leaves the attempt without an entry that says it sent nothing.
+        request = self.request()
+        path = self.base / "killed-at-the-claim.json"
+        path.write_text(json.dumps(request), encoding="utf-8")
+        killed = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import os, signal, sys\n"
+             "sys.path.insert(0, sys.argv[1])\n"
+             "import antigravity_gemini_worker as helper\n"
+             "helper.launch = lambda *_: os.kill(os.getpid(), signal.SIGKILL)\n"
+             "helper.main(sys.argv[2:])",
+             str(SCRIPTS), "--root", str(self.root), "run", "--input", str(path)],
+            env=self.env, capture_output=True, timeout=60)
+        self.assertEqual(killed.returncode, -signal.SIGKILL)
+        shown = self.show(request["operation_id"])
+        self.assertEqual((shown["outcome"], shown["reason"], shown["task_sent"]),
+                         ("refused", "interrupted_before_send", "no"))
+        self.assertEqual(self.observations(request["message_id"]), [])
+
+        later = {"attempt_id": "later", "after_attempt": request["attempt_id"],
+                 "decision_ref": "synthetic decision"}
+        blocked = self.run_helper(self.request(operation_id="blocked", **later))
+        self.assertEqual((blocked["reason"], blocked["task_sent"]), ("attempt_not_claimed", "no"))
+        evidence = self.base / "show-result.json"
+        evidence.write_text(json.dumps(shown), encoding="utf-8")
+        subprocess.run([sys.executable, "-B", str(MAILBOX), "--store", str(self.mailbox), "observe",
+                        request["message_id"], request["attempt_id"], "not_delivered",
+                        "--evidence-ref", str(evidence), "--detail-file", str(evidence)],
+                       check=True, capture_output=True)
+        result = self.run_helper(self.request(operation_id="later", **later))
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertEqual(len(self.turns()), 1)
+
     def test_a_conversation_goes_on_after_a_killed_continuation(self):
         self.script(turn={"stdout": success("Line 3: the date is wrong.")})
         first = self.request()
@@ -3846,6 +3882,12 @@ class ProcedureBinding(unittest.TestCase):
             "In that shorter result, `mailbox` carries only `claimed`",
             "`output_truncated`",
             "`log_complete`, which is `true` when the whole log was read",
+            "a helper killed right after the claim leaves neither entry",
+            "when `show` gives `interrupted_before_send` and the mailbox holds the attempt, "
+            "record `not_delivered` for it",
+            "`possibly` means that no finished turn was shown",
+            "shows that the worker had the task",
+            "a changed CLI changes both that block of the helper and this section",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, prose)
