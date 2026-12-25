@@ -7,8 +7,9 @@ task, claims the mailbox attempt before it starts the worker, waits within the
 caller's bound, and retains the attempt with its strongest observed outcome.
 It never resends a task, signs in, or reads a credential store; it passes no
 settings option and writes no settings file, so the worker keeps the operator's
-ordinary configuration, plus any folders the caller names. When it returns,
-nothing in the worker's process group is left running.
+ordinary configuration, plus any folders the caller names. It returns only
+after stopping the worker's process group, and says when it could not confirm
+that end.
 """
 
 import argparse
@@ -481,6 +482,7 @@ PREFLIGHT_SECONDS = {"version": 15, "options": 15, "sign_in": 30, "models": 60}
 SHUTDOWN_GRACE_SECONDS = 45
 TERMINATE_GRACE_SECONDS = 10
 KILL_WAIT_SECONDS = 30
+KILL_CHECK_SECONDS = 2  # For the end of a group, or of a check that ran too long.
 DRAIN_SECONDS = 2
 # A reader holds the operation's lock only while it reads the records.
 LOCK_ATTEMPTS, LOCK_INTERVAL_SECONDS = 40, 0.05
@@ -509,7 +511,9 @@ DETAILS = {
     "harness_print_timeout": "The turn reached the wait limit; any partial response is kept.",
     "worker_stopped_at_deadline": "The worker was still running after the wait and was stopped.",
     "helper_interrupted": "The helper was interrupted; the worker was stopped if it had started.",
-    "worker_ended_by_signal": "The worker ended by a signal without a result.",
+    "worker_ended_by_signal": (
+        "The worker ended by a signal. Anything it returned is kept but not taken as a "
+        "finished turn."),
     "result_unreadable": "The worker's result could not be read.",
     "no_worker_turn": "Antigravity reported success, but no worker turn of this run was shown.",
     "conversation_changed": "Antigravity answered in a different conversation.",
@@ -823,9 +827,10 @@ def retained_request(directory):
 
 
 def signal_group(pgid, number):
+    """Signal a group's members; group_ends then says whether they ended."""
     try:
         os.killpg(pgid, number)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
 
 
@@ -841,18 +846,25 @@ def group_alive(pgid):
     return True
 
 
+def group_ends(pgid, seconds):
+    """Whether a group ends within the given time."""
+    end = time.monotonic() + seconds
+    while group_alive(pgid):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def clear_group(pgid):
-    """Stop what remains of an exited process's group."""
+    """Stop what remains of an exited process's group, and say how it ended."""
     if not group_alive(pgid):
         return "none"
     signal_group(pgid, signal.SIGTERM)
-    end = time.monotonic() + TERMINATE_GRACE_SECONDS
-    while group_alive(pgid) and time.monotonic() < end:
-        time.sleep(0.1)
-    if not group_alive(pgid):
+    if group_ends(pgid, TERMINATE_GRACE_SECONDS):
         return "terminated"
     signal_group(pgid, signal.SIGKILL)
-    return "killed"
+    return "killed" if group_ends(pgid, KILL_CHECK_SECONDS) else "kill_unconfirmed"
 
 
 def process_start(pid):
@@ -878,10 +890,9 @@ def worker_running(directory):
     except ProcessLookupError:
         return False
     except PermissionError:
-        # Unlike group_alive, this reads a group that an earlier invocation
-        # recorded. Its own worker's group could be signalled, so a group it
-        # may not signal took over that number: the worker no longer runs.
-        return False
+        # Everything in the group belongs to another user: either something the
+        # worker left there, or a later group that took over its number.
+        return None
     if type(start) is not int:
         return None
     current = process_start(group)
@@ -913,7 +924,10 @@ def brief(arguments, cwd, seconds, keep_output, umask, with_errors=False):
         output, _ = process.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
         signal_group(process.pid, signal.SIGKILL)
-        process.wait()
+        try:
+            process.wait(timeout=KILL_CHECK_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass  # A process it may not signal does not hold the helper.
         if process.stdout is not None:
             process.stdout.close()
         return None, None
@@ -1125,13 +1139,10 @@ class Sink:
 def supervise(process, deadline, state):
     """Wait for the worker's own exit, keep its output within bounds, and stop it if needed."""
     stdout, stderr = Sink(STDOUT_LIMIT), Sink(STDERR_LIMIT)
-    selector = selectors.DefaultSelector()
-    for stream, sink in ((process.stdout, stdout), (process.stderr, stderr)):
-        os.set_blocking(stream.fileno(), False)
-        selector.register(stream, selectors.EVENT_READ, sink)
+    selector = None
 
     def pump(timeout):
-        if not selector.get_map():
+        if selector is None or not selector.get_map():
             time.sleep(timeout)
             return
         for key, _ in selector.select(timeout):
@@ -1161,6 +1172,11 @@ def supervise(process, deadline, state):
     stopped_by = None
     interrupted = False
     try:
+        # The worker already runs, so a failure here must reach the stop below.
+        selector = selectors.DefaultSelector()
+        for stream, sink in ((process.stdout, stdout), (process.stderr, stderr)):
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, sink)
         while process.poll() is None:
             if state.interrupted:
                 interrupted = True
@@ -1178,7 +1194,8 @@ def supervise(process, deadline, state):
             stop()
         raise
     finally:
-        selector.close()
+        if selector is not None:
+            selector.close()
         process.stdout.close()
         process.stderr.close()
         remaining = clear_group(process.pid)

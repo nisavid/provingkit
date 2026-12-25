@@ -9,6 +9,7 @@ installed CLI's behavior.
 
 import ast
 import contextlib
+import errno
 import fcntl
 import importlib
 import inspect
@@ -17,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import signal
 import stat
@@ -27,6 +29,7 @@ import time
 import types
 import unittest
 from unittest import mock
+import warnings
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -308,6 +311,9 @@ if turn.get("leaves_process"):
         time.sleep(0.02)
 stdout = turn.get("stdout", "")
 sys.stdout.write(stdout if isinstance(stdout, str) else json.dumps(stdout) + "\n")
+if turn.get("die_after_report"):
+    sys.stdout.flush()
+    os.kill(os.getpid(), signal.SIGKILL)
 sys.stderr.write(turn.get("stderr", ""))
 sys.exit(turn.get("exit", 0))
 '''
@@ -420,7 +426,7 @@ class Caller(unittest.TestCase):
              "--input", str(path)], env=self.env, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True)
 
-    def in_process(self, request, **replacements):
+    def in_process(self, request, *arguments, **replacements):
         """Run the helper's own entry point in this process with module replacements."""
         helper = load_helper(self)
         path = self.base / f"in-process-{time.monotonic_ns()}.json"
@@ -431,7 +437,8 @@ class Caller(unittest.TestCase):
             for name, value in replacements.items():
                 stack.enter_context(mock.patch.object(helper, name, value))
             stack.enter_context(contextlib.redirect_stdout(output))
-            code = helper.main(["--root", str(self.root), "run", "--input", str(path)])
+            code = helper.main(["--root", str(self.root),
+                                *(arguments or ("run", "--input", str(path)))])
         self.assertEqual(code, 0)
         return json.loads(output.getvalue())
 
@@ -2305,11 +2312,20 @@ class Controls(Caller):
         self.assertIsNone(result["result_fields_not_observed"])
 
     def test_worker_ended_by_a_signal_is_lost(self):
-        self.script(turn={"die": True})
-        result = self.run_helper(self.request())
-        self.assert_uncertain(result, "lost")
-        self.assertEqual(result["reason"], "worker_ended_by_signal")
-        self.assertEqual(result["worker_process"]["signal"], signal.SIGKILL)
+        for case, turn, response in (
+                ("without a report", {"die": True}, None),
+                ("after a report", {"stdout": success("The whole answer."),
+                                    "die_after_report": True}, "The whole answer.")):
+            with self.subTest(case):
+                self.script(turn=turn)
+                result = self.run_helper(self.request(
+                    operation_id=case, message_id=case, attempt_id=case))
+                self.assert_uncertain(result, "lost")
+                self.assertEqual(result["reason"], "worker_ended_by_signal")
+                self.assertEqual(result["worker_process"]["signal"], signal.SIGKILL)
+                self.assertEqual(result["response"], response)
+                # The explanation holds whether or not a report came first.
+                self.assertIn("is kept but not taken as a finished turn", result["detail"])
 
     def test_continuation_answered_in_another_conversation_is_not_completion(self):
         first = self.request()
@@ -2858,6 +2874,14 @@ class Interruption(Caller):
             [started] = [entry for entry in observations if entry["kind"] == "unknown"]
             self.assertEqual(started["evidence_ref"], result["refs"]["claim"])
             self.assertTrue(Path(started["evidence_ref"]).is_file())
+            with self.subTest("a group that may not be signalled"):
+                # Something in the group belongs to another user, so the read
+                # cannot say that the worker ended.
+                refusal = PermissionError(errno.EPERM, "Operation not permitted")
+                with mock.patch.object(os, "killpg", side_effect=refusal):
+                    shown = self.in_process(None, "show", request["operation_id"])
+                self.assertEqual(shown["reason"], "no_terminal_record")
+                self.assertIsNone(shown["worker_process"]["running"])
             again = self.run_helper(request)
             self.assertEqual(again["reason"], "no_terminal_record")
             self.assertEqual(len(self.turns()), 1)
@@ -2924,6 +2948,82 @@ class Interruption(Caller):
                 self.assert_gone(int(left.read_text()))
                 self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
                 self.assertEqual(result["worker_process"]["remaining_processes"], remaining)
+
+    def refusing_signals_to(self, chosen):
+        """Refuse every signal to a group that chosen picks, as the system does
+        when all that remains in a group belongs to another user."""
+        killpg = os.killpg
+
+        def refusing(group, number):
+            if chosen(group):
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            return killpg(group, number)
+
+        return mock.patch.object(os, "killpg", refusing)
+
+    def test_a_finished_answer_is_kept_when_its_group_may_not_be_signalled(self):
+        workers, supervise = [], load_helper(self).supervise
+
+        def supervised(process, *rest):
+            workers.append(process.pid)
+            return supervise(process, *rest)
+
+        self.script(turn={"stdout": success("The whole answer.")})
+        request = self.request()
+        with self.refusing_signals_to(workers.__contains__):
+            result = self.in_process(request, supervise=supervised, TERMINATE_GRACE_SECONDS=0.2)
+        self.assert_completed(result, response="The whole answer.",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertEqual(result["worker_process"]["remaining_processes"], "kill_unconfirmed")
+        self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
+
+    def test_a_check_that_may_not_be_stopped_does_not_hold_the_helper(self):
+        self.script(turn={"stdout": success("Done.")}, models_sleep=30)
+
+        def listing(group):
+            return any(call["pid"] == group and call["argv"] == ["models"]
+                       for call in self.calls())
+
+        # The helper leaves the listing's process behind unreaped, and says so.
+        with self.refusing_signals_to(listing), warnings.catch_warnings():
+            warnings.simplefilter("ignore", ResourceWarning)
+            result = self.in_process(
+                self.request(), TERMINATE_GRACE_SECONDS=0.2,
+                PREFLIGHT_SECONDS={"version": 15, "options": 15, "sign_in": 30, "models": 1})
+        self.assert_not_sent(result, "refused")
+        self.assertEqual(result["reason"], "models_unavailable")
+        # The helper returned while the listing still ran.
+        os.kill(self.wait_for_call(["models"])["pid"], signal.SIGKILL)
+
+    def test_a_worker_whose_supervision_cannot_be_set_up_is_stopped(self):
+        supervise, workers = load_helper(self).supervise, []
+
+        def supervised_once_the_turn_began(process, *rest):
+            workers.append(self.wait_for_turn())
+            return supervise(process, *rest)
+
+        def too_many_open_files(*arguments):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+        class SecondStreamRefused(selectors.DefaultSelector):
+            def register(self, stream, *rest):
+                if self.get_map():
+                    too_many_open_files()
+                return super().register(stream, *rest)
+
+        for step, selector in (("creation", too_many_open_files),
+                               ("registration", SecondStreamRefused)):
+            with self.subTest(step):
+                Path(str(self.calls_path) + ".pid").unlink(missing_ok=True)
+                self.script(turn={"sleep": 30, "honor_print_timeout": False})
+                result = self.in_process(
+                    self.request(operation_id=step, message_id=step, attempt_id=step),
+                    supervise=supervised_once_the_turn_began,
+                    selectors=types.SimpleNamespace(DefaultSelector=selector,
+                                                    EVENT_READ=selectors.EVENT_READ))
+                self.assert_gone(workers[-1])
+                self.assert_uncertain(result, "lost")
+                self.assertEqual(result["reason"], "helper_failed")
 
 
 class ProcedureBinding(unittest.TestCase):
@@ -3090,23 +3190,26 @@ class ProcedureBinding(unittest.TestCase):
         # observation, and the final observation), each a begin and a commit.
         mailbox = 4 * 2 * 5
         lock = helper.LOCK_ATTEMPTS * helper.LOCK_INTERVAL_SECONDS
-        # Each preflight command can run to its limit, then have its group cleared.
-        preflight = (sum(helper.PREFLIGHT_SECONDS.values())
-                     + len(helper.PREFLIGHT_SECONDS) * helper.TERMINATE_GRACE_SECONDS)
+        # Clearing a group asks it to end, then kills it and checks once more.
+        cleared = helper.TERMINATE_GRACE_SECONDS + helper.KILL_CHECK_SECONDS
+
+        def check(name):
+            """A check can run to its limit and be killed, then have its group cleared."""
+            return helper.PREFLIGHT_SECONDS[name] + helper.KILL_CHECK_SECONDS + cleared
+
+        preflight = sum(map(check, helper.PREFLIGHT_SECONDS))
         # After the wait, the worker has the shutdown grace. A stopped worker is then
         # terminated, killed, drained, and its group cleared. A worker that exits by
         # itself with a failure is drained, its group cleared, and the sign-in checked
         # again; a stopped worker never gets that check.
         stopped = (helper.SHUTDOWN_GRACE_SECONDS + helper.TERMINATE_GRACE_SECONDS
-                   + helper.KILL_WAIT_SECONDS + helper.DRAIN_SECONDS
-                   + helper.TERMINATE_GRACE_SECONDS)
-        rechecked = (helper.SHUTDOWN_GRACE_SECONDS + helper.DRAIN_SECONDS
-                     + helper.TERMINATE_GRACE_SECONDS + helper.PREFLIGHT_SECONDS["sign_in"]
-                     + helper.TERMINATE_GRACE_SECONDS)
+                   + helper.KILL_WAIT_SECONDS + helper.DRAIN_SECONDS + cleared)
+        rechecked = (helper.SHUTDOWN_GRACE_SECONDS + helper.DRAIN_SECONDS + cleared
+                     + check("sign_in"))
         # Any run may then read the version once more, when the checks read no
         # version of the program the worker started from: an update replaced it
         # between the checks and the start, or its version could not be read then.
-        reread = helper.PREFLIGHT_SECONDS["version"] + helper.TERMINATE_GRACE_SECONDS
+        reread = check("version")
         overhead = lock + preflight + max(stopped, rechecked) + reread + mailbox
         stated = re.search(r"at least `wait_seconds` plus (\w+) minutes", reference_prose())
         minutes = {"three": 3, "four": 4, "five": 5, "six": 6}[stated.group(1)]

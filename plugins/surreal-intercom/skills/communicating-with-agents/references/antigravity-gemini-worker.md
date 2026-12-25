@@ -14,7 +14,10 @@ CLI compatibility, or the quality of the worker's work.
 
 One worker and one task run at a time. The helper adds no background watcher,
 and a worker's questions are not carried back to the caller. When the helper
-returns, nothing in the worker's process group is left running.
+returns, nothing in the worker's process group is left running, unless
+`worker_process.remaining_processes` is `kill_unconfirmed`: something there,
+such as a process that the worker started as another user, was not shown to have
+ended, and may still use the workspace.
 
 ## Bind The Operation
 
@@ -264,7 +267,7 @@ left no such folder.
 | `completed` | The worker finished its turn and returned `response`. | yes | Use the response as data. Continue the conversation if more work is needed. |
 | `failed` | Antigravity reported a failure, given in `harness`. | possibly | Read the failure. Do not resend the task, even when `harness.agy_error` calls the failure retryable. Continue the conversation when the helper can continue it; otherwise hand the retained attempt to the owning task. |
 | `wait_expired` | The wait ran out, and the turn was cut off or the worker was stopped. Any partial response is kept. | possibly | The worker may have done part of the task. Do not resend the task. Continue the conversation to ask when the helper can continue it; otherwise hand the retained attempt to the owning task. |
-| `lost` | The worker ended, the helper was interrupted, or the retained records stop, without a result that shows a finished turn in the expected conversation. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
+| `lost` | The worker ended, the helper was interrupted, or the retained records stop, and no finished turn in the expected conversation was established. Anything the worker returned is kept but not taken as a finished turn. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `sign_in_required` | Antigravity has no usable sign-in. | no, or possibly when found after the worker started | Ask the operator to sign in to Antigravity. If `task_sent` is `no`, start a new operation; the same message and attempt identities can be used again, because nothing was planned or claimed. If `task_sent` is `possibly`, do not resend the task: after the sign-in, continue the conversation when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `unsupported_selection` | The installed CLI does not offer the selected model and effort. | no | Choose an offered selection, listed in `selection.offered_efforts`, and start a new operation. An empty `selection.offered_efforts` means that the model itself is not offered: choose another model with the operator, or from those `agy models` lists. |
 | `cli_incompatible` | Something the helper needs is gone from the installed CLI: an option that its help does not list or that it refused, or a field that its result lacks. `cli_missing` names it, and `agy.version` gives the version. | no, or possibly when the worker started | Report it to the owning task with `cli_missing` and `agy.version`; the helper's [adapter facts](#adapter-facts) need a revision for that CLI, as [What The Helper Checks](#what-the-helper-checks) describes. Do not resend: if `task_sent` is `possibly`, the worker may have run, and its kept `response` and `conversation_id` say what is known. If `task_sent` is `no`, nothing was sent, and once the helper is revised, start a new operation. |
