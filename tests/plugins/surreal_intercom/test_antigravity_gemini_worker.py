@@ -2773,6 +2773,7 @@ class Controls(Caller):
         result = self.run_helper(self.request(operation_id="retry"))
         self.assertEqual(result["outcome"], "refused")
         self.assertEqual(result["reason"], "attempt_not_claimed")
+        self.assertIs(result["mailbox"]["claimed"], False)
         self.assertEqual(result["task_sent"], "no")
         self.assertEqual(len(self.turns()), 1)
 
