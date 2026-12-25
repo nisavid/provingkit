@@ -701,9 +701,11 @@ def read_listing(child, identity, name):
         raise InspectionError("reply_read_failed") from error
     if not supported_tool_result(result) or len(result["content"]) != 1:
         raise PathRefusal("unsupported_listing_result",
-                          "The ListAgents result is outside the text profile.")
+                          "The ListAgents result is outside the text profile; "
+                          "no SendMessage was sent.")
     if result.get("isError", False):
-        raise PathRefusal("listing_error", "ListAgents returned an error result.")
+        raise PathRefusal("listing_error", "ListAgents returned an error result; "
+                          "no SendMessage was sent.")
     listing, structured_rows = decode_listing_result(result["content"][0]["text"])
     return parse_listing(listing, name, structured_rows)
 

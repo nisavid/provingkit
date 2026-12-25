@@ -22,7 +22,7 @@
     "skills/communicating-with-agents/references/native-peer-relay.md": "e781ddfcd65c68cd9de4e3fe8ee855d0b90947605e32dfe3a987d5ad1a3327b5",
     "skills/communicating-with-agents/references/peer-messages.md": "907601c16e493230062da47691fbfc493e1bc6d97960747de896d49f7b687c4a",
     "skills/communicating-with-agents/scripts/antigravity_gemini_worker.py": "7c16a7dc28b8143d68022367fc1ddb8aa77f3c24b7d35c1a11cac27f7beac2d7",
-    "skills/communicating-with-agents/scripts/claude_mcp_sender.py": "8f2d2dc9bc86e7d94932e012133ccde606af406cf77d0eb6aaa895b5ff0a6211",
+    "skills/communicating-with-agents/scripts/claude_mcp_sender.py": "71e7cb15f082a2460d3bc14390e95359a1d0e0f6daf24c48be80b02b7e49a6d6",
     "skills/communicating-with-agents/scripts/claude_route_nomination.py": "132673acbffa4c7d61c4ab05799a36386706bc5e7e82d8b874ddb13c8ce82d32",
     "skills/communicating-with-agents/scripts/codex_capture.py": "9e4621bab683cb310b70df8326b7555d23932348ad8a73fe0bcb25c7c16228f2",
     "skills/communicating-with-agents/scripts/codex_daybreak_sender.py": "220d49c11d2dcc26df41334e11f311805b9f091fe3bb0d7203dee8f548981be9",

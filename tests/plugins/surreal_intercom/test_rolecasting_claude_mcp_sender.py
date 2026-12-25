@@ -1697,8 +1697,9 @@ class ClaudeNameSendTests(unittest.TestCase):
                 self.assert_listing_refuses(serve_listing(row), reason="unrecognized_listing")
 
     def assert_listing_refuses(self, *pages, name="alpha", selection=None, reason,
-                               unreadable_rows=0):
-        with self.name_consumer(name=name, selection=selection, pages=pages) as (
+                               unreadable_rows=0, stdout_bytes=65536):
+        with self.name_consumer(name=name, selection=selection, pages=pages,
+                                stdout_bytes=stdout_bytes) as (
                 _, _, send, bookkeeping, calls, _):
             result = send()
             self.assert_refused_without_send(result, reason, calls, bookkeeping, unreadable_rows)
@@ -2342,6 +2343,28 @@ class ClaudeNameSendTests(unittest.TestCase):
                     ordinary.replace('"result": {', '"result": {"_meta": {"score": NaN}, ', 1)):
             with self.subTest(raw=raw):
                 self.assert_listing_refuses(RawOuterReply(raw), reason="listing_failed")
+
+    def test_a_listing_result_outside_the_text_profile_refuses(self):
+        # The first two hold a good listing, so a send would follow if the result
+        # around it were not judged. Nesting too deep to decode is a refusal too,
+        # not an uncertain send that would block a later attempt.
+        item = {"type": "text", "text": json.dumps(
+            listing_object(serve_listing(desktop_row("alpha", "aa12bc"))))}
+        too_deep = "[" * 100000 + "]" * 100000
+
+        def reply(result):
+            return RawOuterReply(f'{{"jsonrpc": "2.0", "id": 3, "result": {result}}}')
+
+        for case, page, reason in (
+            ("flagged as an error", reply(json.dumps({"content": [item], "isError": True})),
+             "listing_error"),
+            ("two text items", reply(json.dumps({"content": [item, item]})),
+             "unsupported_listing_result"),
+            ("a text item nested too deeply", RawText(too_deep), "unsupported_listing_result"),
+            ("a reply nested too deeply", reply(too_deep), "listing_failed"),
+        ):
+            with self.subTest(case=case):
+                self.assert_listing_refuses(page, reason=reason, stdout_bytes=1048576)
 
     def test_a_listing_without_the_observed_json_object_refuses(self):
         text = serve_listing(desktop_row("alpha", "aa12bc"))
