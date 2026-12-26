@@ -38,7 +38,7 @@ python scripts/behavior_eval_inventory.py descriptor --revision "$S" --skill "$S
   > "$EVAL_PRIVATE/descriptor.json"
 ```
 
-The authoritative repository inventory starts at [the Kit definition](../release/provingkit/definition-v1.json): its Slate selects plugins, and each plugin's topology declares its Roster. Discovery compares each Roster with committed `skills/*/SKILL.md` entrypoints. An outside-Slate directory does not become a member through filesystem presence. Missing or extra entrypoints remain diagnostics. `discover` returning zero establishes Roster completeness only; inspect diagnostics and require the selected descriptor's `status: "ready"` before producing evidence.
+The authoritative repository inventory starts at [the Kit definition](../release/provingkit/definition-v1.json): its Slate selects plugins, and each plugin's topology declares its Roster. The checker looks for the definition at each path in its short list of known paths, separately at every commit it reads, and stops when a commit holds more than one. Discovery compares each Roster with committed `skills/*/SKILL.md` entrypoints. An outside-Slate directory does not become a member through filesystem presence. Missing or extra entrypoints remain diagnostics. `discover` returning zero establishes Roster completeness only; inspect diagnostics and require the selected descriptor's `status: "ready"` before producing evidence.
 
 [Corpus normalization](../scripts/behavior_eval_corpora.py) retains original coordinates as `{source, pointer, id}`. A case with ID `0` at `/evals/0` keeps ID `0`; a string ID stays a string. When an ID is absent, its dictionary key supplies the identity if available; otherwise it remains `null`. JSON pointers locate source records; they are not invented expectation IDs. Ordinary normalization retains every owned current application and trigger case required in this scope, resolves external fixtures and referenced scenarios, and preserves complete ordered `expected_selection` arrays when selected. Inspection retains source coordinates, roles, and scope even for records outside ordinary coverage. Current corpora and supporting inputs remain distinct from reference-only material and retained run/grading evidence. A retained grade is not a current case or a newly observed result.
 
@@ -57,7 +57,7 @@ python scripts/behavior_eval_inventory.py proposals --revision "$S" --skill "$SK
 
 `proposals` returns original unresolved values and existing proposed entries for review. It neither writes mappings nor chooses owners, IDs, severities, or acceptance decisions. A proposed entry does not resolve a case. Return consequential mapping decisions to their owner, commit accepted declarations through the owning workflow, then choose S and normalize again.
 
-The generated descriptor accounts for the skill subtree, required corpora and fixtures, topology resources, local linked resources, shared canonical sources and their projections, and declared supporting inputs. When its ordinary requirements include ordered routing, it also binds the complete Slate catalog's definition, topologies, and skill entrypoints. The snapshot binds the full skill directory, whole content lock, selected corpora, mappings, and descriptor inputs by bytes and executable mode. Whole-lock binding is deliberately conservative. Preparation also binds the tool, corpus and inventory adapters, policy, and schema at S; reconciliation records those processing files at P instead.
+The generated descriptor accounts for the skill subtree, required corpora and fixtures, topology resources, local linked resources, shared canonical sources and their projections, and declared supporting inputs. The constants that a plugin's validator declares establish its shared sources, whatever the plugin is called; a declaration that links none of the plugin's skills is reported as `shared-source-unlinked`. When its ordinary requirements include ordered routing, it also binds the complete Slate catalog's definition, topologies, and skill entrypoints. The snapshot binds the full skill directory, whole content lock, selected corpora, mappings, and descriptor inputs by bytes and executable mode. Whole-lock binding is deliberately conservative. Preparation also binds the tool, corpus and inventory adapters, policy, and schema at S; reconciliation records those processing files at P instead.
 
 This full freshness closure is broader than the inputs that select a skill for evaluation, and broader than what a runner actually delivered. For example, a skill's `agents/openai.yaml` can be bound source without being a delivered runtime input. Source-stage validation and downstream readiness remain separate requirements.
 
@@ -104,6 +104,8 @@ python scripts/behavior_eval_inventory.py reconcile \
   --results "$EVAL_PRIVATE/reconciliation.json" \
   > "$RECEIPTS/$SKILL.json"
 ```
+
+For runs retained from before a plugin or skill was renamed, follow [Reuse earlier runs after a rename](#reuse-earlier-runs-after-a-rename).
 
 The public receipt records the reconciliation method, original execution and grading lineage, model bases, observation limits, S, and P. References preserve hashes, formats, and pointers while omitting private artifact paths and response text. Inspect public coordinates for unintended private details. Retain originals unchanged, then check the candidate. Successful production alone proves neither passing thresholds nor a new evaluation.
 
@@ -175,11 +177,11 @@ python scripts/behavior_eval_inventory.py check \
   > "$EVAL_PRIVATE/check.json"
 ```
 
-Applicability compares committed B and C and selects both old and new consumers of changed ordinary behavioral inputs: skill subtrees, required corpora and fixtures, shared sources, topology consumption, and operative ownership or expectation mappings. Mapping selection is per owner. A changed accepted owner, corpus adoption, or rubric selects its affected consumers; changes only to proposals, rationale, or review metadata do not. Removed or renamed skills, changed unsupported ordinary corpora, and changed ordinary inputs with unresolved owners produce explicit unsupported coverage. Separate production-tier diagnostics remain visible and do not independently add ordinary consumers. Descriptors for selected skills use C's current inventory, without forcing deleted historical files into its closure.
+Applicability compares committed B and C and selects both old and new consumers of changed ordinary behavioral inputs: skill subtrees, required corpora and fixtures, shared sources, topology consumption, and operative ownership or expectation mappings. Mapping selection is per owner. A changed accepted owner, corpus adoption, or rubric selects its affected consumers; changes only to proposals, rationale, or review metadata do not, except [while a rename is in effect](#renamed-plugins-and-skills). Removed skills, skills renamed without a [reviewed rename](#renamed-plugins-and-skills), changed unsupported ordinary corpora, and changed ordinary inputs with unresolved owners produce explicit unsupported coverage. Separate production-tier diagnostics remain visible and do not independently add ordinary consumers. Descriptors for selected skills use C's current inventory, without forcing deleted historical files into its closure.
 
-Scenario matrices compare each consumer's own declarations and runtime dependencies, plus the entrypoints, companion edges, and runtime dependencies of its transitive companions. Every admitted row contributes its companion declarations; runtime owner aliases contribute all their inputs. Adding an unrelated row leaves existing consumers unselected. Changing a scenario, transferring ownership, removing a consumed row, or changing a companion's consumed runtime selects the affected old and new consumers. `discover` exposes these per-consumer values in `matrix_consumption` while preserving original records and coordinates. A skill that also consumes the whole matrix through a linked resource, topology declaration, reviewed behavioral input, reference, or runtime dependency retains whole-file applicability. This comparison does not remove matrix-derived ownership or runtime inputs, and unresolved declarations remain diagnostics. An unknown runtime owner prevents complete ordinary coverage when its declaring matrix or any declared runtime input changes, including directory additions, removals, bytes, or modes. Unrelated changes do not activate that diagnostic as a coverage blocker.
+Scenario matrices compare each consumer's own declarations and runtime dependencies, plus the entrypoints, companion edges, and runtime dependencies of its transitive companions. Every admitted row contributes its companion declarations; runtime owner aliases contribute all their inputs. Adding an unrelated row leaves existing consumers unselected. Changing a scenario, transferring ownership, removing a consumed row, or changing a companion's consumed runtime selects the affected old and new consumers. `discover` exposes these per-consumer values in `matrix_consumption` while preserving original records and coordinates. A skill that also consumes the whole matrix through a linked resource, topology declaration, reviewed behavioral input, reference, or runtime dependency retains whole-file applicability. This comparison does not remove matrix-derived ownership or runtime inputs, and unresolved declarations remain diagnostics. An unknown runtime owner prevents complete ordinary coverage when its declaring matrix or any declared runtime input changes, including directory additions, removals, bytes, or modes. It also does so when none of those changed, if an applied [rename](#renamed-plugins-and-skills) made the owner unknown, or moved a declared input or case to or from the path that an unknown owner's declaration gives. Unrelated changes do not activate that diagnostic as a coverage blocker.
 
-`compare` returns a compact decision record: full `base_revision` and `candidate_revision`, `changed_paths`, `affected_skills`, `causes`, `selection_complete`, `unsupported`, and status. Its `inventory_diagnostics` preserves global and per-skill diagnostics by side, adding the consumer's `skill` to each per-skill diagnostic. The `inventory_summary` contains each side's revision, Roster-completeness flag, and skill, document, and unresolved-record counts. It does not embed full discovery inventories. Invoke `discover` explicitly at B or C when source records or complete ownership details are needed; `check` carries the same compact diagnostics and summary alongside receipt outcomes.
+`compare` returns a compact decision record: full `base_revision` and `candidate_revision`, `applied_renames`, `changed_paths`, `affected_skills`, `causes`, `selection_complete`, `unsupported`, and status. Its `inventory_diagnostics` preserves global and per-skill diagnostics by side, adding the consumer's `skill` to each per-skill diagnostic. The `inventory_summary` contains each side's revision, Roster-completeness flag, and skill, document, and unresolved-record counts. It does not embed full discovery inventories. Invoke `discover` explicitly at B or C when source records or complete ownership details are needed; `check` carries the same compact diagnostics and summary alongside receipt outcomes.
 
 Freshness then compares the selected receipt's full S-to-C binding. Whole scenario matrices, mapping files, content locks, and supporting dependencies remain freshness inputs even where they do not independently select a skill. Matrix projections change comparison granularity only: descriptors and snapshots still bind the complete consumed matrix bytes. Processing files also bind S to C for prepared receipts; reconciliation verifies them separately at P. For example, an external behavioral fixture change selects its consumers; a proposal-only map edit does not, but it can stale an already selected receipt through the whole map's digest. Untouched unresolved corpora may remain outside a no-op check; no-op does not establish their support or freshness.
 
@@ -198,6 +200,42 @@ The core records `receipt_raw_sha256` before parsing and canonical `receipt_sha2
 | `error` | 2 | Correct malformed or unavailable inputs. Preparation and reconciliation also use this exit for unresolved selected inventories or invalid evidence. |
 
 `normalize`, `descriptor`, and `proposals` return 1 for unresolved results; `compare` returns 1 for unsupported selection. Inspect their JSON, not just process success. A waiver uses `$defs.waiver`: bound S and snapshot, reason, existing operator-decision digest, `expiry.event: "next-release"` with its `after_release` anchor, and `attestation: null`. It must satisfy descriptor and freshness checks. The local checker leaves issuance and expiry verification false; no threshold or authority requirement is waived by recording it.
+
+### Renamed plugins and skills
+
+[The rename list](../release/plugin-renames-v1.json) lets a comparison follow a plugin or a skill whose name differs between B and C. A change that renames one adds its row in the same change, with a link to the decision:
+
+```json
+{"old": "example", "new": "surreal-example", "decision": "https://github.com/OWNER/REPOSITORY/issues/1"}
+```
+
+A row names two plugins, or two skills of one plugin as `plugin/skill`. A skill row gives the plugin's name at C on both sides, because plugin rows apply first. The checker reads the list at C only, never from the working tree. A row applies when its old name is in B and its new name is in C. A row whose old name is not in B has no effect, so it can stay after the rename.
+
+For an applied row, the checker restates B's skill IDs, owners, and paths under the new name before it compares. That covers `plugins/<old>/`, `evals/<old>/`, the content lock that each side's definition names, and the plugin's validator. A file then counts as changed when its bytes or its executable mode differ, so a file that only moved is not a change in itself. A file that B already had in a new folder counts as changed. `applied_renames` lists the applied rows. Every other name and path in the comparison is C's, except in B's own `inventory_diagnostics` and `inventory_summary`.
+
+The checker refuses the whole list, applies no row, and reports `rename-list-refused` with the row when:
+
+- the document or a row is malformed, or a row has no `https://` decision link;
+- two plugin rows, or two skill rows, share an old name or a new name;
+- a new name is also the old name of a row of the same kind (when something is renamed again, replace its row instead of adding a second one); or
+- a row's old name is in B, and either that old name is still in C or the new name was already in B.
+
+A row excuses a name and a location. While one applies, the checker compares what the files of each side actually supply, not only the paths they list. A row does not excuse:
+
+- **A removed skill.** A skill that a renamed plugin drops is still `removed-or-renamed-skill`.
+- **Changed content.** The checker never restates what a file says. A skill is selected when its text, its interface metadata, or its topology node now uses the new name.
+- **An old name left in a file.** Outside the production tier, an old name that is still given as the owner of a case, a scenario-matrix row, or a declared runtime input is reported as `unknown-owner`, even when its file did not change and lies outside the plugin's folders. Any other unknown owner is reported for an unchanged file only when the rename moved an input or a case to or from the path that its declaration gives. A case that loses its owner, even an unknown one, is an `unresolved-owner`, even when its file only moved. So is a case without an owner when the rename moved its fixture to or from the path that the case gives. A skill that loses an input or a shared file, because an unchanged file still names the old path, or gains one, because an unchanged file already named the new path, is selected with the cause `input-consumption-change`. So is a skill that gains a case, because an unchanged file or map entry already gave the new name or path; the cause names the file that holds the case. While a rename is in effect, a skill is also selected when its cases change only because a map entry's review became valid or stopped being valid.
+- **A file left behind.** Move `evals/<old>/` with the plugin, or its cases lose their owner. A validator that stays under the old name is reported as `renamed-validator-missing`.
+- **A reviewed mapping.** Entries in the input and expectation maps need the new owners and paths, each with a new review. An entry is reported as `renamed-mapping-unreviewed` when its review is missing or rejected, gives no reference, or covers anything other than what the entry now says. An entry is also reported when it still gives an old owner or path, even if its review matches.
+- **A receipt.** `check` requires one for each selected skill under its new name. Never copy or edit an earlier receipt to give it that name.
+
+#### Reuse earlier runs after a rename
+
+[Reconcile](#3-reconcile-retained-observations) the retained runs for the new skill ID, at an S that has the rename. In the manifest, write runtime inputs, fixtures, and case sources with their paths at S, and keep the original records and their recorded revision as they are. The runs are accepted only when every delivered file matches S byte for byte, and the prompts, rubrics, and case expectations match too. When `SKILL.md` differs by one word, new runs are required. An ordered-routing observation cannot be reused, because its record is bound to every skill's full name and path.
+
+#### Which revision to adopt
+
+A consumer that names this procedure at a revision D adopts the first commit on the default branch that contains both this section and the rename list, or a later one. An earlier D describes a checker that reports every renamed skill as removed. The [member source stage](#member-source-stage-invocation) also requires the procedure at D to match the one beside the running validator.
 
 ### Member source-stage invocation
 
@@ -235,8 +273,9 @@ comparison fails every member. The `checked_skills` and per-skill `skills` rows
 cover only the named member's selected consumers; another member's missing or
 failing Receipt does not become this member's Receipt outcome. The member must
 exist in the committed old/new Slate, including a removed member whose former
-consumers remain selected. Mergecraft's structural `--skill` option does not
-narrow Receipt selection.
+consumers remain selected. Name a member that an applied row renamed as C does;
+its old name stops with a message that gives the new one. Mergecraft's structural
+`--skill` option does not narrow Receipt selection.
 
 On this route, structural messages go to stderr and the Receipt result goes to
 stdout. `pass` and `not-required` exit 0, `fail` exits 1, and malformed or
