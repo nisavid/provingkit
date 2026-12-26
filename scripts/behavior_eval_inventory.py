@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import ast
 import argparse
@@ -821,7 +822,7 @@ class _Renames:
         return row
 
     def inventory(self, observed, files):
-        """Restate everything that compare reads from an inventory, and tell which declared inputs its commit has.
+        """Restate everything that compare reads from an inventory, and tell which declared files its commit has.
 
         Two old files can meet at one new path. Neither one hides the other's document or matrix.
         """
@@ -831,7 +832,8 @@ class _Renames:
             for path, row in skill["matrix_consumption"].items():
                 matrices.setdefault(self.path(path), []).append(row)
             skills[self.skill(key)] = {"topology_node": skill["topology_node"], "matrix_consumption": matrices,
-                "present_inputs": [self.path(path) for path in skill["behavior_inputs"] if path in files],
+                **{present: [self.path(path) for path in skill[field] if path in files]
+                   for present, field in (("present_inputs", "behavior_inputs"), ("present_shared", "shared_references"))},
                 **{field: [self.path(path) for path in skill[field]] for field in ("shared_references", "behavior_inputs")},
                 **{field: sorted(map(self.declaration, skill[field]), key=core.canonical_bytes) for field in (
                     "mapping_projection", "case_selection_projection", "expectation_mapping_projection")},
@@ -976,17 +978,21 @@ def compare(repository, base_revision, candidate_revision):
                 causes.setdefault(key, []).append({"path": path, "side": "both", "kind": "matrix-consumption-change"})
         if renames.rows and key in base["skills"] and key in candidate["skills"]:
             # An unchanged file or map entry can give an old or a new name, and so change what a skill consumes.
-            # A declared input counts again when the commit has it, because a rename can bring it or take it away.
+            # A declared input or shared file counts again when the commit has it, because a rename can bring it
+            # or take it away. The projections already compare which shared files are declared.
             # An entry without a valid review counts in the declared cases, but not in the owned ones.
-            old_inputs, new_inputs = ({(path, None, field) for field in ("behavior_inputs", "present_inputs")
-                                       for path in side["skills"][key][field]}
-                                      | {(case["source"], case["pointer"], "declared")
-                                         for case in side["skills"][key]["case_selection_projection"]}
-                                      | {(record["source"]["path"], record["pointer"], "owned")
-                                         for record in side["skills"][key]["records"] if _ordinary_record(record)}
-                                      for side in (base, candidate))
+            # Two old paths that meet at one new path stay two, because the skill then loses one of them.
+            old_inputs, new_inputs = (Counter([
+                *((path, None, field) for field in ("behavior_inputs", "present_inputs", "present_shared")
+                  for path in side["skills"][key][field]),
+                *((case["source"], case["pointer"], "declared") for case in side["skills"][key]["case_selection_projection"]),
+                *((record["source"]["path"], record["pointer"], "owned")
+                  for record in side["skills"][key]["records"] if _ordinary_record(record)),
+            ]) for side in (base, candidate))
+            # A changed file has a cause of its own only for a skill that reads it.
+            explained = {cause["path"] for cause in causes.get(key, [])}
             for side, inputs in (("base", old_inputs - new_inputs), ("candidate", new_inputs - old_inputs)):
-                for path in sorted({path for path, *_ in inputs}.difference(changed)):
+                for path in sorted({path for path, *_ in inputs} - explained):
                     causes.setdefault(key, []).append({"path": path, "side": side,
                                                        "kind": "input-consumption-change"})
         old = base["skills"].get(key, {}).get("mapping_projection", [])
@@ -1027,21 +1033,32 @@ def compare(repository, base_revision, candidate_revision):
     complete = base["roster_complete"] and candidate["roster_complete"] and not refusals and not unreviewed
 
     def supplied_case(record):
-        """Identify a case without a known owner by its place, its owners' new names, and the fixtures its commit has."""
+        """Identify a case without a known owner by its place, its owners' new names, and which fixtures its commit has."""
         return (record["source"]["path"], record["pointer"], frozenset(map(renames.skill, record["owners"])),
-                frozenset(fixture["path"] for fixture in record["fixtures"] if fixture["present"]))
+                tuple(fixture["path"] if fixture["present"] else None for fixture in record["fixtures"]))
 
-    def supplied_owner(diagnostic):
-        """Identify unknown owners by their file, their new names, and the declared inputs that the commit has."""
-        return (diagnostic["source"]["path"], frozenset(map(renames.skill, diagnostic["owners"])),
-                frozenset(diagnostic.get("inputs", [])))
+    def lost_rows(observed):
+        """List the scenario rows that do not find their case."""
+        return {(row["source"]["path"], row["pointer"]) for row in observed["diagnostics"]
+                if row.get("code") == "scenario-selector-unresolved"}
 
-    def unknown_owners(observed):
-        return [row for row in observed["diagnostics"]
-                if row.get("code") == "unknown-owner" and row.get("scope") != "production-release"]
+    def supplied_owner(diagnostic, owners, lost):
+        """Identify unknown owners by their place, their names, and what the commit has for them: a row's case or inputs.
+
+        A scenario row can give a name relative to its plugin, so its owners count under their new names.
+        A runtime declaration, which has no pointer, always gives the full name, and a rename never changes that.
+        """
+        place = diagnostic["source"]["path"], diagnostic.get("pointer")
+        names = owners if place[1] is None else map(renames.skill, owners)
+        return *place, place in lost, frozenset(names), frozenset(diagnostic.get("inputs", []))
+
+    def unknown_owner(row):
+        return row.get("code") == "unknown-owner" and row.get("scope") != "production-release"
 
     unowned_before = set(map(supplied_case, base["unresolved_records"]))
-    unknown_before = set(map(supplied_owner, unknown_owners(base)))
+    lost_before, lost_after = lost_rows(base), lost_rows(candidate)
+    unknown_before = {supplied_owner(row, written["owners"], lost_before)
+                      for row, written in zip(base["diagnostics"], observed_base["diagnostics"]) if unknown_owner(row)}
     # A skill row's old name can combine a new plugin with an old skill, which neither roster has.
     old_names = {*observed_base["skills"], *(row["old"] for row in renames.rows)}
     for side, observed in (("base", base), ("candidate", candidate)):
@@ -1058,11 +1075,12 @@ def compare(repository, base_revision, candidate_revision):
                 complete = False
                 unsupported.append({"code": "unknown-owner", "source": row.get("source"),
                     "owners": sorted(set(owners) - set(observed["skills"])), "side": side})
-        for diagnostic in unknown_owners(observed):
+        for diagnostic in filter(unknown_owner, observed["diagnostics"]):
             # Without changing the file that names an owner, a rename can take that name
-            # out of the roster, or bring or take away an input of an owner that was never in it.
+            # out of the roster, or bring or take away an input or a case of an owner that was never in it.
             by_rename = renames.rows and side == "candidate" and (
-                not old_names.isdisjoint(diagnostic["owners"]) or supplied_owner(diagnostic) not in unknown_before)
+                not old_names.isdisjoint(diagnostic["owners"])
+                or supplied_owner(diagnostic, diagnostic["owners"], lost_after) not in unknown_before)
             if by_rename or {diagnostic["source"]["path"], *diagnostic.get("inputs", [])}.intersection(changed):
                 complete = False
                 unsupported.append({**diagnostic, "side": side})
