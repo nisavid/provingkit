@@ -19,9 +19,10 @@ installs, these common workflows need companions in the same format:
 - **Mergecraft PR publication:** include Tricritical and Rolecasting for review,
   plus Versionkeeping for commits and pushes.
 - **Mergecraft repository setup** (`initializing-repositories`): include
-  Versionkeeping, Artifact Customs for any third-party component, and two
-  plugins from outside Provingkit: [Impeccable](https://github.com/pbakaus/impeccable)
-  and [Matt Pocock's skills](https://github.com/mattpocock/skills).
+  Versionkeeping, Artifact Customs for any third-party component, Tricritical
+  and Rolecasting for any required independent review, and two plugins from
+  outside Provingkit: [Impeccable](https://github.com/pbakaus/impeccable) and
+  [Matt Pocock's skills](https://github.com/mattpocock/skills).
 - **Artifact Customs:** add Rolecasting for delegation, Tricritical for review,
   Versionkeeping for Git, and Mergecraft for PRs, as your workflow needs.
 
