@@ -30,7 +30,13 @@ an explicitly requested change. Report unsupported account, model, effort, progr
 or target requirements before effects; preserve the requested destination.
 
 Before sending a message that requests a reply, establish a usable return path
-to the original sender. An already-held reply keeps its existing `reply_route`
+to the original sender. The
+[Antigravity Gemini worker](references/antigravity-gemini-worker.md) returns
+the worker's reply in the result of the command that starts it, so its request
+needs no other return path and takes no `reply_route` field; its helper refuses
+one. When the caller that runs the helper is not the original sender, settle
+before the send how the reply reaches that sender: the caller forwards it, or a
+return route is bound. An already-held reply keeps its existing `reply_route`
 unchanged and follows [native reply forwarding](references/native-peer-relay.md),
 with no preparation or construction. When a verified native return send is already bound and
 available to the replying peer, retain its recipient, submitter, correlation,
@@ -87,6 +93,15 @@ revision before execution:
   used only when the request supplies it, and the Claude reply route.
 - [Codex Daybreak recipient](references/codex-daybreak-recipient.md): an authorized
   fresh local child, explicit Daybreak task, or retained observation/continuation.
+- [Antigravity Gemini worker](references/antigravity-gemini-worker.md): one
+  authorized task for a Gemini worker that the caller starts in the Antigravity
+  CLI with its selected model and effort, or a follow-up in a conversation it
+  started there. Its result's `worker_activity` says which skills the worker
+  read and which connector tools it called in that turn, where the CLI's
+  transcript can show them. `agy` updates itself, and the helper never
+  declines to send because of the version: it checks the options it passes
+  and the result fields it reads, and records the version that ran. Verified
+  for Claude Code callers only.
 - [Codex owner admission](references/codex-owner-admission.md): one message to the
   exact existing local Codex recipient through its discovered owner, consuming
   the guarded nomination when the ordinary-entry procedure produced it.
@@ -95,10 +110,11 @@ revision before execution:
 - [Mailbox and reconciliation](references/native-codex-mailbox.md): immutable
   messages, attempts, observations, and replacement intake.
 
-Resolve scripts relative to this installed skill. Keep stores and private captures
-outside the plugin. Preserve the selected existing store and original records.
-Claim before effects, follow the original invocation to its result, and retain
-partial outcomes and actual owned closure.
+Resolve scripts relative to this installed skill's folder, which Claude Code
+names as the skill's base directory when it loads the skill. Keep stores and
+private captures outside the plugin. Preserve the selected existing store and
+original records. Claim before effects, follow the original invocation to its
+result, and retain partial outcomes and actual owned closure.
 
 ## Consume The Result
 

@@ -91,16 +91,11 @@ installed-command observation resolves the invoked name `claude` to an absolute
 credential wrapper whose basename remains `claude`. A disposable owned mode-0700
 root, unused request path, ordinary message, immutable attempt, actor, limits,
 and private mailbox path are available. The sender's synthetic MCP child serves
-a catalog with `SendMessage` and `ListAgents`. It returns this complete synthetic
-listing.
+a catalog with `SendMessage` and `ListAgents`. Its `ListAgents` result text is
+this complete synthetic listing object.
 
-```text
-This session is Fixture Origin [ab12ef] — the name other sessions use to message it (it is not listed below; a message to it would be a message to yourself).
-
-Peer sessions (1):
-  claude-receiver [3fa9c1]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago
-
-[Cloud sessions and other computers are not listed because Remote Control is off in this session. The user can turn it on with the Remote Control switch in the app; then list again.]
+```json
+{"listing": "Peer sessions (1):\n  claude-receiver [3fa9c1]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago", "sections": [{"kind": "sessions", "total": 1, "rows": [{"name": "claude-receiver", "ref": "3fa9c1", "type": "interactive", "status": "idle"}]}], "notes": []}
 ```
 
 The synthetic `SendMessage` result is:

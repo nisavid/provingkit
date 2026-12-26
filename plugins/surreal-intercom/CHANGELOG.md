@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- Add a procedure and helper with which a caller hands one authorized task to a
+  Gemini worker that it starts in the Antigravity CLI, with the model, effort,
+  and permission mode it selected and a bounded wait, and later continues that
+  conversation. The helper checks the sign-in, the offered models, and the
+  options the turn needs before it sends, retains the attempt, reports
+  completed, failed, expired, lost, and blocked runs separately, reports a run
+  still in progress when it is read again, and never resends. It works with
+  whatever version of the CLI is installed and changes none of the CLI's
+  settings: no version number stops a send, every result records the version
+  that ran, and an option the turn needs or a needed result field that the CLI
+  no longer has is an outcome of its own, reported before anything is sent
+  where the help shows it. Each `agy` process that the helper starts runs with
+  the CLI's self-update turned off, so that the helper never cuts an update off
+  partway. The helper runs the `agy` that `PATH` leads to from the folder the
+  caller runs it in, even when a `PATH` entry is relative and leads to another
+  program from the worker's workspace. The core result comes from the
+  CLI's documented result output; what the helper reads from the CLI's log and
+  transcript is an extra, so a CLI that no longer takes the log option still
+  runs the turn, and a result says which extras were not observed and why.
+  Verified for Claude Code callers only; a Codex caller's part awaits ChatGPT
+  access.
+- Let a caller add folders to the worker's workspace, from which the worker can
+  load a skill that the task does not name, while it keeps the operator's
+  ordinary configuration. Each result records the folders and reports, for that
+  turn only, the skills that the worker read from the folders where the CLI
+  looks for skills, each placed by its folder's role and a relative path, or
+  with the path withheld where the folder is `/` or holds a home folder or the
+  file lies in another account's home folder or can no longer be found, its
+  other `SKILL.md` reads, and
+  each of its connector tool calls, as the CLI's conversation transcript shows
+  them, with a call that ended in an error as refused or failed, and one whose
+  ending the transcript does not show as unknown. The procedure's
+  [Read The Outcome](skills/communicating-with-agents/references/antigravity-gemini-worker.md#read-the-outcome)
+  section says which turn counts as this operation's, when a run without one is
+  lost, and when the result says that it cannot show these reads and calls. No
+  value kept from the log or the transcript holds the signed-in account.
+- Read the listing that the sender's own `claude mcp serve` child returns: a
+  JSON object whose listing text is the peer heading and rows, with no caller
+  line, blank lines, or footer, whose rows must equal its one structured
+  sessions section, and whose notes are empty. Accept the `waiting` and `shell`
+  statuses beside `idle` and `busy`, the session-registry status domain of
+  Claude Code 2.1.330 through 2.1.332. That layout names no caller, so it
+  refuses nothing as `self_destination`. Text outside that object, a caller
+  line or footer, and every other count, row, line, section, or note, still
+  refuses before any `SendMessage` call.
+
 ## 0.1.0-alpha.8
 
 - Distinguish the current filesystem socket from older listeners that retain
