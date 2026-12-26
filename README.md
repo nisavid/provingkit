@@ -39,7 +39,7 @@ Download the plugins you want from [Releases](https://github.com/nisavid/proving
 - **Codex CLI:** extract the standard ZIPs into a [local marketplace](docs/install-and-update.md#codex-cli), then install them through `/plugins`.
 - **Claude Code:** pass the path to a downloaded `-claude.zip` to `claude --plugin-dir`; repeat the flag for each plugin to load in that session.
 - **ChatGPT:** upload the standard ZIPs through **Plugins**, **Personal**, **Add**, then **Upload plugin archive**.
-- **Claude web or desktop:** upload the Claude ZIPs through **Customize**, **Plugins**, **Add**, then **Upload plugin**.
+- **Claude web or desktop:** upload the Claude ZIPs through **Plugins** in the sidebar (or **Customize**, then **Plugins**, if the sidebar still shows **Customize**), **Add**, then **Upload plugin**.
 
 See the [installation guide](docs/install-and-update.md) for persistent Claude
 Code installation, updates, and setup details.
