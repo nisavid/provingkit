@@ -8,10 +8,14 @@
   `using-persistent-git-worktrees` and `checkpointing-and-publishing-git-work`:
   point every Git command at an empty hooks directory, switch hooks off per
   event with scratch-probe verification, report skipped hooks on standard error,
-  recheck repository configuration around Git commands, and refuse any key other
-  than `enabled` or `jobs` under a switched-off hook event's name (including
-  `hook.<event>.parallel`, valueless keys, included files, and worktree config)
-  before probing while keeping ordinary hook names with `.parallel` allowed.
+  recheck repository configuration around Git commands, run publication
+  transport checks, probes, and notices in the push-endpoint configuration
+  context, validate plain worktree includes before Git follows any include,
+  refuse hooks with valueless `event` or `command` declarations, and refuse
+  any key other than `enabled` or `jobs` under a switched-off hook event's
+  name (matched case-insensitively, including `hook.<event>.parallel`,
+  valueless keys, included files, and worktree config) before probing while
+  keeping other hook names with `.parallel` allowed.
 - Document that `using-persistent-git-worktrees` can create a worktree in a
   repository that guarded publication (`checkpointing-and-publishing-git-work`)
   will still refuse: worktree creation runs only local worktree commands and

@@ -665,6 +665,10 @@ class GraphiteTransportTests(unittest.TestCase):
             )
 
         with tempfile.TemporaryDirectory() as scratch:
+            empty_home = Path(scratch) / "home"
+            empty_home.mkdir(mode=0o700)
+            plain_environment["HOME"] = str(empty_home)
+            plain_environment["XDG_CONFIG_HOME"] = str(empty_home / "xdg")
             repo = Path(scratch) / "repo"
             repo.mkdir(mode=0o700)
             remote = Path(scratch) / "remote.git"
@@ -693,9 +697,7 @@ class GraphiteTransportTests(unittest.TestCase):
             )
             hook.chmod(0o700)
 
-            with mock.patch.dict(
-                os.environ, {GRAPHITE.GIT_CONFIG_PROFILE_ENV: "host-compatible"}
-            ):
+            with self._user_environment(empty_home, "host-compatible"):
                 GRAPHITE._run(
                     ["git", "push", str(remote), "HEAD:refs/heads/guarded"], cwd=repo
                 )
@@ -761,6 +763,9 @@ class GraphiteTransportTests(unittest.TestCase):
                 GRAPHITE.GIT_CONFIG_PROFILE_ENV: profile,
                 "HOME": str(home),
                 "XDG_CONFIG_HOME": str(home / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
             },
         )
 
@@ -891,7 +896,13 @@ class GraphiteTransportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             repo, home, marker, _secret = self._hook_notice_fixture(scratch)
             configured = self._configured_hook_in_notice(repo, home, marker)
-            failure = GRAPHITE.GraphiteTransportError("stack must be a non-empty list")
+            request = {
+                "schema_version": GRAPHITE.SCHEMA_VERSION,
+                "repository": "owner/repo",
+                "repository_root": str(repo),
+                "current_branch": "main",
+                "stack": [],
+            }
             stdout, stderr = io.StringIO(), io.StringIO()
             with (
                 self._user_environment(home, "host-compatible"),
@@ -900,12 +911,7 @@ class GraphiteTransportTests(unittest.TestCase):
                     "argv",
                     ["submit_draft_stack", "plan", "--request", "r", "--output", "o"],
                 ),
-                mock.patch.object(
-                    GRAPHITE,
-                    "_strict_json",
-                    return_value={"repository_root": str(repo)},
-                ),
-                mock.patch.object(GRAPHITE, "build_plan", side_effect=failure),
+                mock.patch.object(GRAPHITE, "_strict_json", return_value=request),
                 redirect_stdout(stdout),
                 redirect_stderr(stderr),
             ):
@@ -926,6 +932,123 @@ class GraphiteTransportTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(lines[-1], "ERROR: stack must be a non-empty list")
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertFalse(marker.exists())
+
+    def test_invalid_plan_request_runs_no_git_command_and_prints_no_notice(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker, _secret = self._hook_notice_fixture(scratch)
+            cases = (
+                (
+                    "missing-fields",
+                    {"schema_version": 999, "repository_root": str(repo)},
+                    "ERROR: request has unsupported or missing fields",
+                ),
+                (
+                    "wrong-schema-version",
+                    {
+                        "schema_version": 999,
+                        "repository": "owner/repo",
+                        "repository_root": str(repo),
+                        "current_branch": "main",
+                        "stack": [],
+                    },
+                    f"ERROR: request schema_version must be {GRAPHITE.SCHEMA_VERSION}",
+                ),
+            )
+            for label, bad_request, expected_error in cases:
+                with self.subTest(case=label):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with (
+                        self._user_environment(home, "host-compatible"),
+                        mock.patch.object(
+                            sys,
+                            "argv",
+                            [
+                                "submit_draft_stack",
+                                "plan",
+                                "--request",
+                                "r",
+                                "--output",
+                                "o",
+                            ],
+                        ),
+                        mock.patch.object(
+                            GRAPHITE, "_strict_json", return_value=bad_request
+                        ),
+                        mock.patch.object(
+                            GRAPHITE,
+                            "_run_raw",
+                            side_effect=AssertionError("Git must not run"),
+                        ) as run_raw,
+                        redirect_stdout(stdout),
+                        redirect_stderr(stderr),
+                    ):
+                        self.assertEqual(GRAPHITE.main(), 1)
+                    run_raw.assert_not_called()
+                    lines = stderr.getvalue().splitlines()
+                    self.assertEqual(
+                        [line for line in lines if line.startswith("notice: ")], []
+                    )
+                    self.assertEqual(lines, [expected_error])
+                    self.assertEqual(stdout.getvalue(), "")
+            self.assertFalse(marker.exists())
+
+    def test_failed_policy_check_runs_policy_and_probe_once_without_notice(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(
+                scratch,
+                '[hook "team"]\n'
+                '\tcommand = "{touch}"\n'
+                "\tevent = reference-transaction\n",
+            )
+            request = {
+                "schema_version": GRAPHITE.SCHEMA_VERSION,
+                "repository": "owner/repo",
+                "repository_root": str(repo),
+                "current_branch": "main",
+                "stack": [],
+            }
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                self._user_environment(home, "host-compatible"),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    ["submit_draft_stack", "plan", "--request", "r", "--output", "o"],
+                ),
+                mock.patch.object(GRAPHITE, "_strict_json", return_value=request),
+                mock.patch.object(
+                    GRAPHITE,
+                    "_establish_inert_git_policy",
+                    wraps=GRAPHITE._establish_inert_git_policy,
+                ) as establish,
+                mock.patch.object(
+                    GRAPHITE,
+                    "_git_honors_hook_event_switch",
+                    return_value=False,
+                ) as probe,
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(GRAPHITE.main(), 1)
+            self.assertEqual(establish.call_count, 1)
+            self.assertEqual(probe.call_count, 1)
+            lines = stderr.getvalue().splitlines()
+            self.assertEqual(
+                [line for line in lines if line.startswith("notice: ")], []
+            )
+            self.assertEqual(
+                lines,
+                [
+                    "ERROR: Git was not shown to keep configured hooks switched off: "
+                    "reference-transaction"
+                ],
+            )
             self.assertEqual(stdout.getvalue(), "")
             self.assertFalse(marker.exists())
 
@@ -1174,6 +1297,112 @@ class GraphiteTransportTests(unittest.TestCase):
                     probe.assert_not_called()
             self.assertFalse(marker.exists())
 
+    def test_user_level_configured_hook_with_valueless_event_or_command_is_refused(
+        self,
+    ) -> None:
+        secret = "valueless-graphite-secret-8f2a1c"
+        cases = {
+            "valueless event after valid event": (
+                '[hook "team"]\n'
+                "\tevent = reference-transaction\n"
+                "\tevent\n"
+                '\tcommand = "{touch} # {secret}"\n'
+            ),
+            "valueless event before valid event": (
+                '[hook "team"]\n'
+                "\tevent\n"
+                "\tevent = reference-transaction\n"
+                '\tcommand = "{touch} # {secret}"\n'
+            ),
+            "valueless event then reset then valid event": (
+                '[hook "team"]\n'
+                "\tevent\n"
+                "\tevent =\n"
+                "\tevent = reference-transaction\n"
+                '\tcommand = "{touch} # {secret}"\n'
+            ),
+            "valueless command": (
+                '[hook "team"]\n'
+                "\tevent = reference-transaction\n"
+                "\tcommand\n"
+            ),
+            "valueless command before valid command": (
+                '[hook "team"]\n'
+                "\tevent = reference-transaction\n"
+                "\tcommand\n"
+                '\tcommand = "{touch} # {secret}"\n'
+            ),
+            "valueless command after valid command": (
+                '[hook "team"]\n'
+                "\tevent = reference-transaction\n"
+                '\tcommand = "{touch} # {secret}"\n'
+                "\tcommand\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            for label, lines in cases.items():
+                with self.subTest(case=label):
+                    (home / ".gitconfig").write_text(
+                        lines.format(
+                            touch=f"touch {shlex.quote(str(marker))}",
+                            secret=secret,
+                        ),
+                        encoding="utf-8",
+                    )
+                    with (
+                        self._user_environment(home, "host-compatible"),
+                        mock.patch.object(
+                            GRAPHITE, "_git_honors_hook_event_switch"
+                        ) as probe,
+                    ):
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError,
+                            r"unsafe Git configuration: hook\.\*\.command",
+                        ) as raised:
+                            GRAPHITE._run(
+                                ["git", "symbolic-ref", "HEAD", "refs/heads/probe"],
+                                cwd=repo,
+                            )
+                        self.assertNotIn(secret, str(raised.exception))
+                        self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                    probe.assert_not_called()
+            self.assertFalse(marker.exists())
+
+    def test_mixed_case_event_named_hook_and_keys_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            cases = (
+                (
+                    "mixed-case-hook-name",
+                    '[hook "Update"]\n'
+                    "\tevent = reference-transaction\n"
+                    f'\tcommand = "touch {shlex.quote(str(marker))}"\n',
+                    r"unsafe Git configuration: hook\.\*\.command",
+                ),
+                (
+                    "mixed-case-event-parallel",
+                    '[hook "Pre-Push"]\n\tparallel = true\n',
+                    r"unsafe Git configuration: hook\.<event>\.\*",
+                ),
+            )
+            for label, config_text, pattern in cases:
+                with self.subTest(case=label):
+                    (home / ".gitconfig").write_text(config_text, encoding="utf-8")
+                    with (
+                        self._user_environment(home, "host-compatible"),
+                        mock.patch.object(
+                            GRAPHITE, "_git_honors_hook_event_switch"
+                        ) as probe,
+                    ):
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError, pattern
+                        ):
+                            GRAPHITE._run(["git", "status", "--porcelain"], cwd=repo)
+                        self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                    probe.assert_not_called()
+            self.assertFalse(marker.exists())
+
     def test_event_named_hook_keys_are_refused_before_probing(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo, home, marker = self._hook_switch_fixture(scratch, "")
@@ -1408,6 +1637,15 @@ class GraphiteTransportTests(unittest.TestCase):
                     False,
                 ),
             )
+            def build_plan_stub(_request):
+                GRAPHITE._establish_inert_git_policy(repo)
+                GRAPHITE._establish_inert_git_policy(repo)
+                return plan
+
+            def execute_stub(_plan, _output):
+                GRAPHITE._establish_inert_git_policy(repo)
+                raise failure
+
             for arguments, status, expects_notice in cases:
                 with self.subTest(operation=arguments[0]):
                     stdout, stderr = io.StringIO(), io.StringIO()
@@ -1417,10 +1655,14 @@ class GraphiteTransportTests(unittest.TestCase):
                         mock.patch.object(
                             GRAPHITE, "_strict_json", return_value=plan["request"]
                         ),
-                        mock.patch.object(GRAPHITE, "build_plan", return_value=plan),
+                        mock.patch.object(
+                            GRAPHITE, "build_plan", side_effect=build_plan_stub
+                        ),
                         mock.patch.object(GRAPHITE, "_write_private_json"),
                         mock.patch.object(GRAPHITE, "_load_plan", return_value=plan),
-                        mock.patch.object(GRAPHITE, "execute", side_effect=failure),
+                        mock.patch.object(
+                            GRAPHITE, "execute", side_effect=execute_stub
+                        ),
                         mock.patch.object(GRAPHITE, "_load_handoff", return_value={}),
                         mock.patch.object(
                             GRAPHITE, "repair", return_value={"status": "done"}
@@ -1453,13 +1695,13 @@ class GraphiteTransportTests(unittest.TestCase):
     def test_graphite_blocks_configured_filters_and_hooks_and_disables_hook_events(
         self,
     ) -> None:
-        with mock.patch.dict(
-            os.environ, {GRAPHITE.GIT_CONFIG_PROFILE_ENV: "host-compatible"}
-        ):
-            for kind in ("filter", "hook"):
-                for name in ("probe", ""):
-                    with self.subTest(kind=kind, name=name):
-                        with tempfile.TemporaryDirectory() as scratch:
+        for kind in ("filter", "hook"):
+            for name in ("probe", ""):
+                with self.subTest(kind=kind, name=name):
+                    with tempfile.TemporaryDirectory() as scratch:
+                        empty_home = Path(scratch) / "home"
+                        empty_home.mkdir(mode=0o700)
+                        with self._user_environment(empty_home, "host-compatible"):
                             repo = Path(scratch) / "repo"
                             repo.mkdir(mode=0o700)
                             subprocess.run(
@@ -1514,12 +1756,15 @@ class GraphiteTransportTests(unittest.TestCase):
                                 GRAPHITE._run(["git", "status", "--short"], cwd=repo)
                             self.assertFalse(marker.exists())
 
-            for label, raw_snippet in (
-                ("hook-cr", b'[hook "a\rb"]\n\tevent = post-index-change\n\tcommand = "true"\n'),
-                ("url-cr", b'[url "https://example.invalid/\r"]\n\tinsteadOf = https://github.com/\n'),
-            ):
-                with self.subTest(label=label):
-                    with tempfile.TemporaryDirectory() as scratch:
+        for label, raw_snippet in (
+            ("hook-cr", b'[hook "a\rb"]\n\tevent = post-index-change\n\tcommand = "true"\n'),
+            ("url-cr", b'[url "https://example.invalid/\r"]\n\tinsteadOf = https://github.com/\n'),
+        ):
+            with self.subTest(label=label):
+                with tempfile.TemporaryDirectory() as scratch:
+                    empty_home = Path(scratch) / "home"
+                    empty_home.mkdir(mode=0o700)
+                    with self._user_environment(empty_home, "host-compatible"):
                         repo = Path(scratch) / "repo"
                         repo.mkdir(mode=0o700)
                         subprocess.run(
@@ -1535,7 +1780,10 @@ class GraphiteTransportTests(unittest.TestCase):
                         ):
                             GRAPHITE._run(["git", "status", "--short"], cwd=repo)
 
-            with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory() as scratch:
+            empty_home = Path(scratch) / "home"
+            empty_home.mkdir(mode=0o700)
+            with self._user_environment(empty_home, "host-compatible"):
                 repo = Path(scratch) / "repo"
                 repo.mkdir(mode=0o700)
                 subprocess.run(

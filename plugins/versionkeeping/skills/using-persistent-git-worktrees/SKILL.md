@@ -53,17 +53,20 @@ clone, root, and target immediately around `git worktree add`; disables ambient
 Git hooks and terminal prompts; disables implicit signing; switches configured
 hooks off per event (`hook.<event>.enabled=false`) on every Git command it runs
 so it never runs a configured hook, blocking on a configured hook when the
-installed Git is not shown to honor the switch or when a hook targets an event
-the creator does not switch off; rejects any key other than `enabled` or `jobs`
-under a switched-off event's name (such as `hook.<event>.parallel`, including
-valueless declarations) across direct, included, and worktree configuration
-before probing because Git can treat that name as a hook friendly-name and
-ignore the per-event switch, while keeping ordinary hook names with `.parallel`
-allowed; follows plain repository `include.path` entries
-whose targets are readable regular files passing its ownership, permission,
-symlink, cycle, and nesting-depth rules and judges every key they bring in,
-while refusing conditional includes (`includeIf`), per-worktree includes, and
-unresolved or unsafe include targets; rejects filters, signing programs,
+installed Git is not shown to honor the switch, when a hook has a valueless
+`event` or `command` declaration, when a hook targets an event the creator does
+not switch off, or when a hook is named like a switched-off event (matched
+case-insensitively); rejects any key other than `enabled` or `jobs` under a
+switched-off event's name (matched case-insensitively, such as
+`hook.<event>.parallel`, including valueless declarations) across direct,
+included, and worktree configuration before probing because Git can treat that
+name as a hook friendly-name and ignore the per-event switch, while keeping
+other hook names with `.parallel` allowed; validates plain repository
+`include.path` entries before Git follows any include, accepting only readable
+regular files passing its ownership, permission, symlink, cycle, and
+nesting-depth rules and judging every key they bring in, while refusing
+conditional includes (`includeIf`), per-worktree includes, and unresolved or
+unsafe include targets; rejects filters, signing programs,
 helpers, `core.hooksPath`, and other executable configuration without exposing
 config values or include targets; uses a credential-minimized environment;
 closes stdin; bounds every Git call; and verifies the resulting worktree's exact

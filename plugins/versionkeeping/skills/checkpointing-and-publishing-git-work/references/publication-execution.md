@@ -293,14 +293,19 @@ tools first try the switch for that hook's events, once per run for each event,
 in a scratch repository that loads no user-level or system-level configuration.
 They stop with `GIT_HOOK_SWITCH_UNVERIFIED` when the installed Git is not shown
 to honor the switch, and with `UNSAFE_GIT_CONFIGURATION` when such a hook has
-no event, names an event the tools do not switch off, or is named like an
-event. Both profiles also stop with `UNSAFE_GIT_CONFIGURATION` before probing
-when repository, worktree, or (in the default profile) user-level,
-system-level, or included configuration sets any key other than `enabled` or
-`jobs` under a switched-off event's name (such as `hook.<event>.parallel`,
-including valueless declarations), because Git can treat that name as a hook
-friendly-name and ignore the per-event switch; ordinary hook names with
-`.parallel` stay allowed.
+no event, has a valueless `event` or `command` declaration, names an event the
+tools do not switch off, or is named like an event (matched
+case-insensitively). Both profiles also stop with `UNSAFE_GIT_CONFIGURATION`
+before probing when repository, worktree, or (in the default profile)
+user-level, system-level, or included configuration sets any key other than
+`enabled` or `jobs` under a switched-off event's name (matched
+case-insensitively, such as `hook.<event>.parallel`, including valueless
+declarations), because Git can treat that name as a hook friendly-name and
+ignore the per-event switch; other hook names with `.parallel` stay allowed.
+Transport commands (`ls-remote`, `fetch`, and `push`) run these configuration
+checks and probes in the same ephemeral push-endpoint configuration context as
+the transport command itself, so conditional user-level or system-level
+includes matching the push endpoint are judged before transport runs.
 
 `using-persistent-git-worktrees` can create a worktree in a repository that
 guarded publication still refuses. Worktree creation runs only local commands
@@ -324,10 +329,11 @@ Each planner and executor, for publication and for remote ref deletion, prints
 one `notice:` line on standard error that names each hook left out in this
 repository. The notice speaks for this repository only: a hook it names can
 still run in the repository that receives a push, as described above. It prints
-the line once, after its first configuration check passes. The line names every
-executable hook file in the hooks directory Git would use, and every hook
-defined in Git configuration, for any event the tools switch off, whether or
-not the run reaches that event. The notice is built from file names, file
+the line once per run when at least one configuration check passes, naming
+every executable hook file in the hooks directory Git would use and every hook
+defined in Git configuration (including hooks revealed only by the transport
+endpoint configuration) for any event the tools switch off, whether or not the
+run reaches that event. The notice is built from file names, file
 modes, configuration key names, and the event and enabled values of configured
 hooks. It never runs a hook and never reads or prints a hook file or a hook
 command. The JSON document on standard output does not change. Relay the notice

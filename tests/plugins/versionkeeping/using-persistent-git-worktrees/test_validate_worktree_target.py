@@ -438,8 +438,21 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 ):
                     module.create_worktree(receipt)
 
+    def _init_minimal_git_dir(self, clone: Path) -> None:
+        git_dir = clone / ".git"
+        git_dir.mkdir(mode=0o700, exist_ok=True)
+        (git_dir / "objects").mkdir(mode=0o700, exist_ok=True)
+        (git_dir / "refs").mkdir(mode=0o700, exist_ok=True)
+        (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (git_dir / "config").write_text(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+            encoding="utf-8",
+        )
+        (git_dir / "config").chmod(0o600)
+
     def test_creation_uses_one_guarded_git_flow_and_verifies_result(self) -> None:
         module = load_validator_module()
+        self._init_minimal_git_dir(self.clone)
         receipt = module.validated_target(self.clone, "feature", "topic/feature")
         target = self.root / "project.wt" / "feature"
         calls = []
@@ -517,6 +530,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
     def test_unrelated_runtime_sibling_preserves_completed_creation(self) -> None:
         module = load_validator_module()
+        self._init_minimal_git_dir(self.clone)
         receipt = module.validated_target(self.clone, "feature", "topic/feature")
         # Git effects are inert; selection, binding, checks and result handling
         # execute normally. This does not prove a live Git worktree operation.
@@ -554,6 +568,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
     def test_runtime_drift_before_execution_blocks_without_running_git(self) -> None:
         module = load_validator_module()
+        self._init_minimal_git_dir(self.clone)
         receipt = module.validated_target(self.clone, "feature", "topic/feature")
         runner = mock.Mock()
         with mock.patch.object(
@@ -565,6 +580,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
     def test_runtime_drift_after_mutation_is_unknown(self) -> None:
         module = load_validator_module()
+        self._init_minimal_git_dir(self.clone)
         receipt = module.validated_target(self.clone, "feature", "topic/feature")
         mutated = False
         original = module.recheck_host_executable
@@ -593,6 +609,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
     def test_failed_or_timed_out_mutation_is_unknown_without_a_target(self) -> None:
         module = load_validator_module()
+        self._init_minimal_git_dir(self.clone)
 
         for outcome in ("failed", "timeout"):
             with self.subTest(outcome=outcome):
@@ -621,6 +638,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
     def test_existing_branch_requires_and_verifies_exact_local_branch(self) -> None:
         module = load_validator_module()
+        self._init_minimal_git_dir(self.clone)
         receipt = module.validated_target(self.clone, "feature", "topic/existing")
         target = Path(receipt["worktree_path"])
         commands = []
@@ -896,13 +914,19 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             self.root.chmod(0o700)
 
     def _init_committed_clone(
-        self, clone: Path, *, attributes: str | None = None
+        self,
+        clone: Path,
+        *,
+        attributes: str | None = None,
+        env: dict[str, str] | None = None,
     ) -> None:
         clone.mkdir(mode=0o700, exist_ok=True)
         subprocess.run(
             ["/usr/bin/git", "init", "-q", "-b", "main", str(clone)],
             check=True,
             capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
         (clone / ".git").chmod(0o700)
         (clone / ".git/config").chmod(0o600)
@@ -913,6 +937,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ["/usr/bin/git", "-C", str(clone), "add", "."],
             check=True,
             capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
         subprocess.run(
             [
@@ -930,6 +956,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ],
             check=True,
             capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
 
     def _run_validator_for(
@@ -941,6 +969,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         create: bool = True,
         existing_branch: bool = False,
         env: dict[str, str] | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         arguments = [
             sys.executable,
@@ -962,6 +991,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             capture_output=True,
             text=True,
             env=env,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
         )
 
     def test_plain_include_with_admitted_keys_creates_worktree(self) -> None:
@@ -1088,31 +1119,32 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
     def test_plain_include_blocks_unresolved_cyclic_deep_and_unsafe_targets(
         self,
     ) -> None:
-        scenarios = (
-            "missing",
-            "unreadable",
-            "cycle",
-            "too-deep",
-            "world-writable",
-            "symlink-target",
-            "symlink-ancestor",
-            "symlink-dotdot",
-            "writable-parent",
-            "writable-dotdot",
-            "writable-ancestor-dotdot",
-            "writable-external-dotdot",
-            "root-dotdot",
-            "prefix-missing",
-            "prefix-double-slash-writable",
-            "prefix-nested",
-            "directory-target",
-            "trailing-dot",
-            "tilde-trailing-dot",
-            "empty-value",
-            "valueless",
-            "subsection-include",
-        )
-        for scenario in scenarios:
+        expected_reasons = {
+            "missing": "Git configuration include target is missing or unreadable",
+            "unreadable": "Git configuration include target is missing or unreadable",
+            "cycle": "Git configuration include cycle detected",
+            "too-deep": "Git configuration include nesting exceeds limit",
+            "fifo": "Git configuration include target must be a regular file",
+            "world-writable": "Git configuration include target must not be group- or world-writable",
+            "symlink-target": "Git configuration include target must not be a symlink",
+            "symlink-ancestor": "Git configuration include target must not be a symlink",
+            "symlink-dotdot": "Git configuration include target must not be a symlink",
+            "writable-parent": "Git configuration include target ancestry must not be group- or world-writable",
+            "writable-dotdot": "Git configuration include target ancestry must not be group- or world-writable",
+            "writable-ancestor-dotdot": "Git configuration include target ancestry must not be group- or world-writable",
+            "writable-external-dotdot": "Git configuration include target ancestry must not be group- or world-writable",
+            "root-dotdot": "Git configuration include target ancestry is unsafe",
+            "prefix-missing": "Git configuration include target cannot be resolved",
+            "prefix-double-slash-writable": "Git configuration include target cannot be resolved",
+            "prefix-nested": "Git configuration include target cannot be resolved",
+            "directory-target": "Git configuration include target must be a regular file",
+            "trailing-dot": "Git configuration include target is missing or unreadable",
+            "tilde-trailing-dot": "Git configuration include target is missing or unreadable",
+            "empty-value": "Git configuration include target is missing or unreadable",
+            "valueless": "Git configuration include target is missing or unreadable",
+            "subsection-include": "unsafe Git configuration: include*.path",
+        }
+        for scenario, expected_reason in expected_reasons.items():
             with self.subTest(scenario=scenario):
                 with tempfile.TemporaryDirectory() as scratch:
                     base = Path(scratch).resolve()
@@ -1153,6 +1185,10 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                                 path.write_text(text, encoding="utf-8")
                                 path.chmod(0o600)
                             inc_val = f"{secret}-0.cfg"
+                        elif scenario == "fifo":
+                            fifo = clone / ".git" / f"{secret}.fifo"
+                            os.mkfifo(fifo, 0o600)
+                            inc_val = fifo.name
                         elif scenario == "world-writable":
                             target = clone / ".git" / f"{secret}.cfg"
                             target.write_text(
@@ -1356,17 +1392,29 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             else:
                                 handle.write(f"[include]\n\tpath = {inc_val}\n")
 
-                        run_env = (
-                            {**os.environ, "HOME": str(base / "home")}
+                        env_home = (
+                            base / "home"
                             if scenario == "tilde-trailing-dot"
-                            else None
+                            else base / "empty-home"
                         )
-                        result = self._run_validator_for(clone, env=run_env)
+                        env_home.mkdir(mode=0o700, exist_ok=True)
+                        run_env = {
+                            **os.environ,
+                            "HOME": str(env_home),
+                            "XDG_CONFIG_HOME": str(env_home / "xdg"),
+                            "GIT_CONFIG_GLOBAL": os.devnull,
+                            "GIT_CONFIG_NOSYSTEM": "1",
+                            "GIT_CONFIG_SYSTEM": os.devnull,
+                        }
+                        result = self._run_validator_for(
+                            clone, env=run_env, timeout=10
+                        )
                         self.assertEqual(
                             result.returncode, 2, result.stdout + result.stderr
                         )
                         payload = json.loads(result.stdout)
                         self.assertEqual(payload["status"], "blocked")
+                        self.assertEqual(payload["reason"], expected_reason)
                         self.assertNotIn(secret, result.stdout + result.stderr)
                     finally:
                         if unreadable_path is not None:
@@ -1375,6 +1423,556 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             path.chmod(0o700)
                         if extra_tempdir is not None:
                             extra_tempdir.cleanup()
+
+    def test_plain_include_blocks_fifo_before_git_reads_config_across_layouts(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            empty_home = base / "home"
+            empty_home.mkdir(mode=0o700)
+            isolated_env = {
+                **os.environ,
+                "HOME": str(empty_home),
+                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+
+            # 1. Separate git-dir (.git file with relative gitdir:)
+            sep_git_dir = base / "separate-git-dir"
+            rel_clone = base / "rel-checkout"
+            rel_clone.mkdir(mode=0o700)
+            subprocess.run(
+                [
+                    "/usr/bin/git",
+                    "init",
+                    "-q",
+                    "-b",
+                    "main",
+                    f"--separate-git-dir={sep_git_dir}",
+                    str(rel_clone),
+                ],
+                check=True,
+                capture_output=True,
+                env=isolated_env,
+            )
+            sep_git_dir.chmod(0o700)
+            (sep_git_dir / "config").chmod(0o600)
+            (rel_clone / ".git").write_text(
+                "gitdir: ../separate-git-dir\n", encoding="utf-8"
+            )
+            (rel_clone / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+            subprocess.run(
+                ["/usr/bin/git", "-C", str(rel_clone), "add", "tracked.txt"],
+                check=True,
+                capture_output=True,
+                env=isolated_env,
+            )
+            subprocess.run(
+                [
+                    "/usr/bin/git",
+                    "-C",
+                    str(rel_clone),
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "init",
+                ],
+                check=True,
+                capture_output=True,
+                env=isolated_env,
+            )
+            sep_fifo = sep_git_dir / "sep-secret.fifo"
+            os.mkfifo(sep_fifo, 0o600)
+            with (sep_git_dir / "config").open("a", encoding="utf-8") as handle:
+                handle.write(f"[include]\n\tpath = {sep_fifo.name}\n")
+            with self.subTest(layout="gitfile"):
+                result = self._run_validator_for(
+                    rel_clone, env=isolated_env, timeout=10
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must be a regular file",
+                )
+                self.assertNotIn("sep-secret", result.stdout + result.stderr)
+
+            # 2. Linked worktree (commondir)
+            main_clone = base / "main-clone"
+            self._init_committed_clone(main_clone)
+            created = self._run_validator_for(
+                main_clone,
+                name="linked",
+                branch="topic/linked",
+                env=isolated_env,
+                timeout=10,
+            )
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            linked_clone = base / "main-clone.wt" / "linked"
+            linked_clone.chmod(0o700)
+            common_fifo = main_clone / ".git" / "common-secret.fifo"
+            os.mkfifo(common_fifo, 0o600)
+            base_main_cfg = (main_clone / ".git/config").read_bytes()
+            with (main_clone / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write(f"[include]\n\tpath = {common_fifo.name}\n")
+            with self.subTest(layout="linked-worktree-commondir"):
+                result = self._run_validator_for(
+                    linked_clone,
+                    name="nested",
+                    branch="topic/nested",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must be a regular file",
+                )
+                self.assertNotIn("common-secret", result.stdout + result.stderr)
+
+            # 3. config.worktree with include.path pointing to a FIFO
+            (main_clone / ".git/config").write_bytes(base_main_cfg)
+            with (main_clone / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write("[extensions]\n\tworktreeConfig = true\n")
+            linked_git_dir = main_clone / ".git/worktrees/linked"
+            wt_fifo = linked_git_dir / "wt-secret.fifo"
+            os.mkfifo(wt_fifo, 0o600)
+            wt_cfg = linked_git_dir / "config.worktree"
+            wt_cfg.write_text(f"[include]\n\tpath = {wt_fifo.name}\n", encoding="utf-8")
+            wt_cfg.chmod(0o600)
+            with self.subTest(layout="config-worktree-include-fifo"):
+                result = self._run_validator_for(
+                    linked_clone,
+                    name="nested-wt-inc",
+                    branch="topic/nested-wt-inc",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "unsafe Git configuration: worktree include.path",
+                )
+                self.assertNotIn("wt-secret", result.stdout + result.stderr)
+
+            # 4. config.worktree itself is a FIFO
+            wt_cfg.unlink()
+            os.mkfifo(wt_cfg, 0o600)
+            with self.subTest(layout="config-worktree-itself-fifo"):
+                result = self._run_validator_for(
+                    linked_clone,
+                    name="nested-wt-fifo",
+                    branch="topic/nested-wt-fifo",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration file must be a regular file",
+                )
+
+    def test_creates_worktree_when_dot_git_is_symlink_to_git_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            empty_home = base / "home"
+            empty_home.mkdir(mode=0o700)
+            isolated_env = {
+                **os.environ,
+                "HOME": str(empty_home),
+                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+
+            clone = base / "project"
+            self._init_committed_clone(clone, env=isolated_env)
+            real_git_dir = base / "real-git-dir"
+            (clone / ".git").rename(real_git_dir)
+            real_git_dir.chmod(0o700)
+            (real_git_dir / "config").chmod(0o600)
+            (clone / ".git").symlink_to(real_git_dir, target_is_directory=True)
+            base_cfg = (real_git_dir / "config").read_bytes()
+
+            with self.subTest(case="plain"):
+                result = self._run_validator_for(
+                    clone,
+                    name="plain",
+                    branch="topic/plain",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "created")
+                actual_branch = subprocess.check_output(
+                    [
+                        "/usr/bin/git",
+                        "-C",
+                        payload["worktree_path"],
+                        "symbolic-ref",
+                        "--short",
+                        "HEAD",
+                    ],
+                    text=True,
+                    env=isolated_env,
+                    stdin=subprocess.DEVNULL,
+                ).strip()
+                self.assertEqual(actual_branch, "topic/plain")
+
+            with self.subTest(case="absolute-include"):
+                abs_inc = base / "safe.cfg"
+                abs_inc.write_text(
+                    "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
+                )
+                abs_inc.chmod(0o600)
+                (real_git_dir / "config").write_bytes(base_cfg)
+                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
+                    handle.write(f"[include]\n\tpath = {abs_inc}\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="abs-inc",
+                    branch="topic/abs-inc",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["status"], "created")
+
+            with self.subTest(case="relative-fifo-include-blocked"):
+                rel_fifo = real_git_dir / "dotgit-rel-secret.fifo"
+                os.mkfifo(rel_fifo, 0o600)
+                (real_git_dir / "config").write_bytes(base_cfg)
+                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
+                    handle.write(f"[include]\n\tpath = {rel_fifo.name}\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="rel-fifo",
+                    branch="topic/rel-fifo",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must not be a symlink",
+                )
+                self.assertNotIn("dotgit-rel-secret", result.stdout + result.stderr)
+
+            with self.subTest(case="absolute-fifo-include-blocked"):
+                abs_fifo = base / "dotgit-abs-secret.fifo"
+                os.mkfifo(abs_fifo, 0o600)
+                (real_git_dir / "config").write_bytes(base_cfg)
+                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
+                    handle.write(f"[include]\n\tpath = {abs_fifo}\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="abs-fifo",
+                    branch="topic/abs-fifo",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must be a regular file",
+                )
+                self.assertNotIn("dotgit-abs-secret", result.stdout + result.stderr)
+
+    def test_creates_worktree_when_git_config_is_symlink_to_regular_file(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            empty_home = base / "home"
+            empty_home.mkdir(mode=0o700)
+            isolated_env = {
+                **os.environ,
+                "HOME": str(empty_home),
+                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+
+            clone = base / "project"
+            self._init_committed_clone(clone, env=isolated_env)
+            ext_dir = base / "external-config"
+            ext_dir.mkdir(mode=0o700)
+            real_config = ext_dir / "repo.gitconfig"
+            (clone / ".git/config").rename(real_config)
+            real_config.chmod(0o600)
+            (clone / ".git/config").symlink_to(real_config)
+            base_cfg = real_config.read_bytes()
+
+            with self.subTest(case="plain"):
+                result = self._run_validator_for(
+                    clone,
+                    name="plain",
+                    branch="topic/plain",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "created")
+                actual_branch = subprocess.check_output(
+                    [
+                        "/usr/bin/git",
+                        "-C",
+                        payload["worktree_path"],
+                        "symbolic-ref",
+                        "--short",
+                        "HEAD",
+                    ],
+                    text=True,
+                    env=isolated_env,
+                    stdin=subprocess.DEVNULL,
+                ).strip()
+                self.assertEqual(actual_branch, "topic/plain")
+
+            with self.subTest(case="relative-include"):
+                rel_inc = clone / ".git/extra.cfg"
+                rel_inc.write_text(
+                    "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
+                )
+                rel_inc.chmod(0o600)
+                real_config.write_bytes(base_cfg)
+                with real_config.open("a", encoding="utf-8") as handle:
+                    handle.write("[include]\n\tpath = extra.cfg\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="rel-inc",
+                    branch="topic/rel-inc",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["status"], "created")
+
+            with self.subTest(case="self-cycle-to-symlink-target-blocked"):
+                real_config.write_bytes(base_cfg)
+                with real_config.open("a", encoding="utf-8") as handle:
+                    handle.write(f"[include]\n\tpath = {real_config}\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="self-cycle",
+                    branch="topic/self-cycle",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include cycle detected",
+                )
+
+            with self.subTest(case="fifo-include-blocked"):
+                fifo_inc = clone / ".git/cfg-sym-secret.fifo"
+                os.mkfifo(fifo_inc, 0o600)
+                real_config.write_bytes(base_cfg)
+                with real_config.open("a", encoding="utf-8") as handle:
+                    handle.write(f"[include]\n\tpath = {fifo_inc.name}\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="fifo-inc",
+                    branch="topic/fifo-inc",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must be a regular file",
+                )
+                self.assertNotIn("cfg-sym-secret", result.stdout + result.stderr)
+
+            with self.subTest(case="symlink-to-fifo-config-blocked"):
+                cfg_fifo = ext_dir / "config-target.fifo"
+                os.mkfifo(cfg_fifo, 0o600)
+                (clone / ".git/config").unlink()
+                (clone / ".git/config").symlink_to(cfg_fifo)
+                result = self._run_validator_for(
+                    clone,
+                    name="cfg-fifo",
+                    branch="topic/cfg-fifo",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration file must be a regular file",
+                )
+
+            with self.subTest(case="broken-symlink-config-blocked"):
+                (clone / ".git/config").unlink()
+                (clone / ".git/config").symlink_to(ext_dir / "missing.gitconfig")
+                result = self._run_validator_for(
+                    clone,
+                    name="broken-cfg",
+                    branch="topic/broken-cfg",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration preflight failed",
+                )
+
+    def test_creates_worktree_when_gitdir_file_passes_through_symlinked_directory(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            empty_home = base / "home"
+            empty_home.mkdir(mode=0o700)
+            isolated_env = {
+                **os.environ,
+                "HOME": str(empty_home),
+                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+
+            clone = base / "project"
+            self._init_committed_clone(clone, env=isolated_env)
+            real_parent = base / "real-parent"
+            real_parent.mkdir(mode=0o700)
+            real_git_dir = real_parent / "gitdir"
+            (clone / ".git").rename(real_git_dir)
+            real_git_dir.chmod(0o700)
+            (real_git_dir / "config").chmod(0o600)
+            link_parent = base / "link-parent"
+            link_parent.symlink_to(real_parent, target_is_directory=True)
+            base_cfg = (real_git_dir / "config").read_bytes()
+
+            with self.subTest(case="relative-gitdir-plain"):
+                (clone / ".git").write_text(
+                    "gitdir: ../link-parent/gitdir\n", encoding="utf-8"
+                )
+                result = self._run_validator_for(
+                    clone,
+                    name="rel-plain",
+                    branch="topic/rel-plain",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "created")
+                actual_branch = subprocess.check_output(
+                    [
+                        "/usr/bin/git",
+                        "-C",
+                        payload["worktree_path"],
+                        "symbolic-ref",
+                        "--short",
+                        "HEAD",
+                    ],
+                    text=True,
+                    env=isolated_env,
+                    stdin=subprocess.DEVNULL,
+                ).strip()
+                self.assertEqual(actual_branch, "topic/rel-plain")
+
+            with self.subTest(case="absolute-gitdir-with-relative-include"):
+                (clone / ".git").write_text(
+                    f"gitdir: {link_parent}/gitdir\n", encoding="utf-8"
+                )
+                rel_inc = real_git_dir / "extra.cfg"
+                rel_inc.write_text(
+                    "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
+                )
+                rel_inc.chmod(0o600)
+                (real_git_dir / "config").write_bytes(base_cfg)
+                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
+                    handle.write("[include]\n\tpath = extra.cfg\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="abs-rel-inc",
+                    branch="topic/abs-rel-inc",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["status"], "created")
+
+            with self.subTest(case="fifo-include-blocked"):
+                fifo_inc = real_git_dir / "gitdir-sym-secret.fifo"
+                os.mkfifo(fifo_inc, 0o600)
+                (real_git_dir / "config").write_bytes(base_cfg)
+                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
+                    handle.write(f"[include]\n\tpath = {fifo_inc.name}\n")
+                result = self._run_validator_for(
+                    clone,
+                    name="fifo-inc",
+                    branch="topic/fifo-inc",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must be a regular file",
+                )
+                self.assertNotIn("gitdir-sym-secret", result.stdout + result.stderr)
+
+            with self.subTest(case="include-through-symlink-dir-blocked"):
+                (real_git_dir / "config").write_bytes(base_cfg)
+                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        f"[include]\n\tpath = {link_parent}/gitdir/extra.cfg\n"
+                    )
+                result = self._run_validator_for(
+                    clone,
+                    name="inc-symlink-dir",
+                    branch="topic/inc-symlink-dir",
+                    env=isolated_env,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"],
+                    "Git configuration include target must not be a symlink",
+                )
 
     def test_plain_include_blocks_foreign_owned_target_or_parent(self) -> None:
         module = load_validator_module()
@@ -1697,16 +2295,28 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                     base.chmod(0o700)
                     clone = base / "project"
                     self._init_committed_clone(clone)
+                    empty_home = base / "home"
+                    empty_home.mkdir(mode=0o700)
+                    isolated_git_env = {
+                        **os.environ,
+                        "HOME": str(empty_home),
+                        "XDG_CONFIG_HOME": str(empty_home / "xdg"),
+                        "GIT_CONFIG_GLOBAL": os.devnull,
+                        "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_CONFIG_SYSTEM": os.devnull,
+                    }
                     remote = base / "remote.git"
                     subprocess.run(
                         ["/usr/bin/git", "init", "-q", "--bare", str(remote)],
                         check=True,
                         capture_output=True,
+                        env=isolated_git_env,
                     )
                     subprocess.run(
                         ["/usr/bin/git", "-C", str(clone), "remote", "add", "origin", str(remote)],
                         check=True,
                         capture_output=True,
+                        env=isolated_git_env,
                     )
                     marker = base / "pre-push-ran"
                     hook_cfg = (
@@ -1725,7 +2335,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             handle.write(hook_cfg)
 
                     before_config = (clone / ".git/config").read_bytes()
-                    result = self._run_validator_for(clone)
+                    result = self._run_validator_for(clone, env=isolated_git_env)
                     if honors_switch:
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual(json.loads(result.stdout)["status"], "created")
@@ -1738,6 +2348,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             check=False,
                             capture_output=True,
                             text=True,
+                            env=isolated_git_env,
                         )
                         self.assertNotEqual(push.returncode, 0)
                         self.assertTrue(marker.exists())
@@ -1915,8 +2526,6 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
     def test_creation_names_skipped_configured_hook_without_its_command(self) -> None:
         honors_switch, _supported = self._host_git_hook_switch_support()
-        if not honors_switch:
-            self.skipTest("host Git does not honor hook.<event>.enabled")
         self._init_committed_clone(self.clone)
         marker = self.root / "named-hook-ran"
         secret = "named-hook-command-7be03a"
@@ -1935,16 +2544,24 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
         result = self.run_validator(create=True)
 
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(json.loads(result.stdout)["status"], "created")
-        self.assertEqual(
-            self._notices(result.stderr),
-            [
-                "notice: Git hooks switched off for this run and not run: "
-                'post-checkout (configured hook "format check", local configuration); '
-                'pre-push (configured hook "format check", local configuration)'
-            ],
-        )
+        if honors_switch:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "created")
+            self.assertEqual(
+                self._notices(result.stderr),
+                [
+                    "notice: Git hooks switched off for this run and not run: "
+                    'post-checkout (configured hook "format check", local configuration); '
+                    'pre-push (configured hook "format check", local configuration)'
+                ],
+            )
+        else:
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "blocked")
+            self.assertIn("hook.*.command", payload["reason"])
+            self.assertEqual(self._notices(result.stderr), [])
+            self.assertFalse((self.root / "project.wt").exists())
         self.assertFalse(marker.exists())
         self.assertNotIn(secret, result.stdout + result.stderr)
 
@@ -2234,10 +2851,11 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         self,
     ) -> None:
         honors_switch, _supported = self._host_git_hook_switch_support()
-        if not honors_switch:
-            self.skipTest("host Git does not support configured hook event switches")
         module = load_validator_module()
-        for event, expect_created in (("pre-push", True), ("receive-report", False)):
+        for event, expect_created in (
+            ("pre-push", honors_switch),
+            ("receive-report", False),
+        ):
             with self.subTest(event=event):
                 with tempfile.TemporaryDirectory() as scratch:
                     base = Path(scratch).resolve()
@@ -2497,6 +3115,42 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             self.assertEqual(payload["status"], "blocked")
                             self.assertIn("hook.*.command", payload["reason"])
                         self.assertFalse(marker.exists())
+
+    def test_mixed_case_event_named_hook_and_keys_are_refused(self) -> None:
+        cases = (
+            (
+                "mixed-case-hook-name-command-only",
+                '[hook "Update"]\n\tcommand = "true"\n',
+                "hook.*.command",
+            ),
+            (
+                "mixed-case-hook-name-with-event",
+                '[hook "Update"]\n'
+                "\tevent = post-checkout\n"
+                '\tcommand = "true"\n',
+                "hook.<event>.*",
+            ),
+            (
+                "mixed-case-event-parallel",
+                '[hook "Post-Checkout"]\n\tparallel = true\n',
+                "hook.<event>.*",
+            ),
+        )
+        for label, snippet, expected_class in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as scratch:
+                    base = Path(scratch).resolve()
+                    base.chmod(0o700)
+                    clone = base / "project"
+                    self._init_committed_clone(clone)
+                    with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(snippet)
+                    result = self._run_validator_for(clone, timeout=10)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(payload["status"], "blocked")
+                    self.assertIn(expected_class, payload["reason"])
+                    self.assertFalse((base / "project.wt").exists())
 
     def test_hook_event_switches_apply_to_every_git_command(self) -> None:
         module = load_validator_module()

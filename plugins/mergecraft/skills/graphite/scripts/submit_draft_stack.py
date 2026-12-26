@@ -183,6 +183,22 @@ _EMPTY_HOOKS: tempfile.TemporaryDirectory[str] | None = None
 # `(probe hook name, event)` pairs for which the installed Git was shown to
 # honor the per-event hook switch during this run.
 _HOOK_SWITCH_VERIFIED: set[tuple[str, str]] = set()
+_SKIPPED_HOOKS_REPORTING = False
+_SKIPPED_HOOKS_REPORTED = False
+
+
+@contextmanager
+def _report_skipped_hooks_once() -> Iterator[None]:
+    global _SKIPPED_HOOKS_REPORTING, _SKIPPED_HOOKS_REPORTED
+    previous_reporting = _SKIPPED_HOOKS_REPORTING
+    previous_reported = _SKIPPED_HOOKS_REPORTED
+    _SKIPPED_HOOKS_REPORTING = True
+    _SKIPPED_HOOKS_REPORTED = False
+    try:
+        yield
+    finally:
+        _SKIPPED_HOOKS_REPORTING = previous_reporting
+        _SKIPPED_HOOKS_REPORTED = previous_reported
 
 
 class GraphiteTransportError(PublicationError):
@@ -929,7 +945,10 @@ def _validate_repository_remotes(root: Path) -> None:
         _validate_remote_endpoint(endpoint, root)
 
 
-def _establish_inert_git_policy(root: Path) -> str:
+def _establish_inert_git_policy(
+    root: Path, *, report_skipped_hooks: bool = True
+) -> str:
+    global _SKIPPED_HOOKS_REPORTED
     profile = _git_config_profile()
     scopes = {"local", "worktree"} if profile == "host-compatible" else None
     without_includes = _config_key_inventory(root, includes=False)
@@ -962,7 +981,16 @@ def _establish_inert_git_policy(root: Path) -> str:
         )
     _require_hooks_kept_off(root, inventory)
     _validate_repository_remotes(root)
-    return _effective_config_sha256(root, profile)
+    digest = _effective_config_sha256(root, profile)
+    if report_skipped_hooks and _SKIPPED_HOOKS_REPORTING and not _SKIPPED_HOOKS_REPORTED:
+        # Once per run, immediately after the first check that passes: a
+        # rejected request or refused repository gets no further Git command
+        # and no notice.
+        _SKIPPED_HOOKS_REPORTED = True
+        notice = _format_skipped_hooks_notice(root)
+        if notice is not None:
+            print(notice, file=sys.stderr)
+    return digest
 
 
 def _require_hooks_kept_off(
@@ -993,14 +1021,16 @@ def _require_hooks_kept_off(
     }
     events: set[str] = set()
     if names:
-        declared = _configured_hook_events(root)
+        declared, invalid_hooks = _configured_hook_events(root)
         for name in names:
             hook_events = declared.get(name, [])
             # A hook this tool has no switch for cannot be kept switched off:
-            # one with no event, one for an event outside the list, or one
-            # named like an event, which makes the event switch ambiguous.
+            # one with a valueless event or command declaration, one with no
+            # event, one for an event outside the list, or one named like an
+            # event, which makes the event switch ambiguous.
             if (
-                name.lower() in DISABLED_HOOK_EVENT_SET
+                name in invalid_hooks
+                or name.lower() in DISABLED_HOOK_EVENT_SET
                 or not hook_events
                 or any(
                     event not in DISABLED_HOOK_EVENT_SET for event in hook_events
@@ -1043,7 +1073,7 @@ def _require_hooks_kept_off(
     _HOOK_SWITCH_VERIFIED.update(pending)
 
 
-def _configured_hook_events(root: Path) -> dict[str, list[str]]:
+def _configured_hook_events(root: Path) -> tuple[dict[str, list[str]], set[str]]:
     listed = _run_raw(
         [
             "git",
@@ -1052,7 +1082,7 @@ def _configured_hook_events(root: Path) -> dict[str, list[str]]:
             "--show-scope",
             "--includes",
             "--get-regexp",
-            r"^hook\..*\.event$",
+            r"^hook\..*\.(event|command)$",
         ],
         cwd=root,
         allowed=(1,),
@@ -1064,20 +1094,33 @@ def _configured_hook_events(root: Path) -> dict[str, list[str]]:
     if len(fields) % 2 != 0:
         raise GraphiteTransportError("Git hook configuration inventory is malformed")
     events: dict[str, list[str]] = {}
+    invalid_hooks: set[str] = set()
     for index in range(0, len(fields), 2):
         if fields[index] == "command":
             continue
-        key, separator, value = fields[index + 1].partition("\n")
+        raw_entry = fields[index + 1]
+        newline = raw_entry.find("\n")
+        key = raw_entry if newline < 0 else raw_entry[:newline]
+        lowered = key.lower()
+        if lowered.endswith(".command"):
+            # Inspect only whether a value separator was present; never store
+            # or print a hook's command.
+            if newline < 0:
+                invalid_hooks.add(key[len("hook.") : -len(".command")])
+            continue
         name = key[len("hook.") : -len(".event")]
-        if not separator:
-            # An event key without a value names no event.
-            events.setdefault(name, [])
-        elif value == "":
-            # Git reads an empty value as a reset of the events so far.
-            events[name] = []
+        if newline < 0:
+            # A valueless event key makes the hook invalid regardless of any
+            # other valid event lines.
+            invalid_hooks.add(name)
         else:
-            events.setdefault(name, []).append(value)
-    return events
+            value = raw_entry[newline + 1 :]
+            if value == "":
+                # Git reads an empty value as a reset of the events so far.
+                events[name] = []
+            else:
+                events.setdefault(name, []).append(value)
+    return events, invalid_hooks
 
 
 def _git_honors_hook_event_switch(pending: set[tuple[str, str]]) -> bool:
@@ -1273,20 +1316,7 @@ def _repository_skipped_hook_names(root: Path) -> list[str]:
     return _skipped_hook_names(entries, directory)
 
 
-def skipped_hooks_notice(root: Path | None) -> str | None:
-    """Say which hooks stayed switched off, without running or reading one.
-
-    The notice speaks for this repository only. A repository that receives a
-    push runs its own Git process, which this tool does not configure.
-    """
-    if root is None or not root.is_absolute() or not root.is_dir():
-        return None
-    try:
-        _establish_inert_git_policy(root)
-    except GraphiteTransportError:
-        # The tool refuses this repository as it stands, so it is not
-        # inspected further.
-        return None
+def _format_skipped_hooks_notice(root: Path) -> str | None:
     try:
         names = _repository_skipped_hook_names(root)
     except GraphiteTransportError:
@@ -1300,6 +1330,23 @@ def skipped_hooks_notice(root: Path | None) -> str | None:
         "notice: Git hooks switched off in this repository for this run and "
         "not run in it: " + "; ".join(names)
     )
+
+
+def skipped_hooks_notice(root: Path | None) -> str | None:
+    """Say which hooks stayed switched off, without running or reading one.
+
+    The notice speaks for this repository only. A repository that receives a
+    push runs its own Git process, which this tool does not configure.
+    """
+    if root is None or not root.is_absolute() or not root.is_dir():
+        return None
+    try:
+        _establish_inert_git_policy(root, report_skipped_hooks=False)
+    except GraphiteTransportError:
+        # The tool refuses this repository as it stands, so it is not
+        # inspected further.
+        return None
+    return _format_skipped_hooks_notice(root)
 
 
 def _strict_command_line(arguments: list[str], root: Path, label: str) -> str:
@@ -2898,12 +2945,6 @@ def repair(
     return result
 
 
-def _print_skipped_hooks_notice(root: Path | None) -> None:
-    notice = skipped_hooks_notice(root)
-    if notice is not None:
-        print(notice, file=sys.stderr)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="operation", required=True)
@@ -2921,42 +2962,31 @@ def main() -> int:
         help="digest retained from execute output, independently of the handoff file",
     )
     args = parser.parse_args()
-    # Set once the request or plan names the repository, before any Git
-    # command runs there, so a run that fails later still says which hooks it
-    # left out. `repair` runs no Git or Graphite command.
-    notice_root: Path | None = None
+    # Emit the skipped-hooks notice once per run immediately after the first
+    # passing Git policy check. `repair` runs no Git or Graphite command.
     try:
         if args.operation == "plan":
-            request = _strict_json(args.request)
-            if isinstance(request, dict) and isinstance(
-                request.get("repository_root"), str
-            ):
-                notice_root = Path(request["repository_root"])
-            plan = build_plan(request)
-            _write_private_json(args.output, plan)
+            with _report_skipped_hooks_once():
+                request = _strict_json(args.request)
+                plan = build_plan(request)
+                _write_private_json(args.output, plan)
             result = {
                 "status": "ready",
                 "plan_sha256": plan["content_sha256"],
                 "output": str(args.output),
             }
         elif args.operation == "execute":
-            plan = _load_plan(args.plan)
-            request = plan["request"]
-            if isinstance(request, dict) and isinstance(
-                request.get("repository_root"), str
-            ):
-                notice_root = Path(request["repository_root"])
-            result = execute(plan, args.output)
+            with _report_skipped_hooks_once():
+                plan = _load_plan(args.plan)
+                result = execute(plan, args.output)
         else:
             result = repair(
                 _load_handoff(args.handoff), args.output,
                 expected_handoff_sha256=args.expected_handoff_sha256,
             )
     except GraphiteTransportError as error:
-        _print_skipped_hooks_notice(notice_root)
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
-    _print_skipped_hooks_notice(notice_root)
     print(json.dumps(result, sort_keys=True))
     return 0
 

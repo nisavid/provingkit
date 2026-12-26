@@ -85,32 +85,35 @@ restack or unchanged resubmission does not reacquire relations or settings.
    global/system config, and a hook defined there has only the switch to keep
    it out: the tool first tries the switch for that hook's events in a scratch
    repository that loads no global/system config, and stops when the installed
-   Git is not shown to honor it, or when such a hook has no event, names an
-   event the tool does not switch off, or is named like an event. Both profiles
-   also stop before probing when repository, worktree, or (in the default
-   profile) global/system or included configuration sets any key other than
-   `enabled` or `jobs` under a switched-off event's name (such as
-   `hook.<event>.parallel`, including valueless declarations), because Git can
-   treat that name as a hook friendly-name and ignore the per-event switch;
-   ordinary hook names with `.parallel` stay allowed.
+   Git is not shown to honor it, or when such a hook has no event, has a
+   valueless `event` or `command` declaration, names an event the tool does
+   not switch off, or is named like an event (matched case-insensitively).
+   Both profiles also stop before probing when repository, worktree, or (in
+   the default profile) global/system or included configuration sets any key
+   other than `enabled` or `jobs` under a switched-off event's name (matched
+   case-insensitively, such as `hook.<event>.parallel`, including valueless
+   declarations), because Git can treat that name as a hook friendly-name and
+   ignore the per-event switch; other hook names with `.parallel` stay
+   allowed.
    These settings reach the commands the tool starts in this repository. They
    do not reach the repository that receives a push, which runs its own Git
    process: a hosting service runs its server-side hooks as it does for any
    push, and a remote at a local path runs its own hooks in both profiles. In
    the default profile it also runs hooks defined in global/system config, and
    a hooks directory named there takes the place of its own.
-   `plan` and `execute` print one `notice:` line on standard error that names
-   each hook left out in this repository, and print none for a repository the
-   tool refuses for its Git configuration. The line names every executable
-   hook file in the hooks directory Git would use, and every hook defined in
-   Git configuration, for any event the tool switches off, whether or not the
-   run reaches that event. The notice is
-   built from file names, file modes, configuration key names, and the event
-   and enabled values of configured hooks. It never runs a hook and never reads
-   or prints a hook file or a hook command. Relay the notice to the user. The
-   hardened profile does not load global/system config, so it does not list a
-   hook defined only there. `repair` runs no Git or Graphite command and prints
-   no notice. Set
+   `plan` and `execute` print one `notice:` line on standard error once their
+   first Git configuration check passes, naming each hook left out in this
+   repository, and print none when request or plan validation fails before Git
+   runs or when the tool refuses a repository for its Git configuration. The
+   line names every executable hook file in the hooks directory Git would use,
+   and every hook defined in Git configuration, for any event the tool switches
+   off, whether or not the run reaches that event. The notice is built from
+   file names, file modes, configuration key names, and the event and enabled
+   values of configured hooks. It never runs a hook and never reads or prints
+   a hook file or a hook command. Relay the notice to the user. The hardened
+   profile does not load global/system config, so it does not list a hook
+   defined only there. `repair` runs no Git or Graphite command and prints no
+   notice. Set
    `MERGECRAFT_GIT_CONFIG_PROFILE=hardened` for the explicit closed profile;
    it masks global/system config, uses a fixed trusted command path, disables
    implicit commit/tag/push signing, and rejects executable local/worktree
