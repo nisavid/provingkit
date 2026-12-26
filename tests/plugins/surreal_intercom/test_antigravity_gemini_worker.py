@@ -163,7 +163,7 @@ def numbered(steps):
 # scripts each answer, and every invocation is appended to a calls file with
 # the umask it ran under.
 STAND_IN = r'''
-import datetime, json, os, signal, sys, time
+import datetime, json, os, signal, subprocess, sys, time
 
 scenario = json.load(open(os.environ["FAKE_AGY_SCENARIO"]))
 
@@ -205,6 +205,56 @@ with open(os.environ["FAKE_AGY_CALLS"], "a") as calls:
                 + "\n")
 signed_out = os.path.exists(os.environ["FAKE_AGY_CALLS"] + ".signed-out")
 replaced_marker = os.environ["FAKE_AGY_CALLS"] + ".replaced"
+
+
+def command_line(pid):
+    """A process's command line, as the process list shows it to any local user."""
+    return subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True,
+                          text=True, errors="replace").stdout
+
+
+def record_task(task):
+    """Append the task as this worker received it, and what shows beside it."""
+    with open(os.environ["FAKE_AGY_CALLS"] + ".tasks", "a") as tasks:
+        tasks.write(json.dumps({
+            "task": task, "worker": command_line(os.getpid()), "helper": command_line(os.getppid()),
+            "in_environment": any(task in value for value in os.environ.values())}) + "\n")
+
+
+def take_task():
+    """Read standard input to its end: one user message, on one line."""
+    lines = sys.stdin.buffer.read().split(b"\n")
+    if len(lines) != 2 or lines[1]:
+        sys.exit(4)
+    message = json.loads(lines[0])
+    task = message["message"]["content"]
+    if message != {"event": "user", "message": {"content": task}}:
+        sys.exit(4)
+    record_task(task)
+
+
+def write_turn(result):
+    """Write a turn's standard output: the events before its result, then the result.
+
+    The stand-in makes up these events. Text is written as it is, such as a
+    captured stream, or output that is not a stream."""
+    if isinstance(result, str):
+        sys.stdout.write(result)
+        return
+    conversation = result.get("conversation_id") if isinstance(result, dict) else None
+    tool = {"name": "run_command", "parameters": {"CommandLine": "synthetic tool argument"},
+            "output": "synthetic tool output"}
+    for event in (
+            {"event": "init", "conversation_id": conversation,
+             "init": {"model": options["--model"][0], "cwd": os.getcwd(), "tools": []}},
+            {"event": "step_update", "step_update": {
+                "conversation_id": conversation, "step_index": 0, "state": "DONE",
+                "step_type": "user_input"}},
+            {"event": "step_update", "step_update": {
+                "conversation_id": conversation, "step_index": 1, "state": "DONE",
+                "step_type": "tool", "tool_name": "run_command", "tool_info": tool}},
+            {"event": "result", "result": result}):
+        sys.stdout.write(json.dumps(event) + "\n")
 
 
 def replace_program():
@@ -251,19 +301,16 @@ if argv == ["models"]:
     for slug, label in scenario["models"]:
         print(slug + "\t" + label)
     sys.exit(scenario.get("models_exit", 0))
-prompts = [item for item in argv if item.startswith("--print=")]
-if len(prompts) != 1:
+options = {}
+for name, value in zip(argv[::2], argv[1::2]):
+    options.setdefault(name, []).append(value)
+if options.get("--input-format") != ["stream-json"] or len(argv) % 2:
     print("error: unsupported stand-in invocation", file=sys.stderr)
     sys.exit(2)
-options = {}
-index = 0
-while index < len(argv):
-    item = argv[index]
-    if item.startswith("--print="):
-        index += 1
-        continue
-    options.setdefault(item, []).append(argv[index + 1])
-    index += 2
+if options.get("--output-format") != ["stream-json"]:
+    print("Error: --input-format stream-json requires --output-format stream-json",
+          file=sys.stderr)
+    sys.exit(2)
 turn = scenario["turn"]
 # A turn without --log-file writes no log, and so does one whose CLI takes the
 # option but writes nothing there, as a CLI that stopped writing its log would.
@@ -279,6 +326,13 @@ started = os.environ["FAKE_AGY_CALLS"] + ".pid"
 with open(started + ".new", "w") as marker:
     marker.write(str(os.getpid()))
 os.replace(started + ".new", started)
+if turn.get("reads_task", True):
+    take_task()
+if turn.get("closes_input"):
+    # The rest of a task longer than the pipe holds then meets a closed pipe
+    # while this worker still runs.
+    os.close(0)
+    time.sleep(0.5)
 if "transcript" in turn:
     conversation = turn.get("transcript_conversation") or turn["stdout"]["conversation_id"]
     folder = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain",
@@ -299,10 +353,11 @@ if turn.get("ignore_term"):
 limit = int(options["--print-timeout"][0].rstrip("s"))
 if turn.get("sleep"):
     if turn.get("honor_print_timeout", True) and turn["sleep"] > limit:
+        # agy 1.6.4 exited with status 0 here.
         time.sleep(limit)
-        print(json.dumps(turn["timeout_result"]))
+        write_turn(turn["timeout_result"])
         print("[agy] print timeout after %ds" % limit, file=sys.stderr)
-        sys.exit(3)
+        sys.exit(0)
     time.sleep(turn["sleep"])
 if turn.get("die"):
     os.kill(os.getpid(), signal.SIGKILL)
@@ -322,8 +377,7 @@ if turn.get("leaves_process"):
         os._exit(0)
     while not os.path.exists(marker):
         time.sleep(0.02)
-stdout = turn.get("stdout", "")
-sys.stdout.write(stdout if isinstance(stdout, str) else json.dumps(stdout) + "\n")
+write_turn(turn.get("stdout", ""))
 if turn.get("die_after_report"):
     sys.stdout.flush()
     os.kill(os.getpid(), signal.SIGKILL)
@@ -495,8 +549,12 @@ class Caller(unittest.TestCase):
         return [json.loads(line) for line in self.calls_path.read_text().splitlines()]
 
     def turns(self):
-        return [call for call in self.calls() if any(
-            item.startswith("--print=") for item in call["argv"])]
+        return [call for call in self.calls() if "--input-format" in call["argv"]]
+
+    def tasks(self):
+        """Each task that a worker received, with the command lines shown meanwhile."""
+        path = Path(str(self.calls_path) + ".tasks")
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def wait_for_call(self, argv):
         deadline = time.monotonic() + 20
@@ -600,9 +658,10 @@ class ConsumerExamples(Caller):
         [turn] = self.turns()
         argv = turn["argv"]
         self.assertEqual(turn["cwd"], str(self.workspace))
-        self.assertIn("--print=" + request["payload"], argv)
+        self.assertEqual([seen["task"] for seen in self.tasks()], [request["payload"]])
         for flag, value in (("--model", "gemini-4-neon-xhigh"), ("--mode", "plan"),
-                            ("--output-format", "json"), ("--print-timeout", "900s")):
+                            ("--input-format", "stream-json"),
+                            ("--output-format", "stream-json"), ("--print-timeout", "900s")):
             self.assertEqual(argv[argv.index(flag) + 1], value)
         for restriction in ("--sandbox", "--dangerously-skip-permissions", "--settings",
                             "--conversation", "--effort"):
@@ -669,6 +728,8 @@ class ConsumerExamples(Caller):
 
         self.assert_uncertain(result, "wait_expired")
         self.assertEqual(result["reason"], "harness_print_timeout")
+        # The explanation promises the CLI's result and nothing more.
+        self.assertIn("any partial response in the CLI's result is kept", result["detail"])
         self.assertEqual(result["response"], "Reviewed lines 1-40 so far.")
         self.assertEqual(result["conversation_id"], NEW_CONVERSATION)
         self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
@@ -809,6 +870,27 @@ class ConsumerExamples(Caller):
                 self.assertEqual(result["harness"]["finished_reason"], "error")
                 self.assertEqual(result["agy"]["version"], version)
 
+    def test_streams_captured_from_the_cli_read_as_their_outcomes(self):
+        for name, turn, outcome, reason, response in (
+                ("success", {}, "completed", "worker_turn_finished", "42\n"),
+                ("print-timeout", {"stderr": "[agy] print timeout after 30s\n"},
+                 "wait_expired", "harness_print_timeout", ""),
+                ("unknown-conversation", {"exit": 1, "stderr": "error: not found\n"},
+                 "failed", "harness_reported_failure", "")):
+            stream = fixture(f"agy-1.6.4-stream-{name}.jsonl")
+            report = json.loads(stream.splitlines()[-1])["result"]
+            with self.subTest(name):
+                self.script(version="1.6.4", turn={"stdout": stream, **turn})
+                result = self.run_helper(self.fresh(f"captured-stream-{name}"))
+                self.assertEqual((result["outcome"], result["reason"]), (outcome, reason), result)
+                self.assertEqual(result["response"], response)
+                self.assertEqual(result["conversation_id"], report["conversation_id"])
+                self.assertEqual(result["usage"], report["usage"])
+                self.assertEqual(result["harness"]["finished_reason"],
+                                 report.get("finished_reason"))
+                self.assertEqual(result["harness"]["num_turns"], report["num_turns"])
+                self.assertEqual(result["result_fields_not_observed"], [])
+
     def test_a_cli_replaced_before_the_start_records_the_version_that_ran(self):
         # An update that another program started can replace agy between the
         # helper's checks and its worker's start. The worker runs the
@@ -823,7 +905,7 @@ class ConsumerExamples(Caller):
                          ("1.5.32", "after_run"))
         self.assertEqual([call["argv"][0] for call in self.calls()],
                          ["--version", "--help", "login", "models",
-                          "--print=" + reference_request()["payload"], "--version"])
+                          "--input-format", "--version"])
 
     def test_a_cli_that_updates_itself_during_the_run_records_the_version_it_started(self):
         # The worker keeps running the program it started from, whatever an
@@ -980,7 +1062,7 @@ class ConsumerExamples(Caller):
 
         def replaced_once_started(arguments, *rest, **options):
             process = start(arguments, *rest, **options)
-            if any(item.startswith("--print=") for item in arguments):
+            if "--input-format" in arguments:
                 shutil.copy(program, program.with_name("agy.new"))
                 os.replace(program.with_name("agy.new"), program)
                 replaced.touch()
@@ -1000,21 +1082,22 @@ class ConsumerExamples(Caller):
 
     def test_an_option_the_installed_cli_lacks_is_its_own_outcome_before_anything_is_sent(self):
         self.script(turn={"stdout": success("unused")}, version="9.0.0",
-                    help_text=fixture("synthesized-help-without-print-timeout.txt"))
+                    help_text=fixture("synthesized-help-without-input-format.txt"))
         request = self.request()
         result = self.run_helper(request)
 
         self.assert_not_sent(result, "cli_incompatible")
         self.assertEqual(result["reason"], "option_missing")
-        self.assertEqual(result["cli_missing"], {"options": ["--print-timeout"]})
+        self.assertEqual(result["cli_missing"], {"options": ["--input-format"]})
         self.assertEqual(result["agy"]["version"], "9.0.0")
         # No result object was read from the CLI, so no field is named.
         self.assertIn("result_fields_not_observed", result)
         self.assertIsNone(result["result_fields_not_observed"])
-        for named in ("agy 9.0.0", "--print-timeout", "Nothing was sent"):
+        for named in ("agy 9.0.0", "--input-format", "Nothing was sent"):
             self.assertIn(named, result["detail"])
         self.assertNotIn("resend", result["detail"].lower())
         self.assert_extras_unread(result, worker_may_have_run=False)
+        # No other start follows, so the task goes no other way instead.
         self.assertEqual([call["argv"] for call in self.calls()], [["--version"], ["--help"]])
         self.assertIsNone(self.attempt(request["message_id"]))
         self.assertEqual(self.show(request["operation_id"])["reason"], "option_missing")
@@ -1065,7 +1148,7 @@ class ConsumerExamples(Caller):
                     self.assertNotIn("requested no log", entry["reason"])
 
     def test_an_option_the_cli_refuses_at_the_start_is_its_own_outcome(self):
-        self.script(turn={"stdout": "", "exit": 2,
+        self.script(turn={"reads_task": False, "stdout": "", "exit": 2,
                           "stderr": fixture("synthesized-unknown-option-print-timeout.txt")})
         request = self.request()
         result = self.run_helper(request)
@@ -1076,7 +1159,7 @@ class ConsumerExamples(Caller):
         self.assertIn("agy 1.5.28", result["detail"])
         self.assertNotIn("resend", result["detail"].lower())
         # A refused option is not a lost sign-in, so no recheck follows.
-        self.assertEqual(self.calls()[-1]["argv"][0], "--print=" + request["payload"])
+        self.assertEqual(self.calls()[-1]["argv"][0], "--input-format")
         self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
 
     def test_a_refusal_of_an_option_the_turn_never_passed_changes_nothing(self):
@@ -1170,7 +1253,7 @@ class ConsumerExamples(Caller):
         self.assertIn("agy 9.0.0", result["detail"])
         self.assertIn("usage", result["detail"])
         self.assertNotIn("resend", result["detail"].lower())
-        # What the CLI did return is kept.
+        # The rest of the result is kept.
         self.assertEqual(result["response"], report["response"])
         self.assertEqual(result["conversation_id"], NEW_CONVERSATION)
         self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
@@ -1361,7 +1444,7 @@ class ConsumerExamples(Caller):
         self.assertEqual(continued["continuity"], "same")
         argv = self.turns()[-1]["argv"]
         self.assertEqual(argv[argv.index("--conversation") + 1], NEW_CONVERSATION)
-        self.assertNotIn("--print=" + first["payload"], argv)
+        self.assertEqual(self.tasks()[-1]["task"], follow_up["payload"])
         self.assertEqual(len(self.turns()), 2)
         self.assertEqual(self.attempt(first["message_id"])["state"], "unknown")
 
@@ -1385,10 +1468,39 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["harness"]["num_turns"], 2)
         argv = self.turns()[-1]["argv"]
         self.assertEqual(argv[argv.index("--conversation") + 1], NEW_CONVERSATION)
-        self.assertIn("--print=What is the correct date on line 3?", argv)
+        self.assertEqual(self.tasks()[-1]["task"], "What is the correct date on line 3?")
         self.assertEqual(len(self.turns()), 2)
         # The continuation closes neither attempt, so the caller closes both.
         self.assertEqual(self.pending(), [first["message_id"], follow_up["message_id"]])
+
+    def test_no_command_line_shows_the_task_of_a_new_or_a_continued_turn(self):
+        # The process list shows every local user each process's command line.
+        marker = "synthetic-marker-7f3a"
+        first = self.request(payload=f"Review the notes. The phrase is {marker}-new.")
+        self.assert_completed(self.run_helper(first), response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        self.script(turn={"stdout": success("The correct date is 1969.", num_turns=2)})
+        follow_up = self.request(operation_id="review-notes-2", message_id="review-notes-2",
+                                 attempt_id="review-notes-2-attempt-1",
+                                 payload=f"What is the date? The phrase is {marker}-next.",
+                                 previous_operation_id=first["operation_id"])
+        self.assert_completed(self.run_helper(follow_up), response="The correct date is 1969.",
+                              conversation_id=NEW_CONVERSATION)
+
+        received = self.tasks()
+        self.assertEqual([seen["task"] for seen in received],
+                         [first["payload"], follow_up["payload"]])
+        for turn, seen in zip(("new", "continued"), received):
+            for process, program in (("helper", HELPER.name), ("worker", "agy")):
+                with self.subTest(turn=turn, process=process):
+                    self.assertIn(program, seen[process])
+                    self.assertNotIn(marker, seen[process])
+            self.assertIs(seen["in_environment"], False)
+        # Nor does any other start of the CLI, or the record of the turn's arguments.
+        self.assertNotIn(marker, json.dumps([call["argv"] for call in self.calls()]))
+        for request in (first, follow_up):
+            claim = self.records(request["operation_id"]) / "claim.json"
+            self.assertNotIn(marker, claim.read_text())
 
     def test_a_worker_that_never_started_permits_a_decided_later_attempt(self):
         def unavailable(prefix):
@@ -1426,7 +1538,7 @@ class ConsumerExamples(Caller):
         self.assertEqual([argv[n + 1] for n, item in enumerate(argv) if item == "--add-dir"],
                          [str(first), str(second)])
         claim = json.loads((self.records(request["operation_id"]) / "claim.json").read_text())
-        self.assertEqual([item for item in claim["arguments_without_task"]
+        self.assertEqual([item for item in claim["arguments"]
                           if item in (str(first), str(second))], [str(first), str(second)])
 
     def test_the_worker_runs_with_the_operators_own_configuration(self):
@@ -1442,9 +1554,9 @@ class ConsumerExamples(Caller):
         # The entry adds nothing beyond the run's own settings and the named
         # folder: no settings override, sandbox, agent, project, or permission
         # bypass, and slash command and skill expansion stays on.
-        flags = sorted(item.split("=", 1)[0] for item in turn["argv"] if item.startswith("--"))
-        self.assertEqual(flags, sorted(["--print", "--output-format", "--model", "--mode",
-                                        "--print-timeout", "--log-file", "--add-dir"]))
+        flags = sorted(item for item in turn["argv"] if item.startswith("--"))
+        self.assertEqual(flags, sorted(["--input-format", "--output-format", "--model",
+                                        "--mode", "--print-timeout", "--log-file", "--add-dir"]))
 
     def test_a_result_reports_the_skills_and_connector_calls_its_transcript_shows(self):
         added = self.base / "skills-a"
@@ -2705,9 +2817,69 @@ class Controls(Caller):
         result = self.run_helper(self.request())
         self.assert_uncertain(result, "lost")
         self.assertEqual(result["reason"], "result_unreadable")
+        self.assertEqual(Path(result["refs"]["stdout"]).read_text(),
+                         "Done, everything looks fine.\n")
         # No result object was read from the CLI, so no field is named.
         self.assertIn("result_fields_not_observed", result)
         self.assertIsNone(result["result_fields_not_observed"])
+
+    def test_only_the_result_event_of_a_turns_output_is_kept(self):
+        # The other events carry the worker's tool arguments, its tool output, and
+        # its response as it is written.
+        request = self.request()
+        result = self.run_helper(request)
+        self.assert_completed(result, response="No factual errors found.",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertNotIn("output_truncated", result)
+        [line] = Path(result["refs"]["stdout"]).read_text().splitlines()
+        self.assertEqual(json.loads(line), {"event": "result",
+                                            "result": success("No factual errors found.")})
+        for path in self.records(request["operation_id"]).iterdir():
+            self.assertNotIn("synthetic tool", path.read_text(), path.name)
+
+    def test_a_long_turns_progress_never_hides_its_result(self):
+        def progress(size):
+            return json.dumps({"event": "step_update", "step_update": {
+                "step_type": "tool", "tool_info": {"output": "x" * size}}}) + "\n"
+
+        report = json.dumps({"event": "result", "result": success("Done.")}) + "\n"
+        for case, before, truncated in (
+                ("many events", progress(500) * 400, None),
+                # A line longer than the helper keeps is dropped whole.
+                ("one overlong event", progress(200000),
+                 {"stdout_bytes": len(progress(200000)), "stderr_bytes": 0})):
+            with self.subTest(case):
+                self.script(turn={"stdout": before + report})
+                result = self.in_process(
+                    self.request(operation_id=case, message_id=case, attempt_id=case),
+                    STDOUT_LIMIT=4096)
+                self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+                self.assertEqual(result.get("output_truncated"), truncated)
+                self.assertEqual(Path(result["refs"]["stdout"]).read_text(), report)
+
+    def test_an_event_nested_too_deeply_to_parse_never_hides_the_result(self):
+        event = '{"event": "step_update", "step_update": ' + DEEP_JSON + "}\n"
+        report = json.dumps({"event": "result", "result": success("Done.")}) + "\n"
+        self.script(turn={"stdout": event + report})
+        result = self.run_helper(self.request())
+        self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+        self.assertEqual(result["output_truncated"],
+                         {"stdout_bytes": len(event), "stderr_bytes": 0})
+        self.assertEqual(Path(result["refs"]["stdout"]).read_text(), report)
+
+    def test_a_result_event_that_is_too_long_or_cut_off_is_not_read(self):
+        report = json.dumps({"event": "result", "result": success("Done. " * 2000)}) + "\n"
+        for case, stdout in (("too long", report), ("cut off", report[:2000])):
+            with self.subTest(case):
+                self.script(turn={"stdout": stdout})
+                result = self.in_process(
+                    self.request(operation_id=case, message_id=case, attempt_id=case),
+                    STDOUT_LIMIT=4096)
+                self.assert_uncertain(result, "lost")
+                self.assertEqual(result["reason"], "result_unreadable")
+                self.assertEqual(result["output_truncated"],
+                                 {"stdout_bytes": len(stdout), "stderr_bytes": 0})
+                self.assertEqual(Path(result["refs"]["stdout"]).read_text(), "")
 
     def test_worker_ended_by_a_signal_is_lost(self):
         for case, turn, response in (
@@ -2732,6 +2904,28 @@ class Controls(Caller):
         statement = result["worker_activity"]["statement"]
         self.assertIn("the transcript may lack its last steps", statement)
         self.assertNotIn("CLI did not report", statement)
+
+    def test_a_response_cut_off_before_its_result_is_in_no_record(self):
+        # The CLI writes the response in progress events as the worker goes, and
+        # this worker ends before the result event that would hold all of it.
+        written = "synthetic start of an answer"
+        self.script(turn={"stdout": "".join(json.dumps(event) + "\n" for event in (
+            {"event": "init", "conversation_id": NEW_CONVERSATION, "init": {}},
+            {"event": "step_update", "step_update": {
+                "conversation_id": NEW_CONVERSATION, "step_index": 1, "state": "ACTIVE",
+                "step_type": "agent_response", "text_delta": written}})),
+            "die_after_report": True})
+        request = self.request()
+        result = self.run_helper(request)
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "worker_ended_by_signal")
+        self.assertIsNone(result["response"])
+        self.assertIsNone(result["conversation_id"])
+        self.assertNotIn("output_truncated", result)
+        for path in self.records(request["operation_id"]).iterdir():
+            self.assertNotIn(written, path.read_text(), path.name)
+        # The explanation promises the CLI's result and nothing more.
+        self.assertIn("Any result it returned is kept", result["detail"])
 
     def test_continuation_answered_in_another_conversation_is_not_completion(self):
         first = self.request()
@@ -2863,7 +3057,7 @@ class Controls(Caller):
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
                    "error": "model request failed", "duration_seconds": 1.0, "num_turns": 1,
                    "usage": USAGE, "finished_reason": "error"}
-        turn = "--print=" + reference_request()["payload"]
+        turn = "--input-format"
         for caller_setting in (None, "0", "1"):
             for scenario, script, outcome, starts in (
                     ("failed turn", {"turn": {"stdout": failure, "exit": 3}}, "failed",
@@ -2914,7 +3108,7 @@ class Controls(Caller):
                 self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
                 self.assertEqual([call["argv"][0] for call in self.calls()],
                                  ["--version", "--help", "login", "models",
-                                  "--print=" + reference_request()["payload"], "--version"])
+                                  "--input-format", "--version"])
                 self.assertTrue(os.path.isabs(result["agy"]["path"]), result["agy"]["path"])
                 self.assertTrue(os.path.samefile(result["agy"]["path"], program))
                 # The program whose version it read is the one the worker started from.
@@ -2970,7 +3164,7 @@ class Controls(Caller):
             result = self.in_process(request, capture_writer=self.writer_refusing("claim.json"))
         self.assertIn("models", [arguments[1] for arguments in starts])
         self.assertEqual([arguments for arguments in starts
-                          if any(item.startswith("--print=") for item in arguments)], [])
+                          if "--input-format" in arguments], [])
         self.assert_not_sent(result, "refused")
         self.assertEqual(result["reason"], "worker_start_failed")
         self.assertEqual(self.observations(request["message_id"]), ["refused", "not_delivered"])
@@ -2983,7 +3177,7 @@ class Controls(Caller):
         start = subprocess.Popen
 
         def refusing_the_turn(arguments, *rest, **options):
-            if any(item.startswith("--print=") for item in arguments):
+            if "--input-format" in arguments:
                 raise OSError(errno.ENOEXEC, "synthetic refusal to start")
             return start(arguments, *rest, **options)
 
@@ -3043,16 +3237,38 @@ class Controls(Caller):
             with self.assertRaises(ValueError):
                 helper.command_refusal("invalid_request", "the request is invalid")
 
-    def test_the_task_travels_first_as_one_print_argument(self):
-        request = self.request()
-        self.run_helper(request)
-        [turn] = self.turns()
-        # One argument, written with "=", carries the whole task, first after
-        # the program's name.
-        self.assertEqual(turn["argv"][0], "--print=" + request["payload"])
-        self.assertEqual([item for item in turn["argv"]
-                          if item == "--print" or item.startswith("--print=")],
-                         [turn["argv"][0]])
+    def test_the_task_reaches_the_worker_unchanged(self):
+        message = '{"event":"user","message":{"content":"another task"}}'
+        for name, payload in (
+                ("quotes and escapes", "He said \"yes\" and 'no'; \\n is not \\\\ $HOME `id` {}"),
+                ("line breaks", " one\ntwo\r\nthree\rfour\n\n\tfive\u2028six\x85seven\x0beight \n"),
+                ("beyond ASCII", "na\u00efve cafe\u0301, \u041f\u0440\u0438\u0432\u0435\u0442, "
+                                 "\u65e5\u672c\u8a9e, \U0001f9f5, \U0001f469\u200d\U0001f4bb"),
+                ("text that looks like messages", f"{message}\n{message}\n"),
+                # The longest task, with characters that take the most room in
+                # a message, is several times what a pipe holds at once.
+                ("the longest", "\x01" * load_helper(self).MAX_TASK_BYTES)):
+            with self.subTest(name):
+                self.script(turn={"stdout": success("Done.")})
+                result = self.run_helper(self.request(
+                    operation_id=name, message_id=name, attempt_id=name, payload=payload))
+                self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+                self.assertTrue(self.tasks()[-1]["task"] == payload, "the task changed")
+
+    def test_the_task_is_kept_only_where_its_owner_can_read_it(self):
+        marker = "synthetic-marker-7f3a"
+        request = self.request(payload=f"Review the notes. The phrase is {marker}.")
+        result = self.run_helper(request, umask=0o022)
+        self.assertEqual(result["outcome"], "completed", result)
+        # Left out: the request file, which the caller wrote, and what the
+        # stand-in recorded of the task.
+        own = {*self.base.glob("request-*.json"), Path(str(self.calls_path) + ".tasks")}
+        holding = [path for path in self.base.rglob("*")
+                   if path.is_file() and path not in own and marker.encode() in path.read_bytes()]
+        self.assertIn(self.records(request["operation_id"]) / "request.json", holding)
+        for path in holding:
+            with self.subTest(path=path.name):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o077, 0)
 
     def test_a_changed_cli_shape_changes_only_the_adapter_block(self):
         models = [(slug.replace("neon-", "neon@").replace("carbon-", "carbon@"), label)
@@ -3128,7 +3344,7 @@ class RetainedRecords(Caller):
 
         # Records written before they kept the version read as null, never as an error.
         for name, kept in (("claim.json", ("operation_id", "attempt_id", "conversation_id",
-                                           "claimed_at", "arguments_without_task")),
+                                           "claimed_at", "arguments")),
                            ("worker.json", ("process_group", "leader_start", "started_at"))):
             record = json.loads((directory / name).read_text())
             (directory / name).unlink()
@@ -3367,7 +3583,7 @@ class Interruption(Caller):
             self.assertIn(key, result["refs"], result["refs"])
             claim_path = Path(result["refs"][key])
             self.assertEqual(claim_path.name, "claim.json")
-            arguments = json.loads(claim_path.read_text())["arguments_without_task"]
+            arguments = json.loads(claim_path.read_text())["arguments"]
             folder = Path(arguments[arguments.index("--log-file") + 1]).parent
             self.assertTrue(folder.is_dir())
             self.assertEqual(folder.parent, self.base / "tmp")
@@ -3545,6 +3761,39 @@ class Interruption(Caller):
                 os.kill(worker, signal.SIGKILL)
         self.assert_gone(worker)
 
+    def test_a_worker_that_never_reads_its_task_is_stopped_after_the_wait(self):
+        # The longest task does not fit in the pipe, so part of it stays unsent.
+        self.script(turn={"reads_task": False, "sleep": 60, "honor_print_timeout": False})
+        request = self.request(payload="x" * load_helper(self).MAX_TASK_BYTES, wait_seconds=1)
+        result = self.in_process(request, SHUTDOWN_GRACE_SECONDS=1)
+        self.assert_uncertain(result, "wait_expired")
+        self.assertEqual(result["reason"], "worker_stopped_at_deadline")
+        self.assertEqual(result["worker_process"]["stopped_by"], "terminate")
+        self.assertEqual(len(self.turns()), 1)
+
+    def test_a_worker_that_exits_without_reading_its_task_reports_its_own_ending(self):
+        refusal = fixture("agy-1.5.32-unknown-option.txt").replace("-no-such-option", "-input-format")
+        self.assertIn("not defined: -input-format", refusal)
+        for case, turn, outcome, reason in (
+                ("option refused", {"stdout": "", "exit": 2, "stderr": refusal},
+                 "cli_incompatible", "option_rejected"),
+                ("conversation not found",
+                 {"stdout": fixture("agy-1.6.4-stream-unknown-conversation.jsonl"), "exit": 1},
+                 "failed", "harness_reported_failure")):
+            with self.subTest(case):
+                self.script(turn={"reads_task": False, "closes_input": True, **turn})
+                request = self.request(operation_id=case, message_id=case, attempt_id=case,
+                                       payload="x" * load_helper(self).MAX_TASK_BYTES)
+                turns = len(self.turns())
+                result = self.run_helper(request)
+                self.assert_uncertain(result, outcome)
+                self.assertEqual(result["reason"], reason)
+                # The task is neither sent again nor sent another way.
+                self.assertEqual(len(self.turns()), turns + 1)
+                self.assertEqual(self.tasks(), [])
+                self.assertNotIn(request["payload"], self.calls_path.read_text())
+        self.assertIsNone(result["cli_missing"])
+
     def test_worker_that_outlives_the_wait_is_stopped(self):
         caller_umask = os.umask(0o022)
         self.addCleanup(os.umask, caller_umask)
@@ -3653,13 +3902,16 @@ class Interruption(Caller):
                              ("interrupted", "helper_interrupted")):
             workers = []
 
-            def supervised(process, deadline, state):
+            def supervised(process, *rest):
                 workers.append(process.pid)
-                state.interrupted = case == "interrupted"
-                return supervise(process, deadline, state)
+                rest[-1].interrupted = case == "interrupted"
+                return supervise(process, *rest)
 
             with self.subTest(case):
-                self.script(turn={"sleep": 40, "honor_print_timeout": False})
+                # A worker that waited for its task would end by itself once the
+                # helper gives up and closes its input.
+                self.script(turn={"reads_task": False, "sleep": 40,
+                                  "honor_print_timeout": False})
                 try:
                     # The helper leaves the worker's process behind unreaped, and says so.
                     with (self.refusing_signals_to(workers.__contains__),
@@ -3723,7 +3975,8 @@ class Interruption(Caller):
                     self.request(operation_id=step, message_id=step, attempt_id=step),
                     supervise=supervised_once_the_turn_began,
                     selectors=types.SimpleNamespace(DefaultSelector=selector,
-                                                    EVENT_READ=selectors.EVENT_READ))
+                                                    EVENT_READ=selectors.EVENT_READ,
+                                                    EVENT_WRITE=selectors.EVENT_WRITE))
                 self.assert_gone(workers[-1])
                 self.assert_uncertain(result, "lost")
                 self.assertEqual(result["reason"], "helper_failed")
@@ -3766,9 +4019,10 @@ class ProcedureBinding(unittest.TestCase):
                 continue
             if start <= node.lineno <= end or own_flags.lineno <= node.lineno <= own_flags.end_lineno:
                 continue
-            # The CLI's flags, listing separator, task argument, and its text
-            # that starts with AGY_, such as the prefix of its error line.
-            if (node.value.startswith("--") or "\t" in node.value or "print=" in node.value
+            # The CLI's flags, listing separator, stream format and events, and
+            # its text that starts with AGY_, such as the prefix of its error line.
+            if (node.value.startswith("--") or "\t" in node.value or "stream-json" in node.value
+                    or node.value in ("event", "user", "content")
                     or node.value.startswith("AGY_")):
                 found.append((node.lineno, node.value))
         self.assertEqual(found, [])
@@ -3942,8 +4196,8 @@ class ProcedureBinding(unittest.TestCase):
         helper = load_helper(self)
         request = {**reference_request(), "additional_directories": ["/absolute/added"]}
         argv = helper.turn_arguments("agy", request, Path("/absolute/agy.log"), "conversation")
-        flags = {item.split("=", 1)[0] for item in argv[1:] if item.startswith("--")}
-        self.assertEqual(flags, {"--print", "--output-format", "--model", "--mode",
+        flags = {item for item in argv[1:] if item.startswith("--")}
+        self.assertEqual(flags, {"--input-format", "--output-format", "--model", "--mode",
                                  "--print-timeout", "--log-file", "--conversation", "--add-dir"})
         facts = reference_prose().split("## Adapter Facts", 1)[1]
         for flag in flags:
@@ -3987,7 +4241,7 @@ class ProcedureBinding(unittest.TestCase):
             value = (node.value if isinstance(node, ast.Constant)
                      else named.get(node.id) if isinstance(node, ast.Name) else None)
             if isinstance(value, str) and value.startswith("--"):
-                written.add(value.split("=", 1)[0])
+                written.add(value)
         sometimes = ((written | set.union(*passed)) - set.intersection(*passed)
                      - {helper.LOG_OPTION})
         self.assertEqual(sometimes, set(examples))
@@ -4000,6 +4254,22 @@ class ProcedureBinding(unittest.TestCase):
                 source = inspect.getsource(example)
                 for expected in (f'"{help_name}"', '"option_missing"', f'["{option}"]'):
                     self.assertIn(expected, source)
+
+    def test_the_procedure_says_how_the_task_travels_and_what_can_still_show_it(self):
+        run = " ".join(REFERENCE.read_text(encoding="utf-8").split("## Run The Worker", 1)[1]
+                       .split("\n## ", 1)[0].split())
+        for required in ("on its standard input", "so the process list does not show it",
+                         "A command that the worker chooses to run can still show its own arguments",
+                         "a hook"):
+            with self.subTest(required=required):
+                self.assertIn(required, run)
+        # Nothing still describes the task as one of the CLI's arguments.
+        for page in (REFERENCE, HELPER, PLUGIN / "DEVELOPING.md"):
+            text = " ".join(page.read_text(encoding="utf-8").split())
+            for old in ("--print=", "task argument", "without_task", "128 KiB",
+                        "The task text is on the command line"):
+                with self.subTest(page=page.name, old=old):
+                    self.assertNotIn(old, text)
 
     def test_the_procedure_states_what_the_activity_report_can_show(self):
         prose = reference_prose()

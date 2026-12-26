@@ -84,9 +84,9 @@ result lacks or carries in another type, or is `null` when the helper read no
 result object from the CLI. A turn that the CLI reports as failed or cut short
 keeps its outcome whichever of them its result lacks. When a turn that
 otherwise finished lacks one of them, the outcome is `cli_incompatible` with
-reason `result_field_missing`: `cli_missing.result_fields` names them, and
-whatever the CLI did return is kept. When the CLI refuses an option at the
-start, the outcome is `cli_incompatible` with reason `option_rejected`, and
+reason `result_field_missing`: `cli_missing.result_fields` names them, and the
+rest of the result is kept. When the CLI refuses an option at the start, the
+outcome is `cli_incompatible` with reason `option_rejected`, and
 `cli_missing.options` names it.
 
 Every result records, as a fact, the version that ran: `agy.version` is what
@@ -149,7 +149,8 @@ of this procedure uses only its `init` step, its `observe` command to record
 helper itself plans the message, claims the attempt, and records its own
 observations.
 
-Write the request as a UTF-8 JSON file:
+Write the request as a UTF-8 JSON file. It holds the task, so put it where only
+you can read it:
 
 ```json
 {
@@ -254,6 +255,16 @@ worker, so that an interruption cannot lead to a second send. It waits up to
 after that. For a well-formed command, it prints one JSON result and exits with
 status 0: read `outcome`, not the exit status.
 
+The helper gives the worker the task in one message on its standard input, never
+in an argument of the helper or of `agy`, so the process list does not show it
+there. The process list can still show it elsewhere. A command that the worker
+chooses to run can still show its own arguments, and so can a hook or a
+connector that the operator's Antigravity configuration adds. Antigravity's
+release notes say that a hook command receives the latest message, here the
+task, on its standard input. With 1.6.4, in runs in which the worker called a
+tool, the hook of an installed plugin was seen to start another process with the
+task in its arguments. The helper turns no hook off.
+
 The worker runs in a process group of its own. If the helper itself is killed,
 for example when its background run is stopped, the worker may outlive it. It
 can keep running until its own time limit, about `wait_seconds` after it
@@ -275,7 +286,7 @@ left no such folder.
 | --- | --- | --- | --- |
 | `completed` | The worker finished its turn and returned `response`. | yes | Use the response as data. Continue the conversation if more work is needed. Once the task is done, record `completed` for the mailbox attempt, as [Reconcile Without Resending](#reconcile-without-resending) describes. |
 | `failed` | Antigravity reported a failure, given in `harness`. | possibly | Read the failure. Do not resend the task, even when `harness.agy_error` calls the failure retryable. Continue the conversation when the helper can continue it; otherwise hand the retained attempt to the owning task. |
-| `wait_expired` | The wait ran out, and the turn was cut off, or the worker was still running and the helper stopped it or tried to; `worker_process` says whether it ended. Any partial response is kept. | possibly | The worker may have done part of the task. Do not resend the task. Continue the conversation to ask when the helper can continue it; otherwise hand the retained attempt to the owning task. |
+| `wait_expired` | The wait ran out, and the turn was cut off, or the worker was still running and the helper stopped it or tried to; `worker_process` says whether it ended. Any partial response in the CLI's result is kept. | possibly | The worker may have done part of the task. Do not resend the task. Continue the conversation to ask when the helper can continue it; otherwise hand the retained attempt to the owning task. |
 | `lost` | The worker ended, the helper was interrupted, or the retained records stop, and no finished turn in the expected conversation was established. Anything kept from the worker is not taken as a finished turn. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `sign_in_required` | Antigravity has no usable sign-in. | no, or possibly when found after the worker started | Ask the operator to sign in to Antigravity. If `task_sent` is `no`, start a new operation; the same message and attempt identities can be used again, because nothing was planned or claimed. If `task_sent` is `possibly`, do not resend the task: after the sign-in, continue the conversation when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
 | `unsupported_selection` | The installed CLI does not offer the selected model and effort. | no | Choose an offered selection, listed in `selection.offered_efforts`, and start a new operation. An empty `selection.offered_efforts` means that the model itself is not offered: choose another model with the operator, or from those `agy models` lists. |
@@ -321,10 +332,17 @@ after it, the elapsed time, the worker process's closure, `mailbox`, and
 references to the retained records. `mailbox.observed` lists only the
 observations recorded by the invocation that produced the result, so a result
 built from the records when no final result was retained lists none, even when
-the mailbox holds some. The helper keeps up to 8 MiB of the worker's standard
-output and 256 KiB of its standard error; when either was longer, the result
-carries `output_truncated` with the bytes dropped from each, and the helper
-reads no result object from a standard output that was cut short.
+the mailbox holds some. From the worker's standard output, the helper leaves out
+the events that report progress, which hold the worker's tool arguments, its
+tool output, and its response as it is written. A turn that ends without a
+readable result therefore leaves none of that text, even when the worker had
+begun to answer, and a new conversation's identity is lost with it. The helper
+keeps up to 8 MiB of the rest and 256 KiB of the worker's standard error, and
+when it dropped any of these, the result carries `output_truncated` with the
+bytes dropped from each. The progress events that it leaves out are not counted
+there. A line of standard output that is longer than 8 MiB, or an event that the
+helper cannot read, such as one that was cut off, is dropped whole and counted,
+even when it reports progress, and the helper reads no result from it.
 Two kinds of result carry less. A refusal with `task_sent` `null` carries only
 `schema`, `caller_support`, `outcome`, `reason`, `detail`, `task_sent`, and
 `operation_id` when the command names one. A result rebuilt from the retained
@@ -454,9 +472,9 @@ nothing else from the transcript, no task, response, tool output, or argument
 beyond a `SKILL.md` path kept as described above, and it replaces each name, or
 part of a name, that holds an email address with `<withheld N>`, numbered
 within the result so that two different names stay different and one address
-keeps one number. Only the log and the transcript are
-filtered: the worker's standard output and standard error, and the CLI's error
-text in `harness`, are kept and reported as the CLI wrote them.
+keeps one number. That filter covers only the log and the transcript: what the
+helper keeps of the worker's standard output and standard error, and the CLI's
+error text in `harness`, is reported as the CLI wrote it.
 
 A wait that ran out and a lost worker are not proof that the worker did
 nothing. The helper never resends a task on its own, and neither does the
@@ -570,11 +588,12 @@ attempt identities can be used again under a new `operation_id`.
 
 The helper's contact with Antigravity is limited to these facts, observed with
 `agy` 1.5.28 on 2026-12-10 and, where marked, with `agy` 1.5.32 on 2026-12-17
-and `agy` 1.6.4 on 2026-12-25. On 2026-12-11, four conversations of `agy`
-1.5.29, each one turn without a tool call, showed the same transcript facts as
-far as they reach. No fact is tied to a version number. The helper keeps the
-facts it uses together in one block, so a changed CLI changes both that block
-of the helper and this section; the result reports the version that ran.
+and `agy` 1.6.4 on 2026-12-25 and 2026-12-26. On 2026-12-11, four conversations
+of `agy` 1.5.29, each one turn without a tool call, showed the same transcript
+facts as far as they reach. No fact is tied to a version number. The helper
+keeps the facts it uses together in one block, so a changed CLI changes both
+that block of the helper and this section; the result reports the version that
+ran.
 
 - `agy --version` prints the installed version on its first line, which the
   result reports.
@@ -595,22 +614,36 @@ of the helper and this section; the result reports the version that ran.
   listed effort was one word of lowercase letters and digits, so the helper
   reads only such a word as an effort: a listed `gemini-4-neon-pro-high` is the
   model `gemini-4-neon-pro` at `high`, not `gemini-4-neon` at `pro-high`.
-- `--print=<task>` runs one turn without interaction. With `--output-format
-  json` it prints one result object, and the helper reads these of its fields:
-  `conversation_id`, `status`, `response`, `error`, `duration_seconds`,
-  `num_turns`, `usage`, and `finished_reason`, which appears only when the turn
-  ended early. Exit status 0 means success. The error field appears only when
-  the turn failed; every result observed, finished or failed, with 1.5.28 and
-  1.5.32, carried the others. The helper needs those of the core result from a
-  turn that otherwise finished, and keeps `num_turns` when it is there. It
-  ignores any other
-  field, such as the `command` that 1.5.28 added for a turn that it handled as
-  one of its own commands. The task text is on the command
-  line, so the local process list shows it while the worker runs.
+- `--input-format stream-json` runs one turn without interaction for each
+  message on standard input, one JSON object on one line, in the form
+  `{"event":"user","message":{"content":"<task>"}}`. The helper writes one
+  message and closes the input, and `agy` exits once that turn ends. It refused
+  this input with `--output-format json`, so the helper passes `--output-format
+  stream-json`. A message of 98,302 bytes of task text ran as a turn, and a line
+  of 1 MiB was read whole. A message that was cut off ended with status `ERROR`
+  and no turn, so no part of its task ran (1.6.4).
+- With that output format, `agy` prints one event on each line, a JSON object
+  whose `event` names it: `init` first, then any `step_update` events, which
+  report the turn's steps with each tool's arguments and output and the response
+  as it is written, and one `result` when the turn ends or `agy` refuses the
+  message (1.6.4). For a conversation that it did not know, it printed the
+  `result` alone (1.6.4). Of these events, only `result` holds a result object,
+  and the helper reads these of its fields: `conversation_id`, `status`,
+  `response`, `error`, `duration_seconds`, `num_turns`, `usage`, and
+  `finished_reason`. Exit status 0 alone does not show that a turn finished. The
+  result of a finished turn does not hold `finished_reason`, and `error` came
+  only with status `ERROR`; every result observed with 1.5.28, 1.5.32, and 1.6.4
+  carried the rest. The helper needs those of the core result from a turn that
+  otherwise finished, and keeps `num_turns` when it is there. It ignores any
+  other field, such as the `command` that 1.5.28 added for a turn that it
+  handled as one of its own commands.
 - A turn that the CLI handled as one of its own commands, without the model,
   reported status `SUCCESS` with an empty `conversation_id` and `num_turns` 0.
+  Sent on standard input, `/help` was refused instead, with status `ERROR` and
+  exit status 2 (1.6.4). The helper refuses a task that begins with `/` before
+  it sends anything.
 - An unknown `--conversation` identity returns status `ERROR` with exit status
-  1 and starts no turn (1.5.28 and 1.5.32).
+  1 and starts no turn (1.5.28, 1.5.32, and 1.6.4).
 - `--model`, `--mode`, `--print-timeout`, `--conversation`, and `--log-file`
   select the model, the permission mode, the turn's time limit, the
   conversation to continue, and the log for this run. The log serves only the
@@ -626,9 +659,12 @@ of the helper and this section; the result reports the version that ran.
   `--disable-slash-commands`. In a run with one added directory, the log listed
   it among the workspace folders, and the worker read a skill's `SKILL.md` from
   its `.agents/skills/` folder.
-- The release notes, not this procedure's observations, say that a turn cut
-  short by `--print-timeout` reports `finished_reason` `print_timeout`, and that
-  a failed turn exits with a non-zero status and writes an `AGY_ERROR` line.
+- A turn cut short by `--print-timeout` reported status `SUCCESS` with
+  `finished_reason` `print_timeout`, wrote an `AGY_ERROR` line to standard
+  error, and exited with status 0 (1.6.4). Runs that `agy` refused before any
+  turn wrote no such line (1.6.4). The release notes say that a failed `-p` run
+  writes one. No failed turn was observed with `--input-format stream-json`, so
+  whether one writes the line is not established.
 - For a continued conversation, `duration_seconds` and `num_turns` cover the
   whole conversation: a second turn of about 44 seconds reported `num_turns` 2
   and a duration of about 202 seconds, the time since the conversation began.

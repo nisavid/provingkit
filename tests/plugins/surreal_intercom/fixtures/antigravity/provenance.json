@@ -29,6 +29,21 @@
     "agy_version": "1.5.32",
     "note": "The first line that agy wrote to standard error, before its usage text, for an option it does not take, captured 2026-12-17; it exited with status 2 and wrote nothing to standard output."
   },
+  "agy-1.6.4-stream-success.jsonl": {
+    "kind": "derived",
+    "agy_version": "1.6.4",
+    "note": "The standard output of a print-mode turn that took its task on standard input and ran one shell command, captured 2026-12-26 in the stream format; the conversation identity and the working folder are replaced by synthetic ones, and the list of tools is emptied."
+  },
+  "agy-1.6.4-stream-print-timeout.jsonl": {
+    "kind": "derived",
+    "agy_version": "1.6.4",
+    "note": "The standard output of such a turn that --print-timeout cut short, captured 2026-12-26; it exited with status 0. The conversation identity and the working folder are replaced by synthetic ones, and the list of tools is emptied."
+  },
+  "agy-1.6.4-stream-unknown-conversation.jsonl": {
+    "kind": "captured",
+    "agy_version": "1.6.4",
+    "note": "The standard output of such a turn sent to a conversation that does not exist, captured 2026-12-26; it exited with status 1, and the identity was synthetic when sent."
+  },
   "synthesized-result-new-fields.json": {
     "kind": "synthesized",
     "agy_version": null,
@@ -44,10 +59,10 @@
     "agy_version": null,
     "note": "The derived 1.5.32 help without its --log-file line, standing for a CLI that no longer takes that option."
   },
-  "synthesized-help-without-print-timeout.txt": {
+  "synthesized-help-without-input-format.txt": {
     "kind": "synthesized",
     "agy_version": null,
-    "note": "The derived 1.5.32 help without its --print-timeout line, standing for a CLI that no longer takes that option."
+    "note": "The derived 1.5.32 help without its --input-format line, standing for a CLI that does not take that option."
   },
   "synthesized-help-without-conversation.txt": {
     "kind": "synthesized",

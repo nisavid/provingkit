@@ -63,7 +63,15 @@ outcome that possibly sent the task may direct a resend in the outcome table.
 Added folders
 must reach the worker as `--add-dir` arguments and appear in the result; the
 worker must inherit the caller's environment and receive no flag beyond the
-run's own; and the task must travel first, in one `--print=<task>` argument.
+run's own. Every task that the helper accepts, up to the longest, must reach the
+worker unchanged, in one message on the worker's standard input. For a new turn
+and for a continued one, no argument of the helper or of an `agy` that it starts
+may hold the task, and no file that another user can read may. A CLI whose help
+shows that `--input-format` is missing must be sent nothing, and one that
+refuses that option must not be sent the task another way. A worker that never
+reads its input must still end at the wait. Of the worker's standard output, the
+helper must keep no progress event, however long the turn, and must still read
+the result that follows; a result that is too long or cut off is not read.
 Every `agy` start that the helper makes must run in the caller's environment
 with `AGY_CLI_DISABLE_AUTO_UPDATE` set to `1` and nothing else changed, so that
 no start of the helper's own begins an update that clearing its process group
@@ -101,7 +109,7 @@ its core result. An option the CLI refuses at the start must end in
 and `num_turns` is not one: a turn that the CLI reports as failed or cut short
 must keep its outcome whichever of them its result lacks, a turn that otherwise
 finished without one must end in `cli_incompatible`, naming what is missing,
-with what the CLI did return kept, and every result read from the CLI must name
+with the rest of its result kept, and every result read from the CLI must name
 the needed fields it lacked as not observed. Result fields the helper does not
 know are ignored. A run whose log and transcript cannot be read, or that
 requested no log, must still return its core result and list each extra not
@@ -139,8 +147,9 @@ leaves it unknown, under the rules that the reference states. `worker_activity`
 must number each withheld value within the result so that two different names
 stay different, and keep no step content and no value that holds the signed-in
 account. A log longer than
-the helper reads must leave `model_observed.matches_selection` unsettled. The
-worker's output and the CLI's error text are kept as the CLI wrote them.
+the helper reads must leave `model_observed.matches_selection` unsettled. What
+the helper keeps of the worker's output, and the CLI's error text, are as the
+CLI wrote them.
 
 Keep the helper's adapter block and the reference's adapter facts in step,
 including every CLI command, flag, and result field that the helper uses. The
