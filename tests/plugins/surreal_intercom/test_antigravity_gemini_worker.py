@@ -66,11 +66,11 @@ OTHER_CONVERSATION = "9b1f3e77-2c4d-4e8a-8f00-6a5d4c3b2a19"
 USAGE = {"input_tokens": 25992, "output_tokens": 412, "thinking_tokens": 1306,
          "cache_read_tokens": 0, "total_tokens": 27710}
 NEON_XHIGH_LOG = [
-    'I1210 15:42:00.875988 1 printmode.go:209] Print mode: starting '
-    '(promptLength=70, model="gemini-4-neon-xhigh", conversationID="")',
+    ('I1210 15:42:00.875988 1 printmode.go:209] Print mode: starting '
+     '(promptLength=70, model="gemini-4-neon-xhigh", conversationID="")'),
     "I1210 15:42:00.894185 1 printmode.go:966] Print mode: applying agent mode plan",
-    'I1210 15:42:01.444214 1 model_config_manager.go:379] Propagating selected '
-    'model override to backend: label="Gemini 4 Neon (XHigh)"',
+    ('I1210 15:42:01.444214 1 model_config_manager.go:379] Propagating selected '
+     'model override to backend: label="Gemini 4 Neon (XHigh)"'),
 ]
 ACCOUNT = "someone@example.invalid"
 # The line that names the account, and one of each kind that the helper reads,
@@ -467,8 +467,8 @@ class Caller(unittest.TestCase):
         self.assertEqual(code, 0)
         return json.loads(output.getvalue())
 
-    def writer_refusing(self, record):
-        """The helper's capture_writer, for writers that refuse the named record."""
+    def writer_refusing(self, *records):
+        """The helper's capture_writer, for writers that refuse the named records."""
         helper = load_helper(self)
         writer_for = helper.capture_writer
 
@@ -477,8 +477,8 @@ class Caller(unittest.TestCase):
             write_json = writer.write_json
 
             def write(path, value):
-                if Path(path).name == record:
-                    raise helper.StorageRefusal(f"synthetic refusal of {record}")
+                if Path(path).name in records:
+                    raise helper.StorageRefusal(f"synthetic refusal of {Path(path).name}")
                 return write_json(path, value)
 
             writer.write_json = write
@@ -507,6 +507,13 @@ class Caller(unittest.TestCase):
             [sys.executable, "-B", str(MAILBOX), "--store", str(self.mailbox), "show", message_id],
             capture_output=True, text=True)
         return json.loads(completed.stdout) if completed.returncode == 0 else None
+
+    def pending(self):
+        """The identities of the messages that the mailbox still lists as pending."""
+        completed = subprocess.run(
+            [sys.executable, "-B", str(MAILBOX), "--store", str(self.mailbox), "pending"],
+            check=True, capture_output=True, text=True)
+        return [message["message_id"] for message in json.loads(completed.stdout)]
 
     def observations(self, message_id):
         return [entry["kind"] for entry in self.attempt(message_id)["attempts"][-1]["observations"]]
@@ -600,9 +607,31 @@ class ConsumerExamples(Caller):
         self.assertNotIn(["login"], [call["argv"] for call in self.calls()])
 
         attempt = self.attempt(request["message_id"])
-        self.assertEqual(attempt["state"], "completed")
+        self.assertEqual(attempt["state"], "handled")
         self.assertEqual(attempt["attempts"][0]["attempt_id"], request["attempt_id"])
         self.assertEqual(self.show(request["operation_id"])["outcome"], "completed")
+
+    def test_a_finished_turn_stays_pending_until_the_caller_records_the_task_as_done(self):
+        # A finished turn can return something other than what the task asked
+        # for, such as a plan awaiting approval, and only the caller can tell.
+        self.script(turn={"stdout": success("Here is my plan. Shall I go ahead?")})
+        request = self.request()
+        result = self.run_helper(request)
+
+        self.assert_completed(result, response="Here is my plan. Shall I go ahead?",
+                              conversation_id=NEW_CONVERSATION)
+        self.assertEqual(result["mailbox"]["observed"], ["unknown", "submitted", "handled"])
+        self.assertEqual(self.attempt(request["message_id"])["state"], "handled")
+        self.assertEqual(self.pending(), [request["message_id"]])
+
+        # The procedure's step, once the caller has judged that the task is done.
+        judgment = self.base / "judgment.txt"
+        judgment.write_text("The task is done.", encoding="utf-8")
+        subprocess.run([sys.executable, "-B", str(MAILBOX), "--store", str(self.mailbox),
+                        "observe", request["message_id"], request["attempt_id"], "completed",
+                        "--evidence-ref", result["refs"]["result"],
+                        "--detail-file", str(judgment)], check=True, capture_output=True)
+        self.assertEqual(self.pending(), [])
 
     def test_failure_the_harness_reports_is_returned_and_never_resent(self):
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR",
@@ -938,6 +967,34 @@ class ConsumerExamples(Caller):
         self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
                          ("1.5.28", "during_checks"))
 
+    def test_a_program_replaced_just_after_the_worker_started_names_no_version(self):
+        # An update replaces agy once the worker has started from it, before
+        # the helper looks at the file again. The file that is there then is
+        # not known to be the one that ran, so the result names no version,
+        # whether or not the checks read one.
+        program, replaced = self.base / "bin" / "agy", Path(str(self.calls_path) + ".replaced")
+        start = subprocess.Popen
+
+        def replaced_once_started(arguments, *rest, **options):
+            process = start(arguments, *rest, **options)
+            if any(item.startswith("--print=") for item in arguments):
+                shutil.copy(program, program.with_name("agy.new"))
+                os.replace(program.with_name("agy.new"), program)
+                replaced.touch()
+            return process
+
+        for case, failures in (("version read", 0), ("version unread", 1)):
+            with self.subTest(case=case):
+                replaced.unlink(missing_ok=True)
+                self.script(turn={"stdout": success("Done.")}, version="1.5.29",
+                            version_after_replace="1.5.32", version_failures=failures)
+                with mock.patch.object(subprocess, "Popen", replaced_once_started):
+                    result = self.in_process(self.fresh(case.replace(" ", "-")))
+                self.assertTrue(replaced.exists())
+                self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+                self.assertEqual((result["agy"]["version"], result["agy"]["version_read"]),
+                                 (None, None))
+
     def test_an_option_the_installed_cli_lacks_is_its_own_outcome_before_anything_is_sent(self):
         self.script(turn={"stdout": success("unused")}, version="9.0.0",
                     help_text=fixture("synthesized-help-without-print-timeout.txt"))
@@ -989,7 +1046,7 @@ class ConsumerExamples(Caller):
         self.assertIsNone(result["worker_activity"]["loaded_skills"])
         self.assertIsNone(result["log_complete"])
         self.assertEqual(result["model_observed"]["labels"], [])
-        self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
+        self.assertEqual(self.attempt(request["message_id"])["state"], "handled")
 
     def test_help_the_helper_cannot_read_stops_nothing(self):
         for help_text in ("", "agy: a command-line agent\n"):
@@ -1233,7 +1290,7 @@ class ConsumerExamples(Caller):
         # this operation's, and the result says so.
         self.assertIsNone(result["worker_activity"]["loaded_skills"])
         self.assertIn("no turn count", result["worker_activity"]["statement"])
-        self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
+        self.assertEqual(self.attempt(request["message_id"])["state"], "handled")
 
     def test_a_continuation_whose_result_has_no_turn_count_completes(self):
         # Unless both results record a count, no counts are compared, and the
@@ -1270,7 +1327,7 @@ class ConsumerExamples(Caller):
                 self.assertEqual(result["result_fields_not_observed"], [])
                 self.assertIsNone(result["worker_activity"]["loaded_skills"])
                 self.assertIn("no turn count", result["worker_activity"]["statement"])
-                self.assertEqual(self.attempt(operation)["state"], "completed")
+                self.assertEqual(self.attempt(operation)["state"], "handled")
 
     def test_sign_in_lost_during_the_run_is_continued_after_the_operator_signs_in(self):
         failure = {"conversation_id": NEW_CONVERSATION, "status": "ERROR", "response": "",
@@ -2178,7 +2235,7 @@ class ConsumerExamples(Caller):
                 self.assert_unknown_activity(result, before)
                 self.assertNotIn("docs_docs", result["worker_activity"]["statement"])
                 self.assertEqual(self.attempt(operation)["state"], "unknown")
-                self.assertNotIn("completed", self.observations(operation))
+                self.assertNotIn("handled", self.observations(operation))
 
     def test_an_earlier_result_without_a_count_binds_the_turn_by_its_opening_time(self):
         self.script(turn={"stdout": success("Line 3: the date is wrong.", num_turns=None),
@@ -2215,7 +2272,7 @@ class ConsumerExamples(Caller):
         self.assertEqual(result["reason"], "no_worker_turn")
         self.assert_unknown_activity(
             result, "shows its last turn opening before this run's worker started")
-        self.assertNotIn("completed", self.observations(request["message_id"]))
+        self.assertNotIn("handled", self.observations(request["message_id"]))
 
     def test_a_turn_whose_opening_time_cannot_be_read_reports_unknown(self):
         skill = self.workspace / ".agents/skills/release-notes-check/SKILL.md"
@@ -2788,7 +2845,7 @@ class Controls(Caller):
         self.assertEqual({call["umask"] for call in calls}, {0o022})
         directory = self.records(request["operation_id"])
         self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
-        for name in ("request.json", "claim.json", "result.json"):
+        for name in ("request.json", "claim.json", "outcome.json", "result.json"):
             self.assertEqual(stat.S_IMODE((directory / name).stat().st_mode), 0o600, name)
 
     def test_every_cli_start_turns_off_the_clis_updater_and_keeps_the_rest_of_the_environment(
@@ -2883,6 +2940,60 @@ class Controls(Caller):
         self.assertEqual(result["reason"], "worker_start_failed")
         self.assertEqual(self.observations(request["message_id"]), ["refused", "not_delivered"])
         self.assertEqual(self.show(request["operation_id"])["task_sent"], "no")
+
+    def test_the_last_mailbox_entries_cite_a_record_that_exists_without_a_final_result(self):
+        # The final result is saved after the attempt's last mailbox entries,
+        # and that save can fail. The mailbox copies what a never-started
+        # attempt's last entry cites into a later attempt, as its evidence.
+        start = subprocess.Popen
+
+        def refusing_the_turn(arguments, *rest, **options):
+            if any(item.startswith("--print=") for item in arguments):
+                raise OSError(errno.ENOEXEC, "synthetic refusal to start")
+            return start(arguments, *rest, **options)
+
+        answer = {"stdout": success("Done.")}
+        for case, turn, popen, last, outcome, reason, conversation in (
+                ("finished", answer, start, ["submitted", "handled"],
+                 "completed", "worker_turn_finished", NEW_CONVERSATION),
+                ("uncertain", {"die": True}, start, ["unknown"],
+                 "lost", "worker_ended_by_signal", None),
+                ("never started", answer, refusing_the_turn, ["refused", "not_delivered"],
+                 "refused", "worker_start_failed", None)):
+            for unwritable, cited in ((("result.json",), "outcome.json"),
+                                      (("result.json", "outcome.json"), "claim.json")):
+                with self.subTest(case=case, unwritable=unwritable):
+                    self.script(turn=turn)
+                    operation = f"{case}, citing {cited}"
+                    with mock.patch.object(subprocess, "Popen", popen):
+                        result = self.in_process(
+                            self.request(operation_id=operation, message_id=operation,
+                                         attempt_id=operation),
+                            capture_writer=self.writer_refusing(*unwritable))
+                    self.assertEqual((result["outcome"], result["reason"]), (outcome, reason))
+                    self.assertIn("The result was not retained", result["detail"])
+
+                    evidence = self.records(operation) / cited
+                    [_, *entries] = self.attempt(operation)["attempts"][-1]["observations"]
+                    for entry in entries:
+                        self.assertTrue(Path(entry["evidence_ref"]).is_file(), entry)
+                    self.assertEqual([(entry["kind"], entry["evidence_ref"]) for entry in entries],
+                                     [(kind, str(evidence)) for kind in last])
+                    if cited == "outcome.json":
+                        self.assertEqual(json.loads(evidence.read_text()), {
+                            "attempt_id": operation, "worker_started": popen is start,
+                            "outcome": outcome, "reason": reason,
+                            "conversation_id": conversation})
+                        self.assertEqual(self.show(operation)["refs"]["outcome"], str(evidence))
+                    if popen is refusing_the_turn:
+                        later = self.run_helper(self.request(
+                            operation_id=f"{operation}, later", message_id=operation,
+                            attempt_id=f"{operation}, later", after_attempt=operation,
+                            decision_ref="synthetic://decision"))
+                        self.assertEqual(later["outcome"], "completed", later)
+                        attempt = self.attempt(operation)["attempts"][-1]
+                        self.assertEqual(attempt["reconciliation"]["nondelivery_ref"],
+                                         str(evidence))
 
     def test_outcomes_outside_the_vocabulary_are_rejected(self):
         helper = load_helper(self)
@@ -3285,11 +3396,11 @@ class Interruption(Caller):
             path.write_text(json.dumps(request), encoding="utf-8")
             killed = subprocess.run(
                 [sys.executable, "-B", "-c",
-                 "import os, signal, sys\n"
-                 "sys.path.insert(0, sys.argv[1])\n"
-                 "import antigravity_gemini_worker as helper\n"
-                 "helper.launch = lambda *_: os.kill(os.getpid(), signal.SIGKILL)\n"
-                 "helper.main(sys.argv[2:])",
+                 ("import os, signal, sys\n"
+                  "sys.path.insert(0, sys.argv[1])\n"
+                  "import antigravity_gemini_worker as helper\n"
+                  "helper.launch = lambda *_: os.kill(os.getpid(), signal.SIGKILL)\n"
+                  "helper.main(sys.argv[2:])"),
                  str(SCRIPTS), "--root", str(self.root), "run", "--input", str(path)],
                 env=self.env, capture_output=True, timeout=60)
             self.assertEqual(killed.returncode, -signal.SIGKILL)
@@ -3453,7 +3564,7 @@ class Interruption(Caller):
         self.assert_completed(result, response="The whole answer.",
                               conversation_id=NEW_CONVERSATION)
         self.assertEqual(result["worker_process"]["remaining_processes"], "kill_unconfirmed")
-        self.assertEqual(self.attempt(request["message_id"])["state"], "completed")
+        self.assertEqual(self.attempt(request["message_id"])["state"], "handled")
 
     def test_a_worker_that_could_not_be_stopped_is_not_said_to_be(self):
         supervise = load_helper(self).supervise
@@ -3927,8 +4038,9 @@ class ProcedureBinding(unittest.TestCase):
             # Where the helper is, without guessing a plugin folder.
             "base directory", "the folder that holds the skill's `SKILL.md`",
             # Which part of the mailbox procedure applies.
-            "a caller of this procedure uses the `init` step, and its `show` and `observe` "
-            "commands only for an attempt that the helper left open",
+            "a caller of this procedure uses only its `init` step, its `observe` command to "
+            "record `completed` once the caller has judged that the task is done, and its `show` "
+            "and `observe` commands for an attempt that the helper left open",
             # What a test skill's frontmatter holds.
             "name: release-notes-check", "description: Use when",
             # What a real caller puts in the authority and hold fields.
@@ -3944,6 +4056,8 @@ class ProcedureBinding(unittest.TestCase):
         # A caller following Bind The Operation must not attach a reply_route
         # that the worker's helper refuses.
         self.assertIn("takes no `reply_route` field", prose)
+        self.assertIn("When the caller that runs the helper is not the original sender, settle "
+                      "before the send how the reply reaches that sender", prose)
         self.assertIn("`worker_activity`", prose)
         self.assertIn("carries no `reply_route`", reference_prose())
 
@@ -4027,6 +4141,10 @@ class ProcedureBinding(unittest.TestCase):
             "In that shorter result, `mailbox` carries only `claimed`",
             "`output_truncated`",
             "`log_complete`, which is `true` when the whole log was read",
+            "it is marked `handled` only when the worker finished its turn. The helper never "
+            "marks it `completed`",
+            "Once the caller has judged that the task is done, it records `completed` for the "
+            "attempt with the mailbox helper's [observe command]",
             "Read such an attempt's `observations` with the mailbox helper's `show MESSAGE_ID`",
             "When that list is empty, and this helper's `show` gives `interrupted_before_send`, "
             "or gives `task_sent` `no` with `mailbox.claimed` `true`, record `not_delivered`",

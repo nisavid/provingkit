@@ -34,7 +34,9 @@ to the original sender. The
 [Antigravity Gemini worker](references/antigravity-gemini-worker.md) returns
 the worker's reply in the result of the command that starts it, so its request
 needs no other return path and takes no `reply_route` field; its helper refuses
-one. An already-held reply keeps its existing `reply_route`
+one. When the caller that runs the helper is not the original sender, settle
+before the send how the reply reaches that sender: the caller forwards it, or a
+return route is bound. An already-held reply keeps its existing `reply_route`
 unchanged and follows [native reply forwarding](references/native-peer-relay.md),
 with no preparation or construction. When a verified native return send is already bound and
 available to the replying peer, retain its recipient, submitter, correlation,

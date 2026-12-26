@@ -141,11 +141,12 @@ installed plugin, and select a mailbox that the
 mailbox once with `python -B native_codex_mailbox.py --store "$MAILBOX" init`
 from this skill's `scripts/`. Keep both for as long as the obligation lasts.
 Of the mailbox procedure, which is written for native Codex messages, a caller
-of this procedure uses the `init` step, and its `show` and `observe` commands
-only for an attempt that the helper left open, as
+of this procedure uses only its `init` step, its `observe` command to record
+`completed` once the caller has judged that the task is done, and its `show` and
+`observe` commands for an attempt that the helper left open, as
 [Continue A Conversation](#continue-a-conversation) and
 [Reconcile Without Resending](#reconcile-without-resending) describe. The
-helper itself plans the message, claims the attempt, and records its
+helper itself plans the message, claims the attempt, and records its own
 observations.
 
 Write the request as a UTF-8 JSON file:
@@ -272,7 +273,7 @@ left no such folder.
 
 | Outcome | What it establishes | Task sent | Next step |
 | --- | --- | --- | --- |
-| `completed` | The worker finished its turn and returned `response`. | yes | Use the response as data. Continue the conversation if more work is needed. |
+| `completed` | The worker finished its turn and returned `response`. | yes | Use the response as data. Continue the conversation if more work is needed. Once the task is done, record `completed` for the mailbox attempt, as [Reconcile Without Resending](#reconcile-without-resending) describes. |
 | `failed` | Antigravity reported a failure, given in `harness`. | possibly | Read the failure. Do not resend the task, even when `harness.agy_error` calls the failure retryable. Continue the conversation when the helper can continue it; otherwise hand the retained attempt to the owning task. |
 | `wait_expired` | The wait ran out, and the turn was cut off, or the worker was still running and the helper stopped it or tried to; `worker_process` says whether it ended. Any partial response is kept. | possibly | The worker may have done part of the task. Do not resend the task. Continue the conversation to ask when the helper can continue it; otherwise hand the retained attempt to the owning task. |
 | `lost` | The worker ended, the helper was interrupted, or the retained records stop, and no finished turn in the expected conversation was established. Anything kept from the worker is not taken as a finished turn. | possibly | Do not resend the task. Reconcile the original attempt: continue the conversation to ask when the helper can continue it, and otherwise hand the retained attempt to the owning task. |
@@ -536,7 +537,13 @@ The mailbox keeps the attempt under the recipient
 `antigravity:new-conversation`, or `antigravity:` followed by the conversation
 identity for a continuation, on the host `local`. The attempt is claimed before
 the worker starts and marked `unknown` while it may be running; it is marked
-`completed` only when the worker finished its turn. When the worker never
+`handled` only when the worker finished its turn. The helper never marks it
+`completed`, because a finished turn can return something other than what the
+task asked for, such as a plan awaiting approval. Once the caller has judged
+that the task is done, it records `completed` for the attempt with the mailbox
+helper's [observe command](native-codex-mailbox.md#capture-claim-and-observe),
+citing the retained result that shows it. Until then, the mailbox lists the
+message as pending. When the worker never
 started after the claim, the attempt is marked `refused` and then
 `not_delivered`; a later attempt then names it in `after_attempt` with the
 owning task's `decision_ref`. But the helper can leave an attempt with neither
