@@ -954,13 +954,13 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result["causes"]["example/writing"][0]["path"],
                          "plugins/example/skills/writing/SKILL.md")
 
-    def accepted_input(self, owners, plugin="example"):
+    def accepted_input(self, owners, plugin="example", dependencies=()):
         source = f"evals/{plugin}/shared.json"
         semantic = {
             "source": {"path": source, "sha256": hashlib.sha256(
                 (self.repo / source).read_bytes()).hexdigest()},
             "pointer": "/cases/0", "owners": owners, "role": "current-corpus",
-            "behavior_inputs": [f"evals/{plugin}/shared.md"], "dependencies": [],
+            "behavior_inputs": [f"evals/{plugin}/shared.md"], "dependencies": list(dependencies),
         }
         return {**semantic, "status": "accepted", "rationale": "Constructed owner decision.",
                 "review": {"decision": "accepted", "reference": "https://example.invalid/review/1",
@@ -1902,7 +1902,7 @@ class InventoryTests(unittest.TestCase):
     def review_maps(self, plugin):
         """Record both reviewed maps under the names that the plugin has in this commit."""
         self.write(inventory.INPUT_MAP, {"schema_version": 1, "entries": [
-            self.accepted_input([f"{plugin}/writing"], plugin)]})
+            self.accepted_input([f"{plugin}/writing"], plugin, [f"evals/{plugin}/shared.md"])]})
         path = f"plugins/{plugin}/skills/writing/evals/evals.json"
         entry = {"source": {"path": path, "sha256": hashlib.sha256((self.repo / path).read_bytes()).hexdigest()},
             "pointer": "/evals/0/expectations/0", "id": "keep", "severity": "quality", "status": "accepted",
@@ -2032,7 +2032,125 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result["status"], "unsupported")
         self.assertFalse(result["selection_complete"])
         self.assertEqual([(row["code"], row["side"], row["source"]["path"]) for row in result["unsupported"]],
-                         [("unresolved-owner", "candidate", "evals/surreal-example/suite.json")])
+                         [("unknown-owner", "candidate", "evals/surreal-example/suite.json"),
+                          ("unresolved-owner", "candidate", "evals/surreal-example/suite.json")])
+
+    MATRIX = "evals/control-plane-matrix.json"
+
+    def assert_unchanged_matrix_is_not_excused(self, matrix, pointer):
+        """A matrix outside the plugin keeps the old owner; not even a passing receipt excuses that."""
+        self.current_corpus()
+        self.processing_sources()
+        path = "plugins/example/skills/writing/evals/evals.json"
+        cases = json.loads((self.repo / path).read_text())
+        cases["evals"][0]["name"] = "write"
+        self.write(path, cases)
+        self.write("runtime/style.md", "Runtime input.\n")
+        self.write(self.MATRIX, matrix)
+        base = self.commit("matrix that names the skill")
+        self.rename_plugin("example", "surreal-example")
+        unlisted = self.commit("rename without a row")
+        self.assertEqual({row["code"] for row in inventory.compare(self.repo, base, unlisted)["unsupported"]},
+                         {"removed-or-renamed-skill"})
+        self.list_renames(("example", "surreal-example"))
+        source = self.commit("rename without updating the matrix")
+        self.write("release/receipts/surreal-example/writing.json",
+                   self.prepared_receipt(source, "surreal-example/writing"))
+        candidate = self.commit("receipt for the renamed skill")
+
+        checked = inventory.check(self.repo, base, candidate, "release/receipts")
+
+        self.assertNotIn(self.MATRIX, checked["changed_paths"])
+        self.assertEqual([(row["code"], row["side"], row["source"]["path"], row.get("pointer"), row["owners"])
+                          for row in checked["unsupported"]],
+                         [("unknown-owner", "candidate", self.MATRIX, pointer, ["example/writing"])])
+        self.assertFalse(checked["selection_complete"])
+        self.assertEqual([(row["skill"], row["status"]) for row in checked["skills"]],
+                         [("surreal-example/writing", "pass")])
+        self.assertEqual(checked["status"], "fail")
+
+    def test_rename_does_not_excuse_an_old_runtime_owner_in_an_unchanged_matrix(self):
+        self.assert_unchanged_matrix_is_not_excused(
+            {"skills": [], "runtime_dependencies": {"example:writing": ["runtime/style.md"]}}, None)
+
+    def test_rename_does_not_excuse_an_old_scenario_owner_in_an_unchanged_matrix(self):
+        self.assert_unchanged_matrix_is_not_excused({"skills": [{"id": "example:writing", "scenario": {
+            "source": "plugins/example/skills/writing/evals/evals.json", "kind": "skill-evals",
+            "selector": "write"}}]}, "/skills/0")
+
+    def test_rename_reports_a_new_unknown_owner_and_leaves_older_ones_alone(self):
+        older = {"unknown:owner": ["runtime/unknown.md"], "example:retired": ["runtime/unknown.md"]}
+        self.write("runtime/unknown.md", "Runtime input.\n")
+        self.write(self.MATRIX, {"skills": [], "runtime_dependencies": older})
+        before = self.commit("two owners that the roster never had")
+        self.write(self.MATRIX, {"skills": [], "runtime_dependencies": {
+            **older, "example:writing": ["runtime/unknown.md"]}})
+        beside = self.commit("a known owner beside them")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        renamed_beside = self.commit("rename without updating the known owner")
+        self.write(self.MATRIX, {"skills": [], "runtime_dependencies": older})
+        renamed = self.commit("rename with only the older owners")
+
+        result = inventory.compare(self.repo, before, renamed)
+        self.assertEqual((result["status"], result["unsupported"]), ("complete", []))
+        self.assertEqual({tuple(row["owners"]) for row in result["inventory_diagnostics"]["candidate"]
+                          if row["code"] == "unknown-owner"}, {("unknown/owner",), ("example/retired",)})
+        result = inventory.compare(self.repo, beside, renamed_beside)
+        self.assertEqual(result["status"], "unsupported")
+        self.assertEqual([(row["code"], row["side"], row["owners"]) for row in result["unsupported"]],
+                         [("unknown-owner", "candidate", ["example/writing"])])
+
+    def test_base_side_inputs_of_a_renamed_plugin_are_compared_under_their_new_paths(self):
+        """A base problem counts when its file changed, and that change is listed under the new path."""
+        matrix = {"skills": [], "runtime_dependencies": {"unknown:owner": ["runtime/unknown.md"]}}
+        self.write("runtime/unknown.md", "Runtime input.\n")
+        self.write("evals/example/matrix.json", matrix)
+        self.write("evals/example/retired.json", {"cases": []})
+        self.write("evals/example/fixture.md", "Original fixture.\n")
+        self.write("evals/cases.json", {"scenarios": [
+            {"id": "unowned", "fixture_path": "example/fixture.md", "expectations": ["Keep."]}]})
+        base = self.commit("unsupported and unowned inputs under the old name")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        renamed = self.commit("rename the plugin and nothing else")
+        self.assertEqual(inventory.compare(self.repo, base, renamed)["unsupported"], [])
+        for change, apply, expected in (
+                ("remove the unknown owner",
+                 lambda: self.write("evals/surreal-example/matrix.json", {"skills": []}),
+                 ("unknown-owner", "evals/surreal-example/matrix.json")),
+                ("delete the unsupported corpus",
+                 lambda: (self.repo / "evals/surreal-example/retired.json").unlink(),
+                 ("unsupported-corpus", "evals/surreal-example/retired.json")),
+                ("change the unowned case's fixture",
+                 lambda: self.write("evals/surreal-example/fixture.md", "Changed fixture.\n"),
+                 ("unresolved-owner", "evals/cases.json"))):
+            with self.subTest(change=change):
+                apply()
+                result = inventory.compare(self.repo, base, self.commit(change))
+                self.assertEqual([(row["code"], row["path"] if "path" in row else row["source"]["path"], row["side"])
+                                  for row in result["unsupported"]], [(*expected, "base")])
+                self.assertFalse(result["selection_complete"])
+                # The base's own diagnostics still describe that commit as it is.
+                self.assertIn("evals/example/matrix.json", [
+                    row["source"]["path"] for row in result["inventory_diagnostics"]["base"]
+                    if row["code"] == "unknown-owner"])
+                self.git("reset", "-q", "--hard", renamed)
+
+    def test_rename_onto_an_existing_folder_selects_the_skill_that_takes_its_text(self):
+        self.write("plugins/surreal-example/skills/writing/SKILL.md", "Do other writing.\n")
+        base = self.commit("a folder outside the Slate under the new name")
+        self.git("rm", "-rq", "plugins/surreal-example")
+        self.rename_plugin("example", "surreal-example")
+        self.write("plugins/surreal-example/skills/writing/SKILL.md", "Do other writing.\n")
+        self.list_renames(("example", "surreal-example"))
+        candidate = self.commit("rename and take the text of the folder that was there")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "complete", result["unsupported"])
+        self.assertEqual(result["affected_skills"], ["surreal-example/writing"])
+        self.assertIn("plugins/surreal-example/skills/writing/SKILL.md", result["changed_paths"])
 
     def test_rename_selects_a_skill_whose_unchanged_files_still_name_the_old_path(self):
         self.current_corpus()
@@ -2063,18 +2181,37 @@ class InventoryTests(unittest.TestCase):
         base = self.renamed_corpus()
         for path in (inventory.INPUT_MAP, inventory.EXPECTATION_MAP):
             reviewed = (self.repo / path).read_text()
-            old_entry = json.loads(self.git("show", f"{base}:{path}"))["entries"][0]
-            for review in (old_entry["review"], {}):
-                with self.subTest(map=path, review=review):
-                    entry = {**json.loads(reviewed)["entries"][0], "review": review}
-                    self.write(path, {"schema_version": 1, "entries": [entry]})
-                    candidate = self.commit("restate the mapping without a new review")
-                    result = inventory.compare(self.repo, base, candidate)
+            entry = json.loads(reviewed)["entries"][0]
+            old = json.loads(self.git("show", f"{base}:{path}"))["entries"][0]
+            review = entry["review"]
+            variants = {
+                "the review of the old names": {"review": old["review"]},
+                "no review": {"review": {}},
+                "a review that is not an object": {"review": "accepted"},
+                "a rejected decision": {"review": {**review, "decision": "rejected"}},
+                "a blank reference": {"review": {**review, "reference": " "}},
+                "no reference": {"review": {key: value for key, value in review.items() if key != "reference"}},
+            }
+            if path == inventory.INPUT_MAP:
+                variants["old dependencies and the old review"] = {
+                    "dependencies": old["dependencies"], "review": old["review"]}
+                variants["the old source path and the old review"] = {
+                    "source": old["source"], "review": old["review"]}
+            else:
+                variants["the old source path and the old review of another severity"] = {
+                    "source": old["source"], "severity": "safety", "review": old["review"]}
+            for label, fields in variants.items():
+                with self.subTest(map=path, variant=label):
+                    changed = {**entry, **fields}
+                    self.write(path, {"schema_version": 1, "entries": [changed]})
+                    result = inventory.compare(self.repo, base, self.commit(f"{path}: {label}"))
                     self.assertEqual(result["status"], "unsupported")
                     self.assertFalse(result["selection_complete"])
                     self.assertEqual(result["unsupported"], [{"code": "renamed-mapping-unreviewed", "path": path,
-                        "source": entry["source"], "pointer": entry["pointer"]}])
+                        "source": changed["source"], "pointer": changed["pointer"]}])
             self.write(path, reviewed)
+        result = inventory.compare(self.repo, base, self.commit("review both maps again"))
+        self.assertEqual((result["status"], result["affected_skills"]), ("complete", []), result["unsupported"])
 
     def test_matrix_that_moves_with_its_plugin_keeps_its_consumers(self):
         self.write("evals/scenarios/corpus.json", {"scenarios": [{"id": "selected", "expectations": ["Keep."]}]})
@@ -2104,6 +2241,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual({row["path"] for row in result["causes"]["example/composing"]},
                          {"plugins/example/skills/composing/evals/evals.json"})
         self.assertEqual([row["new"] for row in result["applied_renames"]], ["example/composing"])
+        self.assertNotIn("evals/example/skills/composing/notes.md", result["changed_paths"])
 
         self.rename_plugin("example", "surreal-example")
         self.list_renames(("example", "surreal-example"), ("surreal-example/writing", "surreal-example/composing"))

@@ -46,6 +46,14 @@ def _mapping_applicability(entry):
     return entry
 
 
+def _reviewed(entry, fields):
+    """Tell whether an accepted map entry carries a review of exactly what it now says."""
+    review = entry.get("review")
+    return (isinstance(review, dict) and review.get("decision") == "accepted"
+            and isinstance(review.get("reference"), str) and bool(review["reference"].strip())
+            and review.get("mapping_sha256") == core.document_digest({field: entry.get(field) for field in fields}))
+
+
 class InventoryError(ValueError):
     """The source cannot establish the requested inventory or comparison."""
 
@@ -183,8 +191,7 @@ def _input_mappings(source, skills):
                     raise InventoryError("input mapping paths must be arrays")
                 for value in semantic[field]:
                     core.relative_path(value)
-            review = entry.get("review", {})
-            if review.get("decision") != "accepted" or not isinstance(review.get("reference"), str) or not review["reference"].strip() or review.get("mapping_sha256") != core.document_digest(semantic):
+            if not _reviewed(entry, INPUT_MAPPING_FIELDS):
                 raise InventoryError("input mapping has no matching reviewed decision")
             accepted.append(semantic)
         except (InventoryError, core.ReceiptError, KeyError, TypeError, ValueError, IndexError) as error:
@@ -806,7 +813,7 @@ class _Renames:
             return observed
         skills = {}
         for key, skill in observed["skills"].items():
-            skills[self.skill(key)] = {**skill,
+            skills[self.skill(key)] = {"topology_node": skill["topology_node"],
                 **{field: [self.path(path) for path in skill[field]] for field in ("shared_references", "behavior_inputs")},
                 **{field: sorted(map(self.declaration, skill[field]), key=core.canonical_bytes) for field in (
                     "mapping_projection", "case_selection_projection", "expectation_mapping_projection")},
@@ -829,23 +836,26 @@ class _Renames:
         return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
 
     def unreviewed(self, base_source, candidate_source):
-        """List the candidate's restated mappings that lack a review of what they now say."""
+        """List the candidate's mappings that a rename restates and that no review covers as they are."""
         def accepted(source, path):
             document = source.json(path) if path in source.files else {}
             entries = document.get("entries") if isinstance(document, dict) else None
             return [entry for entry in entries if isinstance(entry, dict) and entry.get("status") == "accepted"
                     ] if isinstance(entries, list) else []
 
+        def coordinate(entry):
+            # A candidate entry can still give the old source path, so restate both sides.
+            entry = self.declaration(entry)
+            origin = entry.get("source")
+            return origin.get("path") if isinstance(origin, dict) else origin, entry.get("pointer")
+
         rows = []
         for path, fields in ((INPUT_MAP, INPUT_MAPPING_FIELDS), (EXPECTATION_MAP, EXPECTATION_MAPPING_FIELDS)):
-            old = [{field: entry.get(field) for field in fields} for entry in accepted(base_source, path)]
-            restated = [row for row in map(self.declaration, old) if row not in old]
-            for entry in accepted(candidate_source, path):
-                row, review = {field: entry.get(field) for field in fields}, entry.get("review")
-                if row in restated and (not isinstance(review, dict)
-                                        or review.get("mapping_sha256") != core.document_digest(row)):
-                    rows.append({"code": "renamed-mapping-unreviewed", "path": path,
-                                 "source": entry["source"], "pointer": entry["pointer"]})
+            restated = [coordinate(entry) for entry in accepted(base_source, path) if self.declaration(entry) != entry]
+            rows.extend({"code": "renamed-mapping-unreviewed", "path": path,
+                         "source": entry.get("source"), "pointer": entry.get("pointer")}
+                        for entry in accepted(candidate_source, path)
+                        if coordinate(entry) in restated and not _reviewed(entry, fields))
         return rows
 
 
@@ -988,6 +998,8 @@ def compare(repository, base_revision, candidate_revision):
     unsupported.extend(unreviewed)
     complete = base["roster_complete"] and candidate["roster_complete"] and not refusals and not unreviewed
     unowned_before = {(record["source"]["path"], record["pointer"]) for record in base["unresolved_records"]}
+    unknown_before = {(row["source"]["path"], row.get("pointer"), owner) for row in base["diagnostics"]
+                      if row.get("code") == "unknown-owner" for owner in row["owners"]}
     for side, observed in (("base", base), ("candidate", candidate)):
         other = candidate if side == "base" else base
         other_mappings = {core.canonical_bytes(row) for row in other["input_mapping_projection"]}
@@ -1003,8 +1015,13 @@ def compare(repository, base_revision, candidate_revision):
                 unsupported.append({"code": "unknown-owner", "source": row.get("source"),
                     "owners": sorted(set(owners) - set(observed["skills"])), "side": side})
         for diagnostic in observed["diagnostics"]:
-            if (diagnostic.get("code") == "unknown-owner" and diagnostic.get("scope") != "production-release"
-                    and {diagnostic["source"]["path"], *diagnostic.get("inputs", [])}.intersection(changed)):
+            if diagnostic.get("code") != "unknown-owner" or diagnostic.get("scope") == "production-release":
+                continue
+            # A rename can take a name out of the roster and leave a file that still gives it unchanged.
+            lost_name = renames.rows and side == "candidate" and any(
+                (diagnostic["source"]["path"], diagnostic.get("pointer"), renames.skill(owner)) not in unknown_before
+                for owner in diagnostic["owners"])
+            if lost_name or {diagnostic["source"]["path"], *diagnostic.get("inputs", [])}.intersection(changed):
                 complete = False
                 unsupported.append({**diagnostic, "side": side})
         for path, document in observed["documents"].items():
