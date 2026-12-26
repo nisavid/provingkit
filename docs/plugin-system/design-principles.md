@@ -289,7 +289,7 @@ first-release reconciliation makes them conform to this page and revalidates
 their enforcement, this page controls plugin-family ownership and replacement
 direction; the ledgers remain evidence inputs, not authority to retain or
 retire routes. The
-[source-skill disposition and release-refresh contract](../superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md)
+[source-skill disposition and release-refresh contract](../research/2026-08-23-source-skill-disposition-and-release-refresh.md)
 owns source freshness and qualification prerequisites. Package references own
 their current runtime behavior and limitations.
 

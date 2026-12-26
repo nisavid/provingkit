@@ -4,8 +4,10 @@
 
 ### Issue tracker
 
-Issues, specs, and Wayfinder maps are tracked in GitHub Issues for
-`nisavid/provingkit`. See `docs/agents/issue-tracker.md`.
+Issues, specs, and Wayfinder maps are created in GitHub Issues for
+`nisavid/provingkit` and managed through their synchronized Linear issues where
+Linear supports the operation, except private work, which is filed in Linear
+only (see `docs/agents/issue-tracker.md`).
 
 For release publication or presentation changes, use
 `docs/agents/release-presentation.md`. For release changes, release-associated
