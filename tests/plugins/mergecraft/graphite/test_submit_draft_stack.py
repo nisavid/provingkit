@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -23,6 +24,52 @@ assert spec and spec.loader
 GRAPHITE = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(GRAPHITE)
 
+
+@lru_cache(maxsize=None)
+def host_git_switches_off_configured_hooks() -> bool:
+    """Try the installed Git, apart from the tool's own check.
+
+    True when Git runs a hook that its configuration defines, and does not run
+    it once the hook's event is switched off. An older Git does not run such a
+    hook at all. The tool refuses the hook on that Git, so a test that defines
+    one expects the refusal there.
+    """
+    environment = {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "LC_ALL": "C",
+        "PATH": "/usr/bin:/bin",
+    }
+    with tempfile.TemporaryDirectory() as scratch:
+        marker = Path(scratch) / "hook-ran"
+
+        def hook_runs(event: str, *options: str) -> bool:
+            marker.unlink(missing_ok=True)
+            subprocess.run(
+                ["/usr/bin/git", "-C", scratch, *options, "hook", "run", event],
+                check=False,
+                capture_output=True,
+                env=environment,
+            )
+            return marker.exists()
+
+        subprocess.run(
+            ["/usr/bin/git", "init", "-q", scratch],
+            check=True,
+            capture_output=True,
+            env=environment,
+        )
+        events = ("pre-push", "reference-transaction")
+        with (Path(scratch) / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write(
+                f'[hook "probe"]\n\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                + "".join(f"\tevent = {event}\n" for event in events)
+            )
+        return all(
+            hook_runs(event) and not hook_runs(event, "-c", f"hook.{event}.enabled=false")
+            for event in events
+        )
 
 
 class InspectionReached(Exception):
@@ -701,18 +748,50 @@ class GraphiteTransportTests(unittest.TestCase):
             },
         )
 
+    def _assert_configured_hook_is_refused(
+        self, repo: Path, home: Path, marker: Path, event: str
+    ) -> None:
+        """Expect the refusal of a user-level hook that Git cannot switch off."""
+        with self._user_environment(home, "host-compatible"):
+            with self.assertRaisesRegex(
+                GRAPHITE.GraphiteTransportError,
+                f"Git was not shown to keep configured hooks switched off: {event}",
+            ):
+                GRAPHITE._run(
+                    ["git", "symbolic-ref", "HEAD", "refs/heads/probe"], cwd=repo
+                )
+            # A refused repository gets no notice.
+            self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+        self.assertFalse(marker.exists())
+
+    def _configured_hook_in_notice(
+        self, repo: Path, home: Path, marker: Path
+    ) -> list[str]:
+        """What the notice says of the configured hook in the notice fixture.
+
+        Where the installed Git cannot switch that hook off, this checks the
+        refusal and takes the hook out of the user configuration. The test
+        then goes on with the hook files alone.
+        """
+        if host_git_switches_off_configured_hooks():
+            return ['pre-push (configured hook "large files", global configuration)']
+        self._assert_configured_hook_is_refused(repo, home, marker, "pre-push")
+        (home / ".gitconfig").write_text("", encoding="utf-8")
+        return []
+
     def test_notice_names_skipped_hook_files_and_configured_hooks(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo, home, marker, secret = self._hook_notice_fixture(scratch)
+            configured = self._configured_hook_in_notice(repo, home, marker)
             with self._user_environment(home, "host-compatible"):
                 notice = GRAPHITE.skipped_hooks_notice(repo)
             self.assertEqual(
                 notice,
                 "notice: Git hooks switched off in this repository for this run "
                 "and not run in it: "
-                "post-checkout (hook file); "
-                'pre-push (configured hook "large files", global configuration); '
-                "pre-push (hook file)",
+                + "; ".join(
+                    ["post-checkout (hook file)", *configured, "pre-push (hook file)"]
+                ),
             )
             self.assertNotIn(secret, notice)
             self.assertFalse(marker.exists())
@@ -725,6 +804,7 @@ class GraphiteTransportTests(unittest.TestCase):
     def test_notice_follows_a_user_level_hooks_directory(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo, home, marker, secret = self._hook_notice_fixture(scratch)
+            configured = self._configured_hook_in_notice(repo, home, marker)
             shared = home / "shared-hooks"
             shared.mkdir(mode=0o700)
             (shared / "pre-rebase").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -738,8 +818,7 @@ class GraphiteTransportTests(unittest.TestCase):
                 notice,
                 "notice: Git hooks switched off in this repository for this run "
                 "and not run in it: "
-                "pre-rebase (hook file); "
-                'pre-push (configured hook "large files", global configuration)',
+                + "; ".join(["pre-rebase (hook file)", *configured]),
             )
             self.assertFalse(marker.exists())
 
@@ -795,6 +874,7 @@ class GraphiteTransportTests(unittest.TestCase):
     def test_plan_that_fails_still_prints_the_notice(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo, home, marker, _secret = self._hook_notice_fixture(scratch)
+            configured = self._configured_hook_in_notice(repo, home, marker)
             failure = GRAPHITE.GraphiteTransportError("stack must be a non-empty list")
             stdout, stderr = io.StringIO(), io.StringIO()
             with (
@@ -819,9 +899,14 @@ class GraphiteTransportTests(unittest.TestCase):
                 [line for line in lines if line.startswith("notice: ")],
                 [
                     "notice: Git hooks switched off in this repository for this "
-                    "run and not run in it: post-checkout (hook file); "
-                    'pre-push (configured hook "large files", global configuration); '
-                    "pre-push (hook file)"
+                    "run and not run in it: "
+                    + "; ".join(
+                        [
+                            "post-checkout (hook file)",
+                            *configured,
+                            "pre-push (hook file)",
+                        ]
+                    )
                 ],
             )
             self.assertEqual(lines[-1], "ERROR: stack must be a non-empty list")
@@ -964,6 +1049,11 @@ class GraphiteTransportTests(unittest.TestCase):
                 '[hook "team"]\n\tcommand = "{touch}"\n'
                 "\tevent = reference-transaction\n",
             )
+            if not host_git_switches_off_configured_hooks():
+                self._assert_configured_hook_is_refused(
+                    repo, home, marker, "reference-transaction"
+                )
+                return
             head = "refs/heads/probe"
             with (
                 self._user_environment(home, "host-compatible"),
@@ -992,7 +1082,11 @@ class GraphiteTransportTests(unittest.TestCase):
                 ["/usr/bin/git", "-C", str(repo), "symbolic-ref", "HEAD", head],
                 check=True,
                 capture_output=True,
-                env={**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"},
+                env={
+                    **os.environ,
+                    "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                },
             )
             self.assertTrue(marker.exists())
 
@@ -1135,6 +1229,7 @@ class GraphiteTransportTests(unittest.TestCase):
     def test_plan_and_execute_print_the_notice_and_repair_does_not(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             repo, home, marker, secret = self._hook_notice_fixture(scratch)
+            configured = self._configured_hook_in_notice(repo, home, marker)
             output = Path(scratch) / "output.json"
             plan = {"request": {"repository_root": str(repo)}, "content_sha256": "0"}
             failure = GRAPHITE.GraphiteTransportError("transport is ambiguous")
@@ -1183,7 +1278,8 @@ class GraphiteTransportTests(unittest.TestCase):
                     ]
                     if expects_notice:
                         self.assertEqual(len(notices), 1, stderr.getvalue())
-                        self.assertIn("pre-push (hook file)", notices[0])
+                        for name in (*configured, "pre-push (hook file)"):
+                            self.assertIn(name, notices[0])
                     else:
                         self.assertEqual(notices, [])
                     # The notice goes to standard error only: standard output

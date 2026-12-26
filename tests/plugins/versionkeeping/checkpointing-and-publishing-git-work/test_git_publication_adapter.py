@@ -77,6 +77,51 @@ def git_ignoring_command_config(key_pattern):
     return run
 
 
+def switches_off_configured_hooks(git_executable):
+    """Try one Git executable, apart from the adapter's own check.
+
+    True when Git runs a hook that its configuration defines, and does not run
+    it once the hook's event is switched off. An older Git does not run such a
+    hook at all. The adapter refuses the hook on that Git, so a test that
+    defines one expects the refusal there.
+    """
+    environment = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_SYSTEM": os.devnull,
+    }
+    with tempfile.TemporaryDirectory() as scratch:
+        marker = Path(scratch) / "hook-ran"
+
+        def hook_runs(event, *options):
+            marker.unlink(missing_ok=True)
+            subprocess.run(
+                [git_executable, "-C", scratch, *options, "hook", "run", event],
+                check=False,
+                capture_output=True,
+                env=environment,
+            )
+            return marker.exists()
+
+        subprocess.run(
+            [git_executable, "init", "-q", scratch],
+            check=True,
+            capture_output=True,
+            env=environment,
+        )
+        events = ("pre-push", "reference-transaction")
+        with (Path(scratch) / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write(
+                f'[hook "probe"]\n\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                + "".join(f"\tevent = {event}\n" for event in events)
+            )
+        return all(
+            hook_runs(event) and not hook_runs(event, "-c", f"hook.{event}.enabled=false")
+            for event in events
+        )
+
+
 def commit(repo, name):
     (Path(repo) / name).write_text(name, encoding="utf-8")
     git(repo, "add", "--", name)
@@ -1724,15 +1769,42 @@ class RepositoryPlanningTests(unittest.TestCase):
     def _notices(stderr: str) -> list[str]:
         return [line for line in stderr.splitlines() if line.startswith("notice: ")]
 
+    def _refuses_configured_hook(self, home: Path, marker: Path, event: str) -> bool:
+        """Check the refusal where the installed Git cannot switch the hook off.
+
+        Returns whether the user-level hook for `event` in `home` is refused.
+        """
+        with adapter.GitRepository(self.repo) as repo:
+            if switches_off_configured_hooks(repo.git_executable):
+                return False
+        stderr = io.StringIO()
+        with (
+            self._notice_environment(home, "host-compatible"),
+            redirect_stderr(stderr),
+        ):
+            with adapter.GitRepository(self.repo) as repo:
+                with self.assertRaises(adapter.PolicyGate) as raised:
+                    repo.run(["update-ref", "refs/heads/probe", self.start])
+        self.assertEqual(raised.exception.code, "GIT_HOOK_SWITCH_UNVERIFIED")
+        self.assertEqual(raised.exception.evidence, {"events": [event]})
+        # A refused run gives no notice and reaches no hook.
+        self.assertEqual(self._notices(stderr.getvalue()), [])
+        self.assertFalse(marker.exists())
+        return True
+
     def test_planner_names_skipped_hooks_on_standard_error_only(self):
         source = commit(self.repo, "change")
         without_hooks = self.plan(raw_request(self.start, source))
         home, marker, secret = self._install_hooks_for_notice(self.repo)
+        configured = 'pre-push (configured hook "large files", global configuration); '
+        if self._refuses_configured_hook(home, marker, "pre-push"):
+            # Go on with the hook files alone.
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+            configured = ""
         expected = {
             "host-compatible": (
                 "notice: Git hooks switched off in this repository for this run "
-                "and not run in it: "
-                'pre-push (configured hook "large files", global configuration); '
+                f"and not run in it: {configured}"
                 "pre-push (hook file); reference-transaction (hook file)"
             ),
             # The hardened profile does not load user-level configuration, so
@@ -1936,6 +2008,8 @@ class RepositoryPlanningTests(unittest.TestCase):
         home, marker = self._user_hook_home(
             '[hook "team"]\n\tcommand = "{touch}"\n\tevent = reference-transaction\n'
         )
+        if self._refuses_configured_hook(home, marker, "reference-transaction"):
+            return
         stderr = io.StringIO()
         with (
             self._notice_environment(home, "host-compatible"),
@@ -1963,8 +2037,13 @@ class RepositoryPlanningTests(unittest.TestCase):
         )
         self.assertFalse(marker.exists())
         # Control: an ordinary Git command with that configuration runs it.
-        with self._notice_environment(home, "host-compatible"):
-            git(self.repo, "update-ref", "refs/heads/probe", self.start)
+        git(
+            self.repo,
+            "update-ref",
+            "refs/heads/probe",
+            self.start,
+            env={"GIT_CONFIG_GLOBAL": str(home / ".gitconfig")},
+        )
         self.assertTrue(marker.exists())
 
     def test_user_level_configured_hook_is_refused_when_git_ignores_the_switch(
