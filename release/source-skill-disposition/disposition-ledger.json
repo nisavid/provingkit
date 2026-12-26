@@ -4,7 +4,7 @@
     "managed_source_mutation": "not-granted",
     "release_eligibility": "not-asserted"
   },
-  "content_sha256": "sha256:541e0d8b3610f84a7602b025c23db6dd2928a588cd1b2cdf501bfb605472b5b0",
+  "content_sha256": "sha256:276da9490fc9a8d8a8188619a0f77963dd30622ab2ea81712899d5eb734d61a6",
   "contract": "coordinated-source-skill-disposition-ledger-v1",
   "dispositions": [
     {
@@ -61,7 +61,7 @@
         "firecrawl-cli"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "The Firecrawl CLI skills remain an external web-research owner and do not belong in the coordinated plugin suite.",
@@ -80,7 +80,7 @@
         "firecrawl-skill-set"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "The Firecrawl build and research skills remain external specialist owners rather than coordinated-plugin contributions.",
@@ -99,7 +99,7 @@
         "firecrawl-workflows"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "The Firecrawl workflow library remains an external specialist owner with no coordinated-plugin migration.",
@@ -118,7 +118,7 @@
         "heredotnow-here-now"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "Here.now publication remains a distinct external specialist and is not part of the coordinated plugin suite.",
@@ -137,7 +137,7 @@
         "heygen-hyperframes"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "Hyperframes and media-use remain distinct visual-production specialists outside the coordinated plugin suite.",
@@ -157,7 +157,7 @@
         "versionkeeping:resolving-merge-conflicts-maintained-derivative"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md",
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md",
         "plugins/versionkeeping/skills/resolving-merge-conflicts/SKILL.md"
       ],
       "follow_up_issues": [
@@ -252,8 +252,8 @@
         "mergecraft"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-26-mergecraft-statline-source-resync.md",
-        "docs/superpowers/research/2026-09-01-review-writing-cluster-reconciliation.md",
+        "docs/research/2026-08-26-mergecraft-statline-source-resync.md",
+        "docs/research/2026-09-01-review-writing-cluster-reconciliation.md",
         "plugins/mergecraft/skills/publishing-reviewable-prs/SKILL.md",
         "plugins/mergecraft/skills/writing-reviewable-pr-descriptions/SKILL.md"
       ],
@@ -297,8 +297,8 @@
         "obra-elements-of-style"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md",
-        "docs/superpowers/research/2026-09-01-review-writing-cluster-reconciliation.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md",
+        "docs/research/2026-09-01-review-writing-cluster-reconciliation.md"
       ],
       "follow_up_issues": [
         "https://github.com/nisavid/provingkit/issues/12"
@@ -505,7 +505,7 @@
         "versionkeeping"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md",
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md",
         "plugins/rolecasting/skills/delegating-cross-agent-work/SKILL.md"
       ],
       "follow_up_issues": [
@@ -697,7 +697,7 @@
         "vectorize-hindsight"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "Hindsight deployment and operating guidance remains an external specialist library.",
@@ -716,7 +716,7 @@
         "vercel-labs:find-skills"
       ],
       "evidence_paths": [
-        "docs/superpowers/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
+        "docs/research/2026-08-23-source-skill-disposition-and-release-refresh.md"
       ],
       "follow_up_issues": [],
       "rationale": "Skill discovery remains a distinct externally managed specialist rather than coordinated plugin content.",

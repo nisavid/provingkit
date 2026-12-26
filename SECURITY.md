@@ -7,8 +7,8 @@ We maintain security fixes for the following versions:
 | Version | Security-fix support |
 | --- | --- |
 | `main` | Maintained |
-| `0.1.0-alpha.4` (the current supported alpha) | Maintained |
-| Older alpha and preview snapshots | Assessed case by case |
+| The newest alpha on the [Releases page](https://github.com/nisavid/provingkit/releases) | Maintained |
+| Older alphas and preview snapshots | Assessed case by case |
 
 We carry fixes forward into maintained source and subsequent alpha builds.
 Published snapshots remain immutable. We assess older snapshots individually;

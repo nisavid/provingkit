@@ -112,12 +112,24 @@ class ProvingkitRepositoryContractTests(unittest.TestCase):
 
     @staticmethod
     def overlay_current_final_main_contract(destination: Path) -> None:
+        # Mirror the current research layout: files the repository still keeps
+        # under docs/superpowers/research stay there; the rest move.
+        historical = destination / "docs" / "superpowers" / "research"
+        retained = REPOSITORY / "docs" / "superpowers" / "research"
+        if historical.exists():
+            for source in sorted(historical.rglob("*")):
+                relative = source.relative_to(historical)
+                if not source.is_file() or (retained / relative).exists():
+                    continue
+                target = destination / "docs" / "research" / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source.rename(target)
         for relative in (
             "CONTEXT.md",
             "GLOSSARY.md",
             ".claude-plugin/marketplace.json",
-            "docs/superpowers/research/2026-09-01-review-writing-cluster-reconciliation.md",
-            "docs/superpowers/research/2026-09-17-mergecraft-relation-inventory.md",
+            "docs/research/2026-09-01-review-writing-cluster-reconciliation.md",
+            "docs/research/2026-09-17-mergecraft-relation-inventory.md",
             "release/provingkit/cutover-provenance-v1.json",
             "release/provingkit/definition-v1.json",
             "release/provingkit/final-main-import-map-v1.tsv",
