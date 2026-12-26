@@ -15,8 +15,13 @@ The release page lists the plugins available in that release. For partial
 installs, these common workflows need companions in the same format:
 
 - **Tricritical reviews:** include Rolecasting.
+- **Rolecasting's peer messages:** include Surreal Intercom.
 - **Mergecraft PR publication:** include Tricritical and Rolecasting for review,
   plus Versionkeeping for commits and pushes.
+- **Mergecraft repository setup** (`initializing-repositories`): include
+  Versionkeeping, Artifact Customs for any third-party component, and two
+  plugins from outside Provingkit: [Impeccable](https://github.com/pbakaus/impeccable)
+  and [Matt Pocock's skills](https://github.com/mattpocock/skills).
 - **Artifact Customs:** add Rolecasting for delegation, Tricritical for review,
   Versionkeeping for Git, and Mergecraft for PRs, as your workflow needs.
 
@@ -90,16 +95,28 @@ claude --plugin-dir ./plugin-claude.zip
 
 Replace the example filename with your download. Repeat `--plugin-dir` for
 each companion plugin. To update, start the next session with the new ZIPs.
+To check a plugin's version, put the same flag before `plugin list`:
+
+```sh
+claude --plugin-dir ./plugin-claude.zip plugin list
+```
 
 For persistent installation, [upload the Claude ZIPs to your account](#claude-web-and-desktop).
 Claude Code 2.1.273 or later syncs them when signed in with the same Claude
-account. Start Claude Code, wait for the sync notification, then run
-`/reload-plugins` or start a new session. Updates sync after you replace the
-account's uploaded ZIPs. API-key and cloud-provider sessions do not use account
-sync.
+account. Each time Claude Code starts, it downloads new and updated plugins in
+the background, and the download can finish after your session opens. Start
+Claude Code, then run `claude plugin list` in another terminal. Once the list
+shows the version you uploaded, run `/reload-plugins` in your session or start
+another one. Updates sync after you replace the account's uploaded ZIPs. API-key
+and cloud-provider sessions do not use account sync.
 
-See [session plugin flags](https://code.claude.com/docs/en/cli-reference#cli-flags)
-and [account sync](https://code.claude.com/docs/en/plugins/loading#synced-plugins).
+If you signed in on an earlier version of Claude Code, that sign-in does not
+cover account plugins until Claude Code renews it in the background. To get them
+sooner, run `/login` again, then restart Claude Code.
+
+See [session plugin flags](https://code.claude.com/docs/en/cli-reference#cli-flags),
+[account sync](https://code.claude.com/docs/en/plugins/loading#synced-plugins),
+and [`claude plugin list`](https://code.claude.com/docs/en/plugins/cli-reference#plugin-list).
 
 ## ChatGPT
 
@@ -119,13 +136,15 @@ install it. After an update, check that its displayed version matches the releas
 you downloaded. Start a new chat in the web or **ChatGPT desktop app** and use
 `@` to select a skill, or ask for it by name.
 
-See [ChatGPT's plugin guide](https://learn.chatgpt.com/docs/plugins#use-and-install-plugins).
+See [ChatGPT's plugin guide](https://learn.chatgpt.com/docs/plugins#use-and-install-plugins)
+and [Plugins in ChatGPT](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt).
 
 ## Claude web and desktop
 
 In [Claude on the web](https://claude.ai/) or the **Claude desktop app**:
 
-1. Open **Customize**, then **Plugins**. Choose **Add**, then **Upload plugin**.
+1. Select **Plugins** in the sidebar. If the sidebar still shows **Customize**,
+   select it, then **Plugins**. Choose **Add**, then **Upload plugin**.
 2. Select the compressed Claude ZIP, then choose **Upload**. When updating, confirm
    **Replace** for the existing plugin and check that its displayed version
    matches the release you downloaded.
@@ -137,9 +156,12 @@ In [Claude on the web](https://claude.ai/) or the **Claude desktop app**:
 
 ### Refresh Claude Desktop after an update
 
-Run `/reload-plugins` in the affected Code session. Compare the loaded version
-or a changed file from the loaded plugin with the reviewed release. Customize
-and the CLI can show a newer copy than Desktop loads.
+Run `/reload-plugins` in the affected Code session. Then ask Claude in that
+session to load one of the plugin's skills without acting on it, and to report
+which plugin folder the skill loaded from and the `version` in that folder's
+`.claude-plugin/plugin.json`. Compare that version, or a changed file in that
+folder, with the reviewed release. The **Plugins** screen and the CLI can show a
+newer copy than Desktop loads.
 
 - If the loaded copy matches the reviewed release, invoke a plugin skill that
   sends nothing and changes nothing. Continue only if it succeeds in the affected
@@ -171,25 +193,31 @@ version, and error message.
 <details>
 <summary>Optional: verify a download</summary>
 
-Compare the ZIP's SHA-256 with its checksum on the release page. Replace
+The release page links a `.sha256` file for each ZIP. Download it into the same
+folder as the ZIP, then run the check for your system in that folder. Replace
 `plugin.zip` below with your downloaded filename.
 
 **Linux**
 
 ```sh
-sha256sum plugin.zip
+sha256sum -c plugin.zip.sha256
 ```
 
 **macOS**
 
 ```sh
-shasum -a 256 plugin.zip
+shasum -a 256 -c plugin.zip.sha256
 ```
+
+On Linux and macOS, a good ZIP prints `OK` and a changed one prints `FAILED`.
 
 **Windows PowerShell**
 
 ```powershell
-Get-FileHash .\plugin.zip -Algorithm SHA256
+$expected = (Get-Content .\plugin.zip.sha256).Split()[0]
+(Get-FileHash .\plugin.zip -Algorithm SHA256).Hash -eq $expected
 ```
+
+A good ZIP prints `True` and a changed one prints `False`.
 
 </details>
