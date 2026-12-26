@@ -15,7 +15,9 @@
   no longer has is an outcome of its own, reported before anything is sent
   where the help shows it. Each `agy` process that the helper starts runs with
   the CLI's self-update turned off, so that the helper never cuts an update off
-  partway. The core result comes from the
+  partway. The helper runs the `agy` that `PATH` leads to from the folder the
+  caller runs it in, even when a `PATH` entry is relative and leads to another
+  program from the worker's workspace. The core result comes from the
   CLI's documented result output; what the helper reads from the CLI's log and
   transcript is an extra, so a CLI that no longer takes the log option still
   runs the turn, and a result says which extras were not observed and why.

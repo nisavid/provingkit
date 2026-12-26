@@ -1032,6 +1032,10 @@ def preflight(request, result, umask, conversation, observed):
     agy = shutil.which(AGY)
     if agy is None:
         raise Refusal("refused", "harness_unavailable", "agy is not on PATH; nothing was sent.")
+    if not os.path.isabs(agy):
+        # A PATH entry can be relative to the caller's folder. Every start runs
+        # in the workspace, where the same path could lead to another program.
+        agy = os.path.join(os.getcwd(), agy)
     result["agy"]["path"] = agy
     workspace = request["workspace"]
     observed["checks"] = read_version(agy, workspace, umask)

@@ -67,7 +67,11 @@ run's own; and the task must travel first, in one `--print=<task>` argument.
 Every `agy` start that the helper makes must run in the caller's environment
 with `AGY_CLI_DISABLE_AUTO_UPDATE` set to `1` and nothing else changed, so that
 no start of the helper's own begins an update that clearing its process group
-could cut off; the helper writes no setting of the CLI. No version, whether
+could cut off; the helper writes no setting of the CLI. It must look `agy` up
+once, from the folder it was run in, and make that path absolute before any
+start: each start runs in the workspace, where a relative `PATH` entry can lead
+to another program. The tests must put such a program there and show that it
+never runs. No version, whether
 never named, older, or unreadable, may stop a send, and no test or check may
 require a particular version; the helper's code names no version. Each result
 must record the version that ran: the one the checks read when the worker

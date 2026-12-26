@@ -274,8 +274,11 @@ for path in options.get("--log-file", []) if turn.get("write_log", True) else []
                       + os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli") + "\n")
         for line in turn.get("log", []):
             log.write(line + "\n")
-with open(os.environ["FAKE_AGY_CALLS"] + ".pid", "w") as marker:
+# A test waits for this marker and reads it at once, so it appears complete.
+started = os.environ["FAKE_AGY_CALLS"] + ".pid"
+with open(started + ".new", "w") as marker:
     marker.write(str(os.getpid()))
+os.replace(started + ".new", started)
 if "transcript" in turn:
     conversation = turn.get("transcript_conversation") or turn["stdout"]["conversation_id"]
     folder = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain",
@@ -430,13 +433,13 @@ class Caller(unittest.TestCase):
         value.update(changes)
         return value
 
-    def run_helper(self, request, *arguments, timeout=60, umask=-1):
+    def run_helper(self, request, *arguments, timeout=60, umask=-1, cwd=None):
         path = self.base / f"request-{time.monotonic_ns()}.json"
         path.write_text(json.dumps(request), encoding="utf-8")
         completed = subprocess.run(
             [sys.executable, "-B", str(HELPER), "--root", str(self.root),
              *(arguments or ("run", "--input", str(path)))],
-            env=self.env, capture_output=True, text=True, timeout=timeout, umask=umask)
+            env=self.env, capture_output=True, text=True, timeout=timeout, umask=umask, cwd=cwd)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return json.loads(completed.stdout)
 
@@ -2886,6 +2889,36 @@ class Controls(Caller):
                     # Nothing else in the caller's environment changes.
                     self.assertEqual({call["setting"] for call in calls}, {"kept"})
                     self.assertEqual({call["home"] for call in calls}, {self.env["HOME"]})
+
+    def test_a_relative_path_entry_leads_to_the_callers_program_not_the_workspaces(self):
+        # A PATH entry can be relative to the caller's folder, and an empty one
+        # is that folder itself. Every agy start runs in the workspace, where
+        # the same relative path can lead to another program.
+        program, ran = self.base / "bin" / "agy", self.base / "workspace-program-ran"
+        (self.workspace / "bin").mkdir()
+        for other in (self.workspace / "agy", self.workspace / "bin" / "agy"):
+            other.write_text(f'#!/bin/sh\n: > "{ran}"\nexit 1\n', encoding="utf-8")
+            other.chmod(0o755)
+        for entry, folder in (("bin", self.base), ("", program.parent)):
+            with self.subTest(entry=entry):
+                self.script(turn={"stdout": success("Done.")}, version_failures=1)
+                self.calls_path.unlink(missing_ok=True)
+                ran.unlink(missing_ok=True)
+                self.env["PATH"] = f"{entry}{os.pathsep}{os.defpath}"
+                operation = f"relative-{entry}"
+                result = self.run_helper(self.request(
+                    operation_id=operation, message_id=operation, attempt_id=operation),
+                    cwd=folder)
+
+                self.assertFalse(ran.exists(), "a program of the workspace ran")
+                self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
+                self.assertEqual([call["argv"][0] for call in self.calls()],
+                                 ["--version", "--help", "login", "models",
+                                  "--print=" + reference_request()["payload"], "--version"])
+                self.assertTrue(os.path.isabs(result["agy"]["path"]), result["agy"]["path"])
+                self.assertTrue(os.path.samefile(result["agy"]["path"], program))
+                # The program whose version it read is the one the worker started from.
+                self.assertEqual(result["agy"]["version_read"], "after_run")
 
     def test_an_interruption_just_before_the_worker_starts_sends_nothing(self):
         helper = load_helper(self)
