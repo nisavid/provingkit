@@ -71,11 +71,11 @@
       "path": "release/source-skill-lineage/source-manifest.json"
     }
   },
-  "content_sha256": "sha256:b2da23f8b3b238de1b1b89bfee0ea1d94908bbd2b461c367f9ffb1a32c74d20d",
+  "content_sha256": "sha256:03ce57b179ab22ebf1ead3d4091708bba9f9aa9dc10e57cf9e273e597eb0b6e8",
   "contract": "coordinated-source-skill-release-refresh-v1",
   "disposition_ledger": {
     "path": "release/source-skill-disposition/disposition-ledger.json",
-    "sha256": "sha256:4dd68df9d420d40065fd705a00e6c24357dc649c85fd944deece39864f991d38"
+    "sha256": "sha256:344e2a70b6799cb77bbdc8e7ff4a552f53f4d022d05a1b32c4589b9cae005497"
   },
   "final_rescout_artifact": {
     "contract": "coordinated-final-installed-library-rescout-v1",
