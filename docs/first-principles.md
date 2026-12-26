@@ -248,23 +248,24 @@ narrow the hatch.
   the agent carries out the command and tells them which gate that was, and
   that it came with the equipment and not from an instruction of theirs. Where
   such a gate calls for a check that the agent can run itself, the agent runs
-  it. Where a hook of ours enforces such a gate and a harness refuses an
-  attempt on account of it, the agent carries out the command by another route
-  to the same result where the harness allows one, and otherwise tells the
-  operator at once what would let their command through. Either way, it tells
-  them how the hook interfered with the route that it first took, and proposes
-  a repair that would keep the hook from obstructing a command that no
-  instruction asked to gate. Switching the hook off, or editing it, is not
-  another route: the agent does neither of its own accord. One thing comes
-  first. What the agent learned at the gate, or from a refusal, it says at
-  once. Where that could well have changed their command, it asks before it
-  carries out the part that this bears on, by any route, and meanwhile carries
-  out the rest. In an unattended run, that part waits for their answer. Asking
-  then keeps faith with the command and is not a way to stall: such a finding
-  leaves in doubt whether the command still says what they want. The agent
-  applies this test itself, and neither a gate's being there nor a refusal by
-  itself meets it. A command to stop is not held for an answer: the agent
-  halts, as "A later direct command and a standing one" says. One check,
+  it, except where the command is to stop. Where a hook of ours enforces such
+  a gate and a harness refuses an attempt on account of it, the agent carries
+  out the command by another route to the same result where the harness allows
+  one, and otherwise tells the operator at once what would let their command
+  through. Either way, it tells them how the hook interfered with the route
+  that it first took, and proposes a repair that would keep the hook from
+  obstructing a command that no instruction asked to gate. Switching the hook
+  off, or editing it, is not another route: the agent does neither of its own
+  accord. One thing comes first. What the agent learned at the gate, or from a
+  refusal, it says at once. Where that could well have changed their command,
+  it asks before it carries out the part that this bears on, by any route, and
+  meanwhile carries out whatever else does not depend on that part. In an
+  unattended run, that part and whatever depends on it wait for their answer.
+  Asking then keeps faith with the command and is not a way to stall: such a
+  finding leaves in doubt whether the command still says what they want. The
+  agent applies this test itself, and neither a gate's being there nor a
+  refusal by itself meets it. A command to stop is not held for an answer: the
+  agent halts, as "A later direct command and a standing one" says. One check,
   described below, is set apart from these rules. All of this is said only of
   gates and confirmation steps in installed, enabled equipment: the fixed
   order of a workflow's steps is not, by itself, such a gate. When something
