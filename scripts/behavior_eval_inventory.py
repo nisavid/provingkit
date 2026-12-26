@@ -759,6 +759,10 @@ class _Renames:
     Only names and paths that this checker derives or its reviewed maps declare
     are restated. The contents of any other file stay as written, so a rename
     that also edits what a skill reads still selects that skill.
+
+    A declared path can also start or stop leading to a file without any change
+    of bytes. So while a rename is in effect, compare weighs what each side's
+    files actually supply, not only the paths that they list.
     """
 
     def __init__(self):
@@ -793,6 +797,15 @@ class _Renames:
                 path = new + path[len(old):]
         return path
 
+    def already_there(self, path):
+        """Tell whether a base file was in a new folder although no row moved it there."""
+        for old, new in self._folders:
+            if path.startswith(old + "/"):
+                path = new + path[len(old):]
+            elif path.startswith(new + "/"):
+                return True
+        return False
+
     def declaration(self, row):
         """Restate one mapping, record, or diagnostic; keep a malformed field as it is."""
         row = dict(row)
@@ -807,33 +820,39 @@ class _Renames:
             row["source"] = {**origin, "path": self.path(origin["path"])}
         return row
 
-    def inventory(self, observed):
-        """Restate everything that compare reads from a base inventory."""
-        if not self.rows:
-            return observed
+    def inventory(self, observed, files):
+        """Restate everything that compare reads from an inventory, and tell which declared inputs its commit has.
+
+        Two old files can meet at one new path. Neither one hides the other's document or matrix.
+        """
         skills = {}
         for key, skill in observed["skills"].items():
-            skills[self.skill(key)] = {"topology_node": skill["topology_node"],
+            matrices = {}
+            for path, row in skill["matrix_consumption"].items():
+                matrices.setdefault(self.path(path), []).append(row)
+            skills[self.skill(key)] = {"topology_node": skill["topology_node"], "matrix_consumption": matrices,
+                "present_inputs": [self.path(path) for path in skill["behavior_inputs"] if path in files],
                 **{field: [self.path(path) for path in skill[field]] for field in ("shared_references", "behavior_inputs")},
                 **{field: sorted(map(self.declaration, skill[field]), key=core.canonical_bytes) for field in (
                     "mapping_projection", "case_selection_projection", "expectation_mapping_projection")},
                 "records": [self.declaration(record) for record in skill["records"]],
-                "matrix_consumption": {self.path(path): row for path, row in skill["matrix_consumption"].items()},
                 "projections": {self.path(copy): self.path(shared) for copy, shared in skill["projections"].items()}}
         return {**observed, "skills": skills,
             "input_mapping_projection": [self.declaration(row) for row in observed["input_mapping_projection"]],
             "diagnostics": [self.declaration(row) for row in observed["diagnostics"]],
-            "documents": {self.path(path): document for path, document in observed["documents"].items()},
+            "documents": [(self.path(path), document) for path, document in observed["documents"].items()],
             "unresolved_records": [{**self.declaration(record), "fixtures": [
-                {**fixture, "path": self.path(fixture["path"]) if fixture["path"] else fixture["path"]}
+                {"path": self.path(fixture["path"]) if fixture["path"] else fixture["path"],
+                 "present": fixture["path"] in files}
                 for fixture in record["fixtures"]]} for record in observed["unresolved_records"]]}
 
     def changed_paths(self, base_files, candidate_files):
         """List paths whose bytes or mode differ, so a file that only moved is unchanged."""
         before, after = {}, {path: [entry] for path, entry in candidate_files.items()}
         for path, entry in base_files.items():
-            # Two old files that meet at one new path never match a single new file.
-            before.setdefault(self.path(path), []).append(entry)
+            # Two entries never match a single new file: two old files that meet at one new path,
+            # or one that was already there, which now belongs to whatever the rename brings.
+            before.setdefault(self.path(path), []).extend([entry] * (1 + self.already_there(path)))
         return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
 
     def unreviewed(self, base_source, candidate_source):
@@ -931,11 +950,11 @@ def compare(repository, base_revision, candidate_revision):
     Every name and path in the result is the candidate's, except in the base
     side's inventory diagnostics and summary, which describe that commit as it is.
     """
-    observed_base = discover(repository, base_revision)
-    candidate = discover(repository, candidate_revision)
+    observed_base, observed_candidate = discover(repository, base_revision), discover(repository, candidate_revision)
     base_source, candidate_source = Source(repository, base_revision), Source(repository, candidate_revision)
-    renames, refusals = _renames(base_source, candidate_source, observed_base["skills"], candidate["skills"])
-    base = renames.inventory(observed_base)
+    renames, refusals = _renames(base_source, candidate_source, observed_base["skills"], observed_candidate["skills"])
+    base = renames.inventory(observed_base, base_source.files)
+    candidate = _Renames().inventory(observed_candidate, candidate_source.files)
     changed = renames.changed_paths(base_source.files, candidate_source.files)
     causes = {}
     for side, inventory in (("base", base), ("candidate", candidate)):
@@ -957,8 +976,10 @@ def compare(repository, base_revision, candidate_revision):
                 causes.setdefault(key, []).append({"path": path, "side": "both", "kind": "matrix-consumption-change"})
         if renames.rows and key in base["skills"] and key in candidate["skills"]:
             # An unchanged file or map entry can give an old or a new name, and so change what a skill consumes.
+            # A declared input counts again when the commit has it, because a rename can bring it or take it away.
             # An entry without a valid review counts in the declared cases, but not in the owned ones.
-            old_inputs, new_inputs = ({(path, None, None) for path in side["skills"][key]["behavior_inputs"]}
+            old_inputs, new_inputs = ({(path, None, field) for field in ("behavior_inputs", "present_inputs")
+                                       for path in side["skills"][key][field]}
                                       | {(case["source"], case["pointer"], "declared")
                                          for case in side["skills"][key]["case_selection_projection"]}
                                       | {(record["source"]["path"], record["pointer"], "owned")
@@ -1004,7 +1025,23 @@ def compare(repository, base_revision, candidate_revision):
     unreviewed = renames.unreviewed(base_source, candidate_source)
     unsupported.extend(unreviewed)
     complete = base["roster_complete"] and candidate["roster_complete"] and not refusals and not unreviewed
-    unowned_before = {(record["source"]["path"], record["pointer"]) for record in base["unresolved_records"]}
+
+    def supplied_case(record):
+        """Identify a case without a known owner by its place, its owners' new names, and the fixtures its commit has."""
+        return (record["source"]["path"], record["pointer"], frozenset(map(renames.skill, record["owners"])),
+                frozenset(fixture["path"] for fixture in record["fixtures"] if fixture["present"]))
+
+    def supplied_owner(diagnostic):
+        """Identify unknown owners by their file, their new names, and the declared inputs that the commit has."""
+        return (diagnostic["source"]["path"], frozenset(map(renames.skill, diagnostic["owners"])),
+                frozenset(diagnostic.get("inputs", [])))
+
+    def unknown_owners(observed):
+        return [row for row in observed["diagnostics"]
+                if row.get("code") == "unknown-owner" and row.get("scope") != "production-release"]
+
+    unowned_before = set(map(supplied_case, base["unresolved_records"]))
+    unknown_before = set(map(supplied_owner, unknown_owners(base)))
     # A skill row's old name can combine a new plugin with an old skill, which neither roster has.
     old_names = {*observed_base["skills"], *(row["old"] for row in renames.rows)}
     for side, observed in (("base", base), ("candidate", candidate)):
@@ -1021,24 +1058,24 @@ def compare(repository, base_revision, candidate_revision):
                 complete = False
                 unsupported.append({"code": "unknown-owner", "source": row.get("source"),
                     "owners": sorted(set(owners) - set(observed["skills"])), "side": side})
-        for diagnostic in observed["diagnostics"]:
-            if diagnostic.get("code") != "unknown-owner" or diagnostic.get("scope") == "production-release":
-                continue
-            # A rename can take a name out of the roster and leave a file that still gives it unchanged.
-            lost_name = renames.rows and side == "candidate" and not old_names.isdisjoint(diagnostic["owners"])
-            if lost_name or {diagnostic["source"]["path"], *diagnostic.get("inputs", [])}.intersection(changed):
+        for diagnostic in unknown_owners(observed):
+            # Without changing the file that names an owner, a rename can take that name
+            # out of the roster, or bring or take away an input of an owner that was never in it.
+            by_rename = renames.rows and side == "candidate" and (
+                not old_names.isdisjoint(diagnostic["owners"]) or supplied_owner(diagnostic) not in unknown_before)
+            if by_rename or {diagnostic["source"]["path"], *diagnostic.get("inputs", [])}.intersection(changed):
                 complete = False
                 unsupported.append({**diagnostic, "side": side})
-        for path, document in observed["documents"].items():
+        for path, document in observed["documents"]:
             if path in changed and document["role"] == "unsupported":
                 complete = False
                 unsupported.append({"code": "unsupported-corpus", "path": path, "side": side})
         for record in observed["unresolved_records"]:
             paths = {record["source"]["path"], *[item["path"] for item in record["fixtures"]]}
-            # A rename can take a case's owner away and leave the bytes of its file unchanged.
-            lost_owner = (renames.rows and side == "candidate"
-                          and (record["source"]["path"], record["pointer"]) not in unowned_before)
-            if lost_owner or paths.intersection(changed):
+            # Without changing a case's file, a rename can take away its owner, even an unknown one,
+            # or bring or take away its fixture.
+            by_rename = renames.rows and side == "candidate" and supplied_case(record) not in unowned_before
+            if by_rename or paths.intersection(changed):
                 complete = False
                 unsupported.append({"code": "unresolved-owner", "source": record["source"],
                     "pointer": record["pointer"], "side": side})
@@ -1051,12 +1088,12 @@ def compare(repository, base_revision, candidate_revision):
             "inventory_diagnostics": {side: observed["diagnostics"] + [
                 {**row, "skill": key} for key, skill in sorted(observed["skills"].items())
                 for row in skill["diagnostics"]
-            ] for side, observed in (("base", observed_base), ("candidate", candidate))},
+            ] for side, observed in (("base", observed_base), ("candidate", observed_candidate))},
             "inventory_summary": {side: {
                 "revision": observed["revision"], "roster_complete": observed["roster_complete"],
                 "skill_count": len(observed["skills"]), "document_count": len(observed["documents"]),
                 "unresolved_record_count": len(observed["unresolved_records"]),
-            } for side, observed in (("base", observed_base), ("candidate", candidate))}}
+            } for side, observed in (("base", observed_base), ("candidate", observed_candidate))}}
 
 
 def check(repository, base_revision, candidate_revision, receipt_root):
