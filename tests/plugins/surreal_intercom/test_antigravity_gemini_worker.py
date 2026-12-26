@@ -1384,6 +1384,8 @@ class ConsumerExamples(Caller):
         self.assertEqual(argv[argv.index("--conversation") + 1], NEW_CONVERSATION)
         self.assertIn("--print=What is the correct date on line 3?", argv)
         self.assertEqual(len(self.turns()), 2)
+        # The continuation closes neither attempt, so the caller closes both.
+        self.assertEqual(self.pending(), [first["message_id"], follow_up["message_id"]])
 
     def test_a_worker_that_never_started_permits_a_decided_later_attempt(self):
         def unavailable(prefix):
@@ -2984,7 +2986,11 @@ class Controls(Caller):
                             "attempt_id": operation, "worker_started": popen is start,
                             "outcome": outcome, "reason": reason,
                             "conversation_id": conversation})
-                        self.assertEqual(self.show(operation)["refs"]["outcome"], str(evidence))
+                        # A later read lists this record but does not read it.
+                        shown = self.show(operation)
+                        self.assertEqual(shown["refs"]["outcome"], str(evidence))
+                        self.assert_uncertain(shown, "lost")
+                        self.assertEqual(shown["reason"], "no_terminal_record")
                     if popen is refusing_the_turn:
                         later = self.run_helper(self.request(
                             operation_id=f"{operation}, later", message_id=operation,
@@ -4145,6 +4151,12 @@ class ProcedureBinding(unittest.TestCase):
             "marks it `completed`",
             "Once the caller has judged that the task is done, it records `completed` for the "
             "attempt with the mailbox helper's [observe command]",
+            "An earlier operation's attempt stays as it was, `handled` after a finished turn or "
+            "uncertain after an uncertain outcome, until you record more for it. Once the "
+            "continuation shows that the earlier task is done, record `completed` for that "
+            "attempt too",
+            "The outcome is `lost` even when an outcome record was kept",
+            "`show` and a repeated `run` name that record in `refs.outcome` but do not read it",
             "Read such an attempt's `observations` with the mailbox helper's `show MESSAGE_ID`",
             "When that list is empty, and this helper's `show` gives `interrupted_before_send`, "
             "or gives `task_sent` `no` with `mailbox.claimed` `true`, record `not_delivered`",

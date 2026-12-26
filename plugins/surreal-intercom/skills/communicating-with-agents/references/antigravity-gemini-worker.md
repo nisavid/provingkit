@@ -497,9 +497,11 @@ running. After a helper was killed, `show` says so when
 name an earlier one by the same rule. The helper takes no lock for this, and
 two runs in one conversation at once are not told apart by their outcomes.
 When `continuity` is `different`, Antigravity reported another conversation,
-and the run is not `completed`. When the earlier outcome was uncertain, its
-mailbox attempt stays uncertain after a continuation; close it with the mailbox
-helper's
+and the run is not `completed`. A continuation has a mailbox attempt of its own.
+An earlier operation's attempt stays as it was, `handled` after a finished turn
+or uncertain after an uncertain outcome, until you record more for it. Once the
+continuation shows that the earlier task is done, record `completed` for that
+attempt too with the mailbox helper's
 [observe command](native-codex-mailbox.md#capture-claim-and-observe), citing
 the continuation's retained result as evidence.
 
@@ -520,11 +522,17 @@ establish:
 - `show` returns a readable final result as it was retained, and so does a
   repeated `run` that can compare its request with the retained one.
 - Otherwise, when the records show that the worker may have started, the outcome
-  is `lost` with `task_sent` `possibly`. The reason is `no_terminal_record`, or
-  `retained_records_unreadable` when the request or the final result cannot be
-  read. `worker_process.running` says whether the worker's process group still
-  runs, or is `null` when that cannot be checked. Reconcile the original attempt
-  and do not resend the task.
+  is `lost` with `task_sent` `possibly`. A retained claim record is enough for
+  this, because the helper writes it just before it starts the worker. The
+  outcome is `lost` even when an outcome record was kept, which the helper
+  writes before it saves the final result: `show` and a repeated `run` name that
+  record in `refs.outcome` but do not read it. The reason is
+  `no_terminal_record`, or `retained_records_unreadable` when the request or the
+  final result cannot be read. `worker_process.running` says whether the
+  worker's process group still runs, or is `null` when that cannot be checked.
+  Reconcile the original attempt and do not resend the task. If there is an
+  outcome record, read it first: its `outcome` and `worker_started` say what the
+  original invocation observed.
 - Otherwise, when the records show that the worker never started, the outcome is
   `refused` with `task_sent` `no`.
 
