@@ -45,6 +45,11 @@ from it and verify byte equality before publishing procedure changes.
 
 ## Project context
 
+Before planning or editing, read the core principle in
+`docs/first-principles.md`. It states the project-wide commitment and the
+Invulnerable Operator Escape Hatch that bounds adaptation. The same page
+gives starting points for applying the principle and keeping the hatch.
+
 Read `GLOSSARY.md` before planning or editing, and use its canonical language
 in code, tests, documentation, issues, and commits. Where the glossary gives an
 Agent Plugins term and a Claude equivalent, the Agent Plugins term is the
@@ -52,8 +57,10 @@ repository's word. Keep `README.md` as the verified human entrypoint and keep
 detailed contracts, research, and specs under `docs/`.
 
 Equipment is designed principle-first. Before writing, revising, or reviewing
-it, read the core maxim that opens `docs/plugin-system/design-principles.md`.
-For software behavior changes, use `docs/agents/consumer-specifications.md` to
+it, read the maxim that opens `docs/plugin-system/design-principles.md`. Read
+it with the core principle. The closing section of
+`docs/first-principles.md` explains how they guide the work together. For
+software behavior changes, use `docs/agents/consumer-specifications.md` to
 bind consumer examples to the tested interface before implementation.
 
 Each member under `plugins/` is a package. Its README is the front page for
