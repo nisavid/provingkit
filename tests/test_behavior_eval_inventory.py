@@ -7,8 +7,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import behavior_eval_inventory as inventory
+
+
+RENAMES = "release/plugin-renames-v1.json"
+DECISION = "https://example.invalid/decision/1"
 
 
 class InventoryTests(unittest.TestCase):
@@ -676,10 +681,8 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(missing["status"], "fail")
         self.assertIn("committed regular input is unavailable", missing["skills"][0]["reason"])
 
-    def test_reconcile_uses_all_authoritative_coordinates_and_preserves_original_records(self):
-        self.current_corpus()
-        self.processing_sources()
-        source = self.commit("retained source")
+    def retained_original(self, source):
+        """Record three constructed executions and both discovery observations at one commit."""
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         private = Path(temporary.name)
@@ -695,8 +698,15 @@ class InventoryTests(unittest.TestCase):
             "grades": [{"id": "keep", "passed": repetition != 3}]} for repetition in (1, 2, 3)],
             "triggers": [{"query": row["query"], "triggered": row["should_trigger"],
                 "entrypoint": (self.repo / runtime).read_text(), "model": "test-executor"} for row in queries]}
-        raw = json.dumps(original).encode()
-        (private / "original.json").write_bytes(raw)
+        (private / "original.json").write_text(json.dumps(original))
+        return private
+
+    def reconciliation_manifest(self, private, plugin="example"):
+        """Name the retained files by the paths that the source under reconciliation gives them."""
+        raw = (private / "original.json").read_bytes()
+        folder = f"plugins/{plugin}/skills/writing"
+        corpus_path, trigger_path = f"{folder}/evals/evals.json", f"{folder}/evals/trigger-evals.json"
+        runtime = f"{folder}/SKILL.md"
         def reference(pointer):
             return {"path": "original.json", "sha256": hashlib.sha256(raw).hexdigest(), "format": "json", "pointer": pointer}
         runs = []
@@ -723,6 +733,15 @@ class InventoryTests(unittest.TestCase):
         results.write_text(json.dumps({"schema_version": 1, "method": "reconciled-after-run",
             "executor_model_id": "test-executor", "grader_model_id": "test-grader", "runtime_inputs": [runtime],
             "runtime_inputs_complete": True, "runs": runs, "triggers": triggers}))
+        return results
+
+    def test_reconcile_uses_all_authoritative_coordinates_and_preserves_original_records(self):
+        self.current_corpus()
+        self.processing_sources()
+        source = self.commit("retained source")
+        private = self.retained_original(source)
+        raw = (private / "original.json").read_bytes()
+        results = self.reconciliation_manifest(private)
         receipt = inventory.reconcile(self.repo, source, "example/writing", results, source)
         self.assertEqual(receipt["method"], "reconciled-after-run")
         self.assertEqual(receipt["runs"][0]["case_id"]["id"], 0)
@@ -935,13 +954,13 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result["causes"]["example/writing"][0]["path"],
                          "plugins/example/skills/writing/SKILL.md")
 
-    def accepted_input(self, owners):
-        source = "evals/example/shared.json"
+    def accepted_input(self, owners, plugin="example"):
+        source = f"evals/{plugin}/shared.json"
         semantic = {
             "source": {"path": source, "sha256": hashlib.sha256(
                 (self.repo / source).read_bytes()).hexdigest()},
             "pointer": "/cases/0", "owners": owners, "role": "current-corpus",
-            "behavior_inputs": ["evals/example/shared.md"], "dependencies": [],
+            "behavior_inputs": [f"evals/{plugin}/shared.md"], "dependencies": [],
         }
         return {**semantic, "status": "accepted", "rationale": "Constructed owner decision.",
                 "review": {"decision": "accepted", "reference": "https://example.invalid/review/1",
@@ -1849,6 +1868,531 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(inventory.compare(self.repo, base, candidate)["affected_skills"],
                          ["artifact-customs/adopting", "artifact-customs/maintaining"])
 
+    def list_renames(self, *names):
+        self.write(RENAMES, {"schema_version": 1, "entries": [
+            {"old": old, "new": new, "decision": DECISION} for old, new in names]})
+
+    def move(self, old, new):
+        if (self.repo / old).exists():
+            (self.repo / new).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / old).rename(self.repo / new)
+
+    def rename_plugin(self, old, new):
+        """Move everything that carries a plugin's name, as a rename change does."""
+        definition = json.loads((self.repo / inventory.DEFINITION).read_text())
+        for member in definition["membership"]["members"]:
+            if member["id"] == old:
+                lock = member["content_identity"]["path"]
+                member.update(id=new, content_identity={"path": lock.replace(old, new)})
+                self.move(lock, lock.replace(old, new))
+        self.write(inventory.DEFINITION, definition)
+        for folder in ("plugins", "evals"):
+            self.move(f"{folder}/{old}", f"{folder}/{new}")
+        self.move(f"scripts/validate_{old.replace('-', '_')}.py", f"scripts/validate_{new.replace('-', '_')}.py")
+
+    def rename_skill(self, plugin, old, new):
+        for folder in ("plugins", "evals"):
+            self.move(f"{folder}/{plugin}/skills/{old}", f"{folder}/{plugin}/skills/{new}")
+        path = f"plugins/{plugin}/skills/{new}/evals/evals.json"
+        self.write(path, {**json.loads((self.repo / path).read_text()), "skill_name": new})
+        path = f"plugins/{plugin}/topology.json"
+        skills = json.loads((self.repo / path).read_text())["skills"]
+        self.write(path, {"skills": {new if name == old else name: node for name, node in skills.items()}})
+
+    def review_maps(self, plugin):
+        """Record both reviewed maps under the names that the plugin has in this commit."""
+        self.write(inventory.INPUT_MAP, {"schema_version": 1, "entries": [
+            self.accepted_input([f"{plugin}/writing"], plugin)]})
+        path = f"plugins/{plugin}/skills/writing/evals/evals.json"
+        entry = {"source": {"path": path, "sha256": hashlib.sha256((self.repo / path).read_bytes()).hexdigest()},
+            "pointer": "/evals/0/expectations/0", "id": "keep", "severity": "quality", "status": "accepted",
+            "original": json.loads((self.repo / path).read_text())["evals"][0]["expectations"][0]}
+        entry["review"] = {"decision": "accepted", "reference": "constructed-expectation",
+            "mapping_sha256": inventory.corpora.mapping_digest(entry)}
+        self.write(inventory.EXPECTATION_MAP, {"schema_version": 1, "entries": [entry]})
+
+    def renamable_corpus(self):
+        self.current_corpus()
+        self.write("evals/example/shared.json", {"cases": [{"id": "shared"}]})
+        self.write("evals/example/shared.md", "Shared input.\n")
+        self.write("scripts/validate_example.py", "EXPECTED = 2\n")
+        self.review_maps("example")
+        return self.commit("complete corpus under the old name")
+
+    def renamed_corpus(self):
+        """Rename the plugin with its reviewed row; the caller adds any other change and commits."""
+        base = self.renamable_corpus()
+        self.rename_plugin("example", "surreal-example")
+        self.review_maps("surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        return base
+
+    def test_renamed_plugin_with_a_reviewed_row_keeps_its_consumers(self):
+        base = self.renamed_corpus()
+        candidate = self.commit("rename the plugin and nothing else")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "complete", result["unsupported"])
+        self.assertEqual(result["unsupported"], [])
+        self.assertEqual(result["affected_skills"], [])
+        self.assertEqual(result["applied_renames"], [
+            {"old": "example", "new": "surreal-example", "decision": DECISION}])
+        self.assertEqual(result["changed_paths"], sorted([
+            inventory.DEFINITION, inventory.INPUT_MAP, inventory.EXPECTATION_MAP, RENAMES]))
+        self.assertEqual(result["inventory_summary"]["base"]["skill_count"], 2)
+
+    def test_one_changed_word_selects_the_renamed_skill_once_and_cites_candidate_paths(self):
+        base = self.renamed_corpus()
+        entrypoint = self.repo / "plugins/surreal-example/skills/writing/SKILL.md"
+        entrypoint.write_text(entrypoint.read_text().replace("Do writing.", "Do careful writing."))
+        candidate = self.commit("rename the plugin and change one skill")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "complete", result["unsupported"])
+        self.assertEqual(result["affected_skills"], ["surreal-example/writing"])
+        self.assertEqual({row["path"] for row in result["causes"]["surreal-example/writing"]},
+                         {"plugins/surreal-example/skills/writing/SKILL.md"})
+
+    def test_moved_file_with_another_mode_and_a_renamed_topology_call_each_select_their_skill(self):
+        base = self.renamed_corpus()
+        entrypoint = self.repo / "plugins/surreal-example/skills/writing/SKILL.md"
+        entrypoint.chmod(0o755)
+        mode = self.commit("rename with an executable entrypoint")
+        self.assertEqual(inventory.compare(self.repo, base, mode)["affected_skills"], ["surreal-example/writing"])
+        entrypoint.chmod(0o644)
+        self.write("plugins/surreal-example/topology.json", {"skills": {
+            "writing": {"calls": []}, "editing": {"calls": ["surreal-example:writing"]}}})
+        call = self.commit("rename with a changed call")
+        result = inventory.compare(self.repo, base, call)
+        self.assertEqual(result["affected_skills"], ["surreal-example/editing"])
+        self.assertEqual(result["causes"]["surreal-example/editing"], [
+            {"path": "plugins/surreal-example/topology.json", "side": "both", "kind": "topology-consumption-change"}])
+
+    def test_rename_without_a_committed_candidate_row_stays_unsupported(self):
+        base = self.renamed_corpus()
+        listed = (self.repo / RENAMES).read_text()
+        (self.repo / RENAMES).unlink()
+        unlisted = self.commit("rename without a row")
+        self.write(RENAMES, listed)
+        self.list_renames()
+        empty = self.commit("rename with an empty list")
+        self.write(RENAMES, listed)
+        for candidate in (unlisted, empty):
+            with self.subTest(candidate=candidate):
+                result = inventory.compare(self.repo, base, candidate)
+                self.assertEqual(result["status"], "unsupported")
+                self.assertEqual(result["applied_renames"], [])
+                self.assertEqual([row for row in result["unsupported"] if row["code"] == "removed-or-renamed-skill"], [
+                    {"code": "removed-or-renamed-skill", "skill": "example/editing"},
+                    {"code": "removed-or-renamed-skill", "skill": "example/writing"}])
+                self.assertEqual(result["affected_skills"], ["example/editing", "example/writing",
+                    "surreal-example/editing", "surreal-example/writing"])
+
+    def test_renamed_plugin_that_drops_a_skill_still_reports_it(self):
+        base = self.renamed_corpus()
+        self.write("plugins/surreal-example/topology.json", {"skills": {"writing": {"calls": []}}})
+        (self.repo / "plugins/surreal-example/skills/editing/SKILL.md").unlink()
+        candidate = self.commit("rename and drop one skill")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "unsupported")
+        self.assertEqual(result["unsupported"], [
+            {"code": "removed-or-renamed-skill", "skill": "surreal-example/editing"}])
+        self.assertEqual(result["affected_skills"], ["surreal-example/editing"])
+        checked = inventory.check_member(self.repo, base, candidate, "release/receipts", "surreal-example")
+        self.assertEqual(checked["status"], "fail")
+        self.assertEqual(checked["skills"][0]["diagnostics"][0]["code"], "unknown-skill")
+
+    def test_corpus_folder_left_under_the_old_name_is_not_excused(self):
+        base = self.renamed_corpus()
+        self.move("evals/surreal-example", "evals/example")
+        candidate = self.commit("rename without moving the corpora")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "unsupported")
+        self.assertIn("evals/example/shared.json", result["changed_paths"])
+        self.assertIn("evals/surreal-example/shared.json", result["changed_paths"])
+
+    def test_rename_does_not_excuse_a_case_that_lost_its_owner(self):
+        self.write("evals/example/suite.json", {"skill_name": "example:writing", "evals": [
+            {"id": 1, "prompt": "Write.", "expectations": ["Keep facts."]}]})
+        self.write("evals/example/unowned.json", {"evals": [
+            {"id": 1, "prompt": "Write.", "expectations": ["Keep facts."]}]})
+        base = self.commit("one owned case and one case without an owner")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        candidate = self.commit("move the case without updating the owner it names")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "unsupported")
+        self.assertFalse(result["selection_complete"])
+        self.assertEqual([(row["code"], row["side"], row["source"]["path"]) for row in result["unsupported"]],
+                         [("unresolved-owner", "candidate", "evals/surreal-example/suite.json")])
+
+    def test_rename_selects_a_skill_whose_unchanged_files_still_name_the_old_path(self):
+        self.current_corpus()
+        self.second_member()
+        self.processing_sources()
+        self.write("evals/example/corpus.json", {"scenarios": [
+            {"id": "selected", "skill": "writing", "expectations": ["Keep."]}]})
+        self.write("evals/example/matrix.json", {"skills": [{"id": "writing", "scenario": {
+            "source": "evals/example/corpus.json", "kind": "simple-corpus", "selector": "selected"}}]})
+        self.write("plugins/example/shared.md", "Shared text.\n")
+        self.write("plugins/second/skills/reviewing/SKILL.md", "Read [the text](../../../example/shared.md).\n")
+        base = self.commit("a scenario path and a link into the plugin")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        candidate = self.commit("rename without updating either one")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["affected_skills"], ["second/reviewing", "surreal-example/writing"])
+        self.assertEqual(result["causes"]["second/reviewing"], [
+            {"path": "plugins/surreal-example/shared.md", "side": "base", "kind": "input-consumption-change"},
+            {"path": "plugins/example/shared.md", "side": "candidate", "kind": "input-consumption-change"}])
+        checked = inventory.check(self.repo, base, candidate, "release/receipts")
+        self.assertEqual([(row["skill"], row["reason"]) for row in checked["skills"]], [
+            (skill, "selected inventory is unresolved") for skill in result["affected_skills"]])
+
+    def test_rename_does_not_excuse_a_mapping_that_was_not_reviewed_again(self):
+        base = self.renamed_corpus()
+        for path in (inventory.INPUT_MAP, inventory.EXPECTATION_MAP):
+            reviewed = (self.repo / path).read_text()
+            old_entry = json.loads(self.git("show", f"{base}:{path}"))["entries"][0]
+            for review in (old_entry["review"], {}):
+                with self.subTest(map=path, review=review):
+                    entry = {**json.loads(reviewed)["entries"][0], "review": review}
+                    self.write(path, {"schema_version": 1, "entries": [entry]})
+                    candidate = self.commit("restate the mapping without a new review")
+                    result = inventory.compare(self.repo, base, candidate)
+                    self.assertEqual(result["status"], "unsupported")
+                    self.assertFalse(result["selection_complete"])
+                    self.assertEqual(result["unsupported"], [{"code": "renamed-mapping-unreviewed", "path": path,
+                        "source": entry["source"], "pointer": entry["pointer"]}])
+            self.write(path, reviewed)
+
+    def test_matrix_that_moves_with_its_plugin_keeps_its_consumers(self):
+        self.write("evals/scenarios/corpus.json", {"scenarios": [{"id": "selected", "expectations": ["Keep."]}]})
+        self.write("evals/example/matrix.json", {"skills": [{"id": "writing", "scenario": {
+            "source": "evals/scenarios/corpus.json", "kind": "simple-corpus", "selector": "selected"}}]})
+        base = self.commit("plugin-relative matrix")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        renamed = self.commit("rename the plugin")
+        result = inventory.compare(self.repo, base, renamed)
+        self.assertEqual((result["status"], result["affected_skills"]), ("complete", []), result["causes"])
+        self.write("evals/scenarios/corpus.json", {"scenarios": [{"id": "selected", "expectations": ["Change."]}]})
+        changed = self.commit("change the scenario")
+        self.assertEqual(inventory.compare(self.repo, base, changed)["affected_skills"], ["surreal-example/writing"])
+
+    def test_renamed_skill_is_followed_alone_and_together_with_its_plugin(self):
+        self.current_corpus()
+        self.write("evals/example/skills/writing/notes.md", "Constructed notes.\n")
+        base = self.commit("skill under its old name")
+        self.rename_skill("example", "writing", "composing")
+        self.list_renames(("example/writing", "example/composing"))
+        alone = self.commit("rename one skill")
+        result = inventory.compare(self.repo, base, alone)
+        self.assertEqual(result["status"], "complete", result["unsupported"])
+        # Its own cases name the skill, so the rename changes that one file.
+        self.assertEqual(result["affected_skills"], ["example/composing"])
+        self.assertEqual({row["path"] for row in result["causes"]["example/composing"]},
+                         {"plugins/example/skills/composing/evals/evals.json"})
+        self.assertEqual([row["new"] for row in result["applied_renames"]], ["example/composing"])
+
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"), ("surreal-example/writing", "surreal-example/composing"))
+        self.write("plugins/surreal-example/skills/composing/SKILL.md", "Compose.\n")
+        both = self.commit("rename the plugin and the skill, and change the skill")
+        result = inventory.compare(self.repo, base, both)
+        self.assertEqual(result["status"], "complete", result["unsupported"])
+        self.assertEqual(result["affected_skills"], ["surreal-example/composing"])
+        self.assertEqual([row["new"] for row in result["applied_renames"]],
+                         ["surreal-example", "surreal-example/composing"])
+
+        self.list_renames(("example", "surreal-example"), ("example/writing", "example/composing"))
+        stale = self.commit("name the skill's plugin by its old name")
+        self.assertIn({"code": "removed-or-renamed-skill", "skill": "surreal-example/writing"},
+                      inventory.compare(self.repo, base, stale)["unsupported"])
+
+    def assert_refused(self, base, candidate, row, message):
+        """A refused list renames nothing, names its row, and lets no check pass."""
+        result = inventory.compare(self.repo, base, candidate)
+        self.assertEqual(result["status"], "unsupported")
+        self.assertFalse(result["selection_complete"])
+        self.assertEqual(result["applied_renames"], [])
+        refusals = [item for item in result["unsupported"] if item["code"] == "rename-list-refused"]
+        self.assertIn(row, [item["row"] for item in refusals])
+        self.assertTrue(any(item["row"] == row and message in item["message"] for item in refusals), refusals)
+        self.assertEqual(inventory.check(self.repo, base, candidate, "release/receipts")["status"], "fail")
+
+    def test_ambiguous_or_malformed_rename_lists_are_refused_and_name_the_row(self):
+        def row(old, new, **fields):
+            return {"old": old, "new": new, "decision": DECISION, **fields}
+        base = self.renamed_corpus()
+        rename = row("example", "surreal-example")
+        for rows, named, message in (
+                ([rename, row("example", "other")], row("example", "other"), "same old name"),
+                ([rename, row("other", "surreal-example")], row("other", "surreal-example"), "same new name"),
+                ([rename, row("surreal-example", "third")], rename, "is an old name"),
+                ([rename, row("other", "other")], row("other", "other"), "is an old name"),
+                ([rename, row("a/b", "a/c"), row("a/b", "a/d")], row("a/b", "a/d"), "same old name"),
+                ([rename, row("a/b", "a/d"), row("a/c", "a/d")], row("a/c", "a/d"), "same new name"),
+                ([rename, row("a/b", "a/c"), row("a/c", "a/d")], row("a/b", "a/c"), "is an old name"),
+                ([rename, row("a", "b/c")], row("a", "b/c"), "two skills of one plugin"),
+                ([rename, row("a/b", "c/b")], row("a/b", "c/b"), "two skills of one plugin"),
+                ([rename, row("../a", "b")], row("../a", "b"), "two skills of one plugin"),
+                ([row("example", "surreal-example", decision="agreed")],
+                 row("example", "surreal-example", decision="agreed"), "decision link"),
+                ([row("example", "surreal-example", note="extra")],
+                 row("example", "surreal-example", note="extra"), "decision link"),
+                (["example"], "example", "decision link")):
+            with self.subTest(rows=rows):
+                self.write(RENAMES, {"schema_version": 1, "entries": rows})
+                self.assert_refused(base, self.commit("list under test"), named, message)
+        for document, message in (("not JSON", "invalid"), ({"schema_version": 2, "entries": [rename]}, "schema_version 1"),
+                                  ({"schema_version": 1, "entries": {}}, "entries array"), ([rename], "entries array")):
+            with self.subTest(document=document):
+                self.write(RENAMES, document)
+                self.assert_refused(base, self.commit("document under test"), None, message)
+
+    def test_rows_that_contradict_either_roster_are_refused(self):
+        self.current_corpus()
+        self.second_member()
+        base = self.commit("two members")
+        for old, new, message in (
+                ("example", "second", "already in the base"), ("example", "third", "still in the candidate"),
+                ("example/writing", "example/editing", "already in the base"),
+                ("example/writing", "example/composing", "still in the candidate")):
+            with self.subTest(old=old, new=new):
+                self.list_renames((old, new))
+                self.assert_refused(base, self.commit("contradicted row"),
+                                    {"old": old, "new": new, "decision": DECISION}, message)
+
+    def test_row_left_in_place_after_the_rename_has_no_effect(self):
+        self.renamed_corpus()
+        base = self.commit("already renamed")
+        self.write("plugins/surreal-example/skills/writing/SKILL.md", "Write accurately.\n")
+        candidate = self.commit("later ordinary change")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "complete", result["unsupported"])
+        self.assertEqual(result["applied_renames"], [])
+        self.assertEqual(result["affected_skills"], ["surreal-example/writing"])
+        self.assertEqual(result["changed_paths"], ["plugins/surreal-example/skills/writing/SKILL.md"])
+
+    # Each member's validator, and each skill's copies with the shared files they come from.
+    SHARING = {
+        "mergecraft": ("MARKDOWN_AUTHORING_SOURCE = 'skills/authoring/references/contract.md'\n"
+                       "MARKDOWN_AUTHORING_PROJECTIONS = {'describing': 'references/authoring.md'}\n",
+                       {"authoring": {}, "describing": {
+                           "references/authoring.md": "skills/authoring/references/contract.md"}}),
+        "artifact-customs": ("SKILL_REFERENCES = {'adopting': ['contract.md']}\n",
+                             {"adopting": {"references/contract.md": "references/contract.md"}, "assessing": {}}),
+        "tricritical": ("SHARED_INPUT_BOUNDARY_PATH: str = 'references/input.md'\n"
+                        "SHARED_INVOCATION_BOUNDARY_PATH = 'references/invocation.md'\n"
+                        "SHARED_OUTPUT_CONTRACT_PATH = 'references/output.md'\n"
+                        "REVIEW_OUTPUT_SKILLS = ('intent',)\n",
+                        {"intent": {f"references/{name}.md": f"references/{name}.md"
+                                    for name in ("input", "invocation", "output")},
+                         "loop": {f"references/{name}.md": f"references/{name}.md"
+                                  for name in ("input", "invocation")}}),
+    }
+    NEW_NAMES = {"mergecraft": "surreal-mergecraft", "artifact-customs": "surreal-customs",
+                 "tricritical": "surreal-tricritical"}
+
+    def sharing_members(self):
+        self.write(inventory.DEFINITION, {"membership": {"members": [
+            {"id": plugin, "content_identity": {"path": f"release/plugin-content-locks/{plugin}.json"}}
+            for plugin in self.SHARING]}})
+        for plugin, (validator, skills) in self.SHARING.items():
+            self.write(f"scripts/validate_{plugin.replace('-', '_')}.py", validator)
+            self.write(f"release/plugin-content-locks/{plugin}.json", {})
+            self.write(f"plugins/{plugin}/topology.json", {"skills": {skill: {} for skill in skills}})
+            for skill, copies in skills.items():
+                self.write(f"plugins/{plugin}/skills/{skill}/SKILL.md", f"Do {skill}.\n")
+                for copy, shared in copies.items():
+                    for path in (shared, f"skills/{skill}/{copy}"):
+                        self.write(f"plugins/{plugin}/{path}", "Shared text.\n")
+
+    def sharing_links(self, names):
+        return {f"{names[plugin]}/{skill}": {
+            f"plugins/{names[plugin]}/skills/{skill}/{copy}": f"plugins/{names[plugin]}/{shared}"
+            for copy, shared in copies.items()}
+            for plugin, (_, skills) in self.SHARING.items() for skill, copies in skills.items()}
+
+    def rename_sharing_members(self):
+        for old, new in self.NEW_NAMES.items():
+            self.rename_plugin(old, new)
+        self.list_renames(*self.NEW_NAMES.items())
+
+    def test_shared_files_keep_their_links_and_consumers_across_a_rename(self):
+        self.sharing_members()
+        base = self.commit("shared files under old names")
+        self.rename_sharing_members()
+        renamed = self.commit("rename every sharing member")
+        old_names = {plugin: plugin for plugin in self.SHARING}
+        for revision, names in ((base, old_names), (renamed, self.NEW_NAMES)):
+            observed = inventory.discover(self.repo, revision)["skills"]
+            self.assertEqual({key: skill["projections"] for key, skill in observed.items()}, self.sharing_links(names))
+            self.assertEqual([row for skill in observed.values() for row in skill["diagnostics"]], [])
+        result = inventory.compare(self.repo, base, renamed)
+        self.assertEqual((result["status"], result["affected_skills"]), ("complete", []), result["causes"])
+
+        for plugin, shared, consumers in (
+                ("mergecraft", "skills/authoring/references/contract.md", ("authoring", "describing")),
+                ("artifact-customs", "references/contract.md", ("adopting",)),
+                ("tricritical", "references/input.md", ("intent", "loop")),
+                ("tricritical", "references/invocation.md", ("intent", "loop")),
+                ("tricritical", "references/output.md", ("intent",))):
+            with self.subTest(shared=shared, plugin=plugin):
+                new = self.NEW_NAMES[plugin]
+                path = f"plugins/{new}/{shared}"
+                self.write(path, "Changed shared text.\n")
+                changed = self.commit("change one shared file alone")
+                compared = inventory.compare(self.repo, base, changed)
+                self.assertEqual(compared["affected_skills"], [f"{new}/{skill}" for skill in consumers])
+                linked = [skill for skill in consumers if self.SHARING[plugin][1][skill]]
+                for skill in linked:
+                    drift = [row for row in inventory.discover(self.repo, changed)["skills"][f"{new}/{skill}"]
+                             ["diagnostics"] if row["code"] == "projection-bytes-mismatch"]
+                    self.assertEqual([row["canonical"] for row in drift], [path])
+                self.write(path, "Shared text.\n")
+                self.commit("restore the shared file")
+
+    def test_declared_shared_files_that_link_no_skill_are_reported(self):
+        for plugin, declaration, constants in (
+                ("mergecraft", "MARKDOWN_AUTHORING_PROJECTIONS = {'writing-elsewhere': 'references/authoring.md'}\n"
+                 "MARKDOWN_AUTHORING_SOURCE = 'references/contract.md'\n",
+                 ["MARKDOWN_AUTHORING_PROJECTIONS", "MARKDOWN_AUTHORING_SOURCE"]),
+                ("artifact-customs", "SKILL_REFERENCES = {'writing-elsewhere': ['contract.md']}\n", ["SKILL_REFERENCES"]),
+                ("artifact-customs", "SKILL_REFERENCES: dict = dict(adopting=['contract.md'])\n", ["SKILL_REFERENCES"]),
+                ("tricritical", "SHARED_INPUT_BOUNDARY_PATH = '/'.join(('references', 'input.md'))\n",
+                 ["SHARED_INPUT_BOUNDARY_PATH"]),
+                ("tricritical", "REVIEW_OUTPUT_SKILLS = ('writing-elsewhere',)\n"
+                 "SHARED_OUTPUT_CONTRACT_PATH = 'references/output.md'\n",
+                 ["REVIEW_OUTPUT_SKILLS", "SHARED_OUTPUT_CONTRACT_PATH"])):
+            with self.subTest(declaration=declaration):
+                self.sharing_members()
+                path = f"scripts/validate_{plugin.replace('-', '_')}.py"
+                self.write(path, declaration)
+                revision = self.commit("declaration that links no skill")
+                observed = inventory.discover(self.repo, revision)["skills"]
+                for key, skill in observed.items():
+                    reported = [(row["path"], row["constants"]) for row in skill["diagnostics"]
+                                if row["code"] == "shared-source-unlinked"]
+                    self.assertEqual(reported, [(path, constants)] if skill["plugin"] == plugin else [], key)
+        self.write("scripts/validate_tricritical.py", "SHARED_INPUT_BOUNDARY_PATH = (\n")
+        broken = self.commit("validator that does not parse")
+        with self.assertRaisesRegex(inventory.InventoryError, "cannot be parsed: scripts/validate_tricritical.py"):
+            inventory.discover(self.repo, broken)
+
+    def test_validator_left_under_the_old_name_is_reported(self):
+        self.sharing_members()
+        base = self.commit("shared files under old names")
+        self.rename_sharing_members()
+        self.move("scripts/validate_surreal_tricritical.py", "scripts/validate_tricritical.py")
+        candidate = self.commit("rename without one validator")
+
+        result = inventory.compare(self.repo, base, candidate)
+
+        self.assertEqual(result["status"], "unsupported")
+        self.assertEqual(result["unsupported"], [{"code": "renamed-validator-missing",
+            "path": "scripts/validate_surreal_tricritical.py",
+            "row": {"old": "tricritical", "new": "surreal-tricritical", "decision": DECISION}}])
+
+    def test_kit_definition_is_read_from_its_known_path_at_each_commit(self):
+        moved = "release/surreal-swarm/definition-v1.json"
+        base = self.renamed_corpus()
+        self.move(inventory.DEFINITION, moved)
+        candidate = self.commit("rename the plugin and move the Kit definition")
+        with mock.patch.object(inventory, "DEFINITION_PATHS", (moved, inventory.DEFINITION)):
+            result = inventory.compare(self.repo, base, candidate)
+            self.assertEqual((result["status"], result["affected_skills"]), ("complete", []), result["unsupported"])
+            self.assertIn(moved, inventory.canonical_catalog(self.repo, candidate)["source_identities"])
+            self.assertIn(moved, inventory.discover(self.repo, candidate)["skills"]["surreal-example/writing"]
+                          ["dependencies"])
+            self.assertEqual(inventory.check_member(
+                self.repo, base, candidate, "release/receipts", "surreal-example")["status"], "not-required")
+            self.write(inventory.DEFINITION, (self.repo / moved).read_text())
+            both = self.commit("keep both definitions")
+            with self.assertRaisesRegex(inventory.InventoryError, "more than one Kit definition"):
+                inventory.compare(self.repo, base, both)
+        with self.assertRaisesRegex(inventory.InventoryError, "input is unavailable: " + inventory.DEFINITION):
+            inventory.discover(self.repo, candidate)
+
+    def test_checks_across_a_rename_require_receipts_under_the_new_name(self):
+        self.current_corpus()
+        self.second_member()
+        self.processing_sources()
+        base = self.commit("two members under old names")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        entrypoint = "plugins/surreal-example/skills/writing/SKILL.md"
+        self.write(entrypoint, (self.repo / entrypoint).read_text() + "Check the facts.\n")
+        source = self.commit("rename the plugin and change one skill")
+        receipt = self.prepared_receipt(source, "surreal-example/writing")
+        self.write("release/receipts/example/writing.json", receipt)
+        old_name = self.commit("receipt under the old name")
+        self.move("release/receipts/example", "release/receipts/surreal-example")
+        candidate = self.commit("receipt under the new name")
+
+        for result in (inventory.check(self.repo, base, candidate, "release/receipts"),
+                       inventory.check_member(self.repo, base, candidate, "release/receipts", "surreal-example")):
+            self.assertEqual(result["status"], "pass", result)
+            self.assertEqual([row["skill"] for row in result["skills"]], ["surreal-example/writing"])
+            self.assertEqual([row["old"] for row in result["applied_renames"]], ["example"])
+        self.assertEqual(inventory.check_member(
+            self.repo, base, candidate, "release/receipts", "second")["status"], "not-required")
+        missing = inventory.check(self.repo, base, old_name, "release/receipts")
+        self.assertEqual(missing["status"], "fail")
+        self.assertIn("release/receipts/surreal-example/writing.json", missing["skills"][0]["reason"])
+        with self.assertRaisesRegex(inventory.InventoryError, "example is now named surreal-example"):
+            inventory.check_member(self.repo, base, candidate, "release/receipts", "example")
+
+    def test_check_landed_follows_a_rename_from_the_retained_base(self):
+        base = self.renamed_corpus()
+        candidate = self.commit("rename the plugin and nothing else")
+        context = {"contract": "provingkit.receipt-correspondence/v1", "original_base": base,
+            "reviewed_head": candidate, "reviewed_target": base, "operation": "squash",
+            "consumer_revision": base, "procedure_revision": base,
+            "receipt_root": "release/receipts", "receipts": {}}
+        landing = {"contract": context["contract"], "context_sha256": inventory.core.document_digest(context),
+            "operation": "squash", "reviewed_head": candidate, "target_before": base, "candidate_revision": candidate}
+
+        result = inventory.check_landed(self.repo, context=context, landing=landing)
+
+        self.assertEqual(result["status"], "not-required", result)
+        self.assertTrue(result["selection_complete"])
+        for side in ("reviewed", "landed"):
+            self.assertEqual([row["new"] for row in result["comparisons"][side]["applied_renames"]], ["surreal-example"])
+
+    def test_retained_runs_are_reused_after_a_rename_only_for_identical_files(self):
+        self.current_corpus()
+        self.processing_sources()
+        original = self.commit("evaluated under the old name")
+        private = self.retained_original(original)
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        renamed = self.commit("rename the plugin and nothing else")
+        results = self.reconciliation_manifest(private, "surreal-example")
+
+        receipt = inventory.reconcile(self.repo, renamed, "surreal-example/writing", results, renamed)
+
+        self.assertEqual((receipt["snapshot"]["skill"]["plugin"], receipt["candidate_revision"]),
+                         ("surreal-example", renamed))
+        self.assertEqual({run["reconciliation"]["original_revision"] for run in receipt["runs"]}, {original})
+        entrypoint = "plugins/surreal-example/skills/writing/SKILL.md"
+        self.write(entrypoint, (self.repo / entrypoint).read_text().replace("Do writing.", "Do careful writing."))
+        changed = self.commit("change one word of the renamed skill")
+        with self.assertRaisesRegex(inventory.core.ReceiptError, "delivered input differs from current source"):
+            inventory.reconcile(self.repo, changed, "surreal-example/writing", results, changed)
 
 if __name__ == "__main__":
     unittest.main()

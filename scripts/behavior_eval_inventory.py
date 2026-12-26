@@ -20,9 +20,13 @@ else:
     import behavior_eval_corpora as corpora
 
 DEFINITION = "release/provingkit/definition-v1.json"
+# Every path at which some commit keeps the Kit definition, newest first.
+DEFINITION_PATHS = (DEFINITION,)
+RENAMES = "release/plugin-renames-v1.json"
 INPUT_MAP = "release/behavior-eval-input-map.json"
 EXPECTATION_MAP = "release/behavior-eval-expectation-map.json"
 INPUT_MAPPING_FIELDS = ("source", "pointer", "owners", "role", "behavior_inputs", "dependencies")
+EXPECTATION_MAPPING_FIELDS = ("source", "pointer", "original", "id", "severity")
 
 
 def _mapping_applicability(entry):
@@ -76,14 +80,28 @@ class Source:
         return {**self.files[path], "sha256": hashlib.sha256(self.read(path)).hexdigest()}
 
 
-def _roster(source):
-    definition = source.json(DEFINITION)
-    members = definition.get("membership", {}).get("members")
+def _definition_path(source):
+    present = [path for path in DEFINITION_PATHS if path in source.files]
+    if len(present) > 1:
+        raise InventoryError("the commit holds more than one Kit definition: " + ", ".join(present))
+    return present[0] if present else DEFINITION_PATHS[0]
+
+
+def _slate(source):
+    members = source.json(_definition_path(source)).get("membership", {}).get("members")
     if not isinstance(members, list) or not members:
         raise InventoryError("the committed Kit Slate is absent")
+    return members
+
+
+def _validator_path(plugin):
+    return f"scripts/validate_{plugin.replace('-', '_')}.py"
+
+
+def _roster(source):
     skills, diagnostics = {}, []
     seen = set()
-    for member in members:
+    for member in _slate(source):
         plugin = member["id"]
         core.relative_path(plugin)
         if "/" in plugin or plugin in seen:
@@ -285,34 +303,69 @@ def _catalog(source, skills):
     return documents, records, diagnostics
 
 
-def _projection_sources(source, skill):
-    plugin, name = skill["plugin"], skill["skill"]
-    validator = f"scripts/validate_{plugin.replace('-', '_')}.py"
-    if validator not in source.files or plugin not in ("mergecraft", "artifact-customs", "tricritical"):
-        return {}
-    constants = {}
-    for node in ast.parse(source.read(validator)).body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+def _validator_constants(source, plugin):
+    """Read a validator's top-level assignments; one that is not a literal reads as None."""
+    path, constants = _validator_path(plugin), {}
+    if path not in source.files:
+        return constants
+    try:
+        body = ast.parse(source.read(path)).body
+    except SyntaxError as error:
+        raise InventoryError(f"validator cannot be parsed: {path}") from error
+    for node in body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if len(targets) == 1 and isinstance(targets[0], ast.Name) and node.value is not None:
             try:
-                constants[node.targets[0].id] = ast.literal_eval(node.value)
+                constants[targets[0].id] = ast.literal_eval(node.value)
             except (ValueError, TypeError):
-                pass
-    pairs = {}
-    if plugin == "mergecraft":
-        target = constants.get("MARKDOWN_AUTHORING_PROJECTIONS", {}).get(name)
-        if target:
-            pairs[target] = constants["MARKDOWN_AUTHORING_SOURCE"]
-    elif plugin == "artifact-customs":
-        for filename in constants.get("SKILL_REFERENCES", {}).get(name, []):
-            pairs["references/" + filename] = "references/" + filename
-    else:
-        for constant in ("SHARED_INPUT_BOUNDARY_PATH", "SHARED_INVOCATION_BOUNDARY_PATH"):
-            if constant in constants:
-                pairs[constants[constant]] = constants[constant]
-        if name in constants.get("REVIEW_OUTPUT_SKILLS", []):
-            pairs[constants["SHARED_OUTPUT_CONTRACT_PATH"]] = constants["SHARED_OUTPUT_CONTRACT_PATH"]
-    return {f"plugins/{plugin}/skills/{name}/{local}": f"plugins/{plugin}/{canonical}"
-            for local, canonical in pairs.items()}
+                constants.setdefault(targets[0].id, None)
+    return constants
+
+
+def _shared_source_rules(constants, name):
+    """Yield the constants of each sharing rule with the links it gives this skill.
+
+    A rule applies wherever its constants are declared, whatever the plugin is called.
+    """
+    def table(constant):
+        value = constants.get(constant)
+        return value if isinstance(value, dict) else {}
+
+    target = table("MARKDOWN_AUTHORING_PROJECTIONS").get(name)
+    shared = constants.get("MARKDOWN_AUTHORING_SOURCE")
+    yield ("MARKDOWN_AUTHORING_PROJECTIONS", "MARKDOWN_AUTHORING_SOURCE"), {target: shared} if target and shared else {}
+    yield ("SKILL_REFERENCES",), {"references/" + filename: "references/" + filename
+                                  for filename in table("SKILL_REFERENCES").get(name, [])}
+    for constant in ("SHARED_INPUT_BOUNDARY_PATH", "SHARED_INVOCATION_BOUNDARY_PATH"):
+        shared = constants.get(constant)
+        yield (constant,), {shared: shared} if shared else {}
+    shared = constants.get("SHARED_OUTPUT_CONTRACT_PATH")
+    listed = name in (constants.get("REVIEW_OUTPUT_SKILLS") or [])
+    yield ("REVIEW_OUTPUT_SKILLS", "SHARED_OUTPUT_CONTRACT_PATH"), {shared: shared} if shared and listed else {}
+
+
+def _projection_sources(source, skills):
+    """Map each skill's copies to their shared sources; report each rule that links no skill."""
+    links, diagnostics = {}, []
+    for plugin in sorted({skill["plugin"] for skill in skills.values()}):
+        constants = _validator_constants(source, plugin)
+        declared, linked = set(), set()
+        for key, skill in skills.items():
+            if skill["plugin"] != plugin:
+                continue
+            links[key] = {}
+            for rule, pairs in _shared_source_rules(constants, skill["skill"]):
+                if set(rule) & set(constants):
+                    declared.add(rule)
+                if pairs:
+                    linked.add(rule)
+                links[key].update({f"plugins/{plugin}/skills/{skill['skill']}/{local}": f"plugins/{plugin}/{shared}"
+                                   for local, shared in pairs.items()})
+        for rule in sorted(declared - linked):
+            diagnostics.append({"code": "shared-source-unlinked", "path": _validator_path(plugin),
+                "plugin": plugin, "constants": list(rule),
+                "message": "The validator declares shared files, but no skill of this plugin is linked to them."})
+    return links, diagnostics
 
 
 def _declared_resources(skill):
@@ -501,6 +554,7 @@ def discover(repository, revision):
     entries = expectation_map.get("entries", []) if isinstance(expectation_map, dict) else []
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
         entries = []
+    projections_by_skill, projection_diagnostics = _projection_sources(source, skills)
     for key, skill in skills.items():
         skill["mapping_projection"] = sorted(
             [projected for row in projections
@@ -528,7 +582,8 @@ def discover(repository, revision):
         skill["records"] = selected
         skill["expectation_mapping_projection"] = corpora.mapping_projection(entries,
             [record for record in selected if _ordinary_record(record)])
-        skill["projections"] = _projection_sources(source, skill)
+        skill["projections"] = projections_by_skill[key]
+        skill["diagnostics"].extend(row for row in projection_diagnostics if row["plugin"] == skill["plugin"])
         skill["shared_references"] = sorted(set(skill["projections"].values()))
         support = {path for path, document in documents.items()
             if document["role"] == "support" and document["context"]["plugin"] == skill["plugin"]
@@ -536,7 +591,7 @@ def discover(repository, revision):
         skill["dependencies"] = sorted(support | {
             path for row in mappings if key in row["owners"]
             for path in row["dependencies"] + ([row["source"]["path"]] if row["role"] == "current-support" else [])
-        } | {path for path in (DEFINITION, skill["topology_path"], skill["content_lock"], INPUT_MAP, EXPECTATION_MAP)
+        } | {path for path in (_definition_path(source), skill["topology_path"], skill["content_lock"], INPUT_MAP, EXPECTATION_MAP)
              if path in source.files})
         try:
             declared_resources = _declared_resources(skill)
@@ -612,9 +667,8 @@ def canonical_catalog(repository, revision):
     skills, diagnostics = _roster(source)
     if diagnostics:
         raise InventoryError("canonical catalog requires a complete committed roster")
-    paths = {DEFINITION, *(
-        f"plugins/{member['id']}/topology.json"
-        for member in source.json(DEFINITION)["membership"]["members"])}
+    paths = {_definition_path(source), *(
+        f"plugins/{member['id']}/topology.json" for member in _slate(source))}
     members, names = [], set()
     for key, skill in sorted(skills.items()):
         path = skill["entrypoint"]
@@ -692,17 +746,191 @@ def reconcile(repository, revision, skill, results_path, processing_revision):
                           results_path, processing_revision)
 
 
+class _Renames:
+    """Restate a base commit's names and paths as the candidate gives them.
+
+    Only names and paths that this checker derives or its reviewed maps declare
+    are restated. The contents of any other file stay as written, so a rename
+    that also edits what a skill reads still selects that skill.
+    """
+
+    def __init__(self):
+        self.rows = []
+        self._plugins, self._skills, self._files, self._folders = {}, {}, {}, []
+
+    def add_plugin(self, row, old_lock, new_lock):
+        old, new = row["old"], row["new"]
+        self.rows.append(row)
+        self._plugins[old] = new
+        self._files.update({old_lock: new_lock, _validator_path(old): _validator_path(new)})
+        self._folders.extend((f"{root}/{old}", f"{root}/{new}") for root in ("plugins", "evals"))
+
+    def add_skill(self, row):
+        plugin, old = row["old"].split("/")
+        new = row["new"].split("/")[1]
+        self.rows.append(row)
+        self._skills[row["old"]] = row["new"]
+        self._folders.extend((f"{root}/{plugin}/skills/{old}", f"{root}/{plugin}/skills/{new}")
+                             for root in ("plugins", "evals"))
+
+    def skill(self, key):
+        plugin, separator, name = key.partition("/")
+        key = self._plugins.get(plugin, plugin) + separator + name
+        return self._skills.get(key, key)
+
+    def path(self, path):
+        if path in self._files:
+            return self._files[path]
+        for old, new in self._folders:
+            if path == old or path.startswith(old + "/"):
+                path = new + path[len(old):]
+        return path
+
+    def declaration(self, row):
+        """Restate one mapping, record, or diagnostic; keep a malformed field as it is."""
+        row = dict(row)
+        for field, restate in (("owners", self.skill), ("ordinary_owners", self.skill), ("inputs", self.path),
+                               ("behavior_inputs", self.path), ("dependencies", self.path)):
+            if isinstance(row.get(field), list):
+                row[field] = [restate(value) if isinstance(value, str) else value for value in row[field]]
+        origin = row.get("source")
+        if isinstance(origin, str):
+            row["source"] = self.path(origin)
+        elif isinstance(origin, dict) and isinstance(origin.get("path"), str):
+            row["source"] = {**origin, "path": self.path(origin["path"])}
+        return row
+
+    def inventory(self, observed):
+        """Restate everything that compare reads from a base inventory."""
+        if not self.rows:
+            return observed
+        skills = {}
+        for key, skill in observed["skills"].items():
+            skills[self.skill(key)] = {**skill,
+                **{field: [self.path(path) for path in skill[field]] for field in ("shared_references", "behavior_inputs")},
+                **{field: sorted(map(self.declaration, skill[field]), key=core.canonical_bytes) for field in (
+                    "mapping_projection", "case_selection_projection", "expectation_mapping_projection")},
+                "matrix_consumption": {self.path(path): row for path, row in skill["matrix_consumption"].items()},
+                "projections": {self.path(copy): self.path(shared) for copy, shared in skill["projections"].items()}}
+        return {**observed, "skills": skills,
+            "input_mapping_projection": [self.declaration(row) for row in observed["input_mapping_projection"]],
+            "diagnostics": [self.declaration(row) for row in observed["diagnostics"]],
+            "documents": {self.path(path): document for path, document in observed["documents"].items()},
+            "unresolved_records": [{**self.declaration(record), "fixtures": [
+                {**fixture, "path": self.path(fixture["path"]) if fixture["path"] else fixture["path"]}
+                for fixture in record["fixtures"]]} for record in observed["unresolved_records"]]}
+
+    def changed_paths(self, base_files, candidate_files):
+        """List paths whose bytes or mode differ, so a file that only moved is unchanged."""
+        before, after = {}, {path: [entry] for path, entry in candidate_files.items()}
+        for path, entry in base_files.items():
+            # Two old files that meet at one new path never match a single new file.
+            before.setdefault(self.path(path), []).append(entry)
+        return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
+
+    def unreviewed(self, base_source, candidate_source):
+        """List the candidate's restated mappings that lack a review of what they now say."""
+        def accepted(source, path):
+            document = source.json(path) if path in source.files else {}
+            entries = document.get("entries") if isinstance(document, dict) else None
+            return [entry for entry in entries if isinstance(entry, dict) and entry.get("status") == "accepted"
+                    ] if isinstance(entries, list) else []
+
+        rows = []
+        for path, fields in ((INPUT_MAP, INPUT_MAPPING_FIELDS), (EXPECTATION_MAP, EXPECTATION_MAPPING_FIELDS)):
+            old = [{field: entry.get(field) for field in fields} for entry in accepted(base_source, path)]
+            restated = [row for row in map(self.declaration, old) if row not in old]
+            for entry in accepted(candidate_source, path):
+                row, review = {field: entry.get(field) for field in fields}, entry.get("review")
+                if row in restated and (not isinstance(review, dict)
+                                        or review.get("mapping_sha256") != core.document_digest(row)):
+                    rows.append({"code": "renamed-mapping-unreviewed", "path": path,
+                                 "source": entry["source"], "pointer": entry["pointer"]})
+        return rows
+
+
+def _refused(message, row=None):
+    return {"code": "rename-list-refused", "path": RENAMES, "row": row, "message": message}
+
+
+def _rename_rows(source):
+    """Read the reviewed renames at one commit as plugin rows, skill rows, and refusals."""
+    plugins, skills, refusals = [], [], []
+    if RENAMES not in source.files:
+        return plugins, skills, refusals
+    try:
+        document = source.json(RENAMES)
+    except (InventoryError, core.ReceiptError) as error:
+        return plugins, skills, [_refused(str(error))]
+    if (not isinstance(document, dict) or document.get("schema_version") != 1
+            or not isinstance(document.get("entries"), list)):
+        return plugins, skills, [_refused("The list requires schema_version 1 and an entries array.")]
+    for row in document["entries"]:
+        valid = (isinstance(row, dict) and set(row) == {"old", "new", "decision"}
+                 and all(isinstance(value, str) for value in row.values()) and row["decision"].startswith("https://"))
+        if valid and all(re.fullmatch(r"[a-z0-9-]+", row[side]) for side in ("old", "new")):
+            plugins.append(row)
+        elif (valid and all(re.fullmatch(r"[a-z0-9-]+/[a-z0-9-]+", row[side]) for side in ("old", "new"))
+                and row["old"].split("/")[0] == row["new"].split("/")[0]):
+            skills.append(row)
+        else:
+            refusals.append(_refused("A row requires an old name, a new name, and a decision link. "
+                                     "It names two plugins, or two skills of one plugin.", row))
+    for rows in (plugins, skills):
+        old_names, new_names = [row["old"] for row in rows], [row["new"] for row in rows]
+        for row in rows:
+            if old_names.count(row["old"]) > 1:
+                refusals.append(_refused("Another row has the same old name.", row))
+            if new_names.count(row["new"]) > 1:
+                refusals.append(_refused("Another row has the same new name.", row))
+            if row["new"] in old_names:
+                refusals.append(_refused("The new name is an old name in this list.", row))
+    return plugins, skills, refusals
+
+
+def _renames(base_source, candidate_source, base_skills, candidate_skills):
+    """Resolve the candidate's list against both rosters; a refused list renames nothing."""
+    plugins, skills, refusals = _rename_rows(candidate_source)
+    renames = _Renames()
+    if refusals:
+        return renames, refusals
+
+    def in_effect(rows, base_names, candidate_names):
+        """Select the rows this comparison crosses; one with no old name left in the base is past."""
+        crossed = [row for row in rows if row["old"] in base_names]
+        for row in crossed:
+            if row["old"] in candidate_names:
+                refusals.append(_refused("The old name is still in the candidate.", row))
+            if row["new"] in base_names:
+                refusals.append(_refused("The new name was already in the base.", row))
+        return [row for row in crossed if row["new"] in candidate_names]
+
+    old_locks, new_locks = ({member["id"]: member["content_identity"]["path"] for member in _slate(source)}
+                            for source in (base_source, candidate_source))
+    for row in in_effect(plugins, old_locks, new_locks):
+        renames.add_plugin(row, old_locks[row["old"]], new_locks[row["new"]])
+    for row in in_effect(skills, {renames.skill(key) for key in base_skills}, candidate_skills):
+        renames.add_skill(row)
+    return (_Renames() if refusals else renames), refusals
+
+
 def compare(repository, base_revision, candidate_revision):
-    """Select old and new consumers without embedding full discovery records."""
-    base = discover(repository, base_revision)
+    """Select old and new consumers without embedding full discovery records.
+
+    Every name and path in the result is the candidate's, except in the base
+    side's inventory diagnostics and summary, which describe that commit as it is.
+    """
+    observed_base = discover(repository, base_revision)
     candidate = discover(repository, candidate_revision)
-    changed = sorted(set(core.git(
-        repository, "diff", "--name-only", "-z", "--no-renames",
-        base_revision, candidate_revision, "--").decode().split("\0")) - {""})
+    base_source, candidate_source = Source(repository, base_revision), Source(repository, candidate_revision)
+    renames, refusals = _renames(base_source, candidate_source, observed_base["skills"], candidate["skills"])
+    base = renames.inventory(observed_base)
+    changed = renames.changed_paths(base_source.files, candidate_source.files)
     causes = {}
     for side, inventory in (("base", base), ("candidate", candidate)):
         for key, skill in inventory["skills"].items():
-            prefix = f"plugins/{skill['plugin']}/skills/{skill['skill']}/"
+            plugin, name = key.split("/")
+            prefix = f"plugins/{plugin}/skills/{name}/"
             for path in changed:
                 if path in (INPUT_MAP, EXPECTATION_MAP):
                     continue  # Per-consumer operative projections own map applicability.
@@ -716,6 +944,13 @@ def compare(repository, base_revision, candidate_revision):
         for path in sorted(set(old_matrices) | set(new_matrices)):
             if old_matrices.get(path) != new_matrices.get(path):
                 causes.setdefault(key, []).append({"path": path, "side": "both", "kind": "matrix-consumption-change"})
+        if renames.rows and key in base["skills"] and key in candidate["skills"]:
+            # A file that only moved can still name an old path, and so lose an input unchanged.
+            old_inputs, new_inputs = (set(side["skills"][key]["behavior_inputs"]) for side in (base, candidate))
+            for side, paths in (("base", old_inputs - new_inputs), ("candidate", new_inputs - old_inputs)):
+                for path in sorted(paths.difference(changed)):
+                    causes.setdefault(key, []).append({"path": path, "side": side,
+                                                       "kind": "input-consumption-change"})
         old = base["skills"].get(key, {}).get("mapping_projection", [])
         new = candidate["skills"].get(key, {}).get("mapping_projection", [])
         if old != new:
@@ -734,8 +969,7 @@ def compare(repository, base_revision, candidate_revision):
         old_projections = base["skills"].get(key, {}).get("projections", {})
         new_projections = candidate["skills"].get(key, {}).get("projections", {})
         if old_projections != new_projections:
-            plugin = key.split("/", 1)[0].replace("-", "_")
-            causes.setdefault(key, []).append({"path": f"scripts/validate_{plugin}.py",
+            causes.setdefault(key, []).append({"path": _validator_path(key.split("/", 1)[0]),
                 "side": "both", "kind": "projection-consumption-change"})
         old_node = base["skills"].get(key, {}).get("topology_node")
         new_node = candidate["skills"].get(key, {}).get("topology_node")
@@ -744,7 +978,16 @@ def compare(repository, base_revision, candidate_revision):
                 "side": "both", "kind": "topology-consumption-change"})
     unsupported = [{"code": "removed-or-renamed-skill", "skill": key}
                    for key in sorted(set(base["skills"]) - set(candidate["skills"]))]
-    complete = base["roster_complete"] and candidate["roster_complete"]
+    unsupported.extend(refusals)
+    for row in renames.rows:
+        # Without its validator a renamed plugin loses its shared files unseen.
+        validator = _validator_path(row["old"])
+        if validator in base_source.files and renames.path(validator) not in candidate_source.files:
+            unsupported.append({"code": "renamed-validator-missing", "path": renames.path(validator), "row": row})
+    unreviewed = renames.unreviewed(base_source, candidate_source)
+    unsupported.extend(unreviewed)
+    complete = base["roster_complete"] and candidate["roster_complete"] and not refusals and not unreviewed
+    unowned_before = {(record["source"]["path"], record["pointer"]) for record in base["unresolved_records"]}
     for side, observed in (("base", base), ("candidate", candidate)):
         other = candidate if side == "base" else base
         other_mappings = {core.canonical_bytes(row) for row in other["input_mapping_projection"]}
@@ -770,24 +1013,28 @@ def compare(repository, base_revision, candidate_revision):
                 unsupported.append({"code": "unsupported-corpus", "path": path, "side": side})
         for record in observed["unresolved_records"]:
             paths = {record["source"]["path"], *[item["path"] for item in record["fixtures"]]}
-            if paths.intersection(changed):
+            # A rename can take a case's owner away and leave the bytes of its file unchanged.
+            lost_owner = (renames.rows and side == "candidate"
+                          and (record["source"]["path"], record["pointer"]) not in unowned_before)
+            if lost_owner or paths.intersection(changed):
                 complete = False
                 unsupported.append({"code": "unresolved-owner", "source": record["source"],
                     "pointer": record["pointer"], "side": side})
     return {"schema_version": 1, "status": "complete" if complete and not unsupported else "unsupported",
             "base_revision": base_revision,
-            "candidate_revision": candidate_revision, "changed_paths": changed,
+            "candidate_revision": candidate_revision, "applied_renames": renames.rows,
+            "changed_paths": changed,
             "affected_skills": sorted(causes), "causes": causes,
             "selection_complete": complete, "unsupported": unsupported,
             "inventory_diagnostics": {side: observed["diagnostics"] + [
                 {**row, "skill": key} for key, skill in sorted(observed["skills"].items())
                 for row in skill["diagnostics"]
-            ] for side, observed in (("base", base), ("candidate", candidate))},
+            ] for side, observed in (("base", observed_base), ("candidate", candidate))},
             "inventory_summary": {side: {
                 "revision": observed["revision"], "roster_complete": observed["roster_complete"],
                 "skill_count": len(observed["skills"]), "document_count": len(observed["documents"]),
                 "unresolved_record_count": len(observed["unresolved_records"]),
-            } for side, observed in (("base", base), ("candidate", candidate))}}
+            } for side, observed in (("base", observed_base), ("candidate", candidate))}}
 
 
 def check(repository, base_revision, candidate_revision, receipt_root):
@@ -811,10 +1058,13 @@ def check_member(repository, base_revision, candidate_revision, receipt_root, me
     """
     receipt_root = core.relative_path(receipt_root)
     comparison = compare(repository, base_revision, candidate_revision)
+    for row in comparison["applied_renames"]:
+        if row["old"] == member:
+            raise InventoryError(f"member {member} is now named {row['new']}; check it under that name")
     members = set()
     for side in ("base", "candidate"):
         source = Source(repository, comparison["inventory_summary"][side]["revision"])
-        members.update(row["id"] for row in source.json(DEFINITION)["membership"]["members"])
+        members.update(row["id"] for row in _slate(source))
     if not isinstance(member, str) or member not in members:
         raise InventoryError("member is outside the committed old/new Slate")
     selected = [key for key in comparison["affected_skills"] if key.split("/", 1)[0] == member]
@@ -850,6 +1100,7 @@ def _check_selected(repository, candidate_revision, receipt_root, comparison, se
             "coverage_basis": {"selection": "committed-inventory-comparison",
                 "core_check": "candidate-as-both-revisions-with-explicit-selected-skill",
                 "freshness": "evaluated-source-to-containing-commit"},
+            "applied_renames": comparison["applied_renames"],
             "affected_skills": comparison["affected_skills"], "changed_paths": comparison["changed_paths"],
             "selection_complete": comparison["selection_complete"], "causes": comparison["causes"],
             "unsupported": comparison["unsupported"], "inventory_diagnostics": comparison["inventory_diagnostics"],
