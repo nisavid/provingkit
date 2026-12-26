@@ -836,7 +836,7 @@ class _Renames:
         return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
 
     def unreviewed(self, base_source, candidate_source):
-        """List the candidate's mappings that a rename restates and that no review covers as they are."""
+        """List the candidate's mappings that still give an old name, or that a rename restated without a new review."""
         def accepted(source, path):
             document = source.json(path) if path in source.files else {}
             entries = document.get("entries") if isinstance(document, dict) else None
@@ -844,18 +844,18 @@ class _Renames:
                     ] if isinstance(entries, list) else []
 
         def coordinate(entry):
-            # A candidate entry can still give the old source path, so restate both sides.
-            entry = self.declaration(entry)
             origin = entry.get("source")
             return origin.get("path") if isinstance(origin, dict) else origin, entry.get("pointer")
 
         rows = []
         for path, fields in ((INPUT_MAP, INPUT_MAPPING_FIELDS), (EXPECTATION_MAP, EXPECTATION_MAPPING_FIELDS)):
-            restated = [coordinate(entry) for entry in accepted(base_source, path) if self.declaration(entry) != entry]
+            restated = [coordinate(new) for entry in accepted(base_source, path)
+                        if (new := self.declaration(entry)) != entry]
             rows.extend({"code": "renamed-mapping-unreviewed", "path": path,
                          "source": entry.get("source"), "pointer": entry.get("pointer")}
                         for entry in accepted(candidate_source, path)
-                        if coordinate(entry) in restated and not _reviewed(entry, fields))
+                        if self.declaration(entry) != entry
+                        or coordinate(entry) in restated and not _reviewed(entry, fields))
         return rows
 
 
@@ -955,10 +955,13 @@ def compare(repository, base_revision, candidate_revision):
             if old_matrices.get(path) != new_matrices.get(path):
                 causes.setdefault(key, []).append({"path": path, "side": "both", "kind": "matrix-consumption-change"})
         if renames.rows and key in base["skills"] and key in candidate["skills"]:
-            # A file that only moved can still name an old path, and so lose an input unchanged.
-            old_inputs, new_inputs = (set(side["skills"][key]["behavior_inputs"]) for side in (base, candidate))
-            for side, paths in (("base", old_inputs - new_inputs), ("candidate", new_inputs - old_inputs)):
-                for path in sorted(paths.difference(changed)):
+            # An unchanged file or map entry can give an old or a new name, and so change what a skill consumes.
+            old_inputs, new_inputs = ({(path, None) for path in side["skills"][key]["behavior_inputs"]}
+                                      | {(case["source"], case["pointer"])
+                                         for case in side["skills"][key]["case_selection_projection"]}
+                                      for side in (base, candidate))
+            for side, inputs in (("base", old_inputs - new_inputs), ("candidate", new_inputs - old_inputs)):
+                for path in sorted({path for path, _ in inputs}.difference(changed)):
                     causes.setdefault(key, []).append({"path": path, "side": side,
                                                        "kind": "input-consumption-change"})
         old = base["skills"].get(key, {}).get("mapping_projection", [])
@@ -998,8 +1001,8 @@ def compare(repository, base_revision, candidate_revision):
     unsupported.extend(unreviewed)
     complete = base["roster_complete"] and candidate["roster_complete"] and not refusals and not unreviewed
     unowned_before = {(record["source"]["path"], record["pointer"]) for record in base["unresolved_records"]}
-    unknown_before = {(row["source"]["path"], row.get("pointer"), owner) for row in base["diagnostics"]
-                      if row.get("code") == "unknown-owner" for owner in row["owners"]}
+    # A skill row's old name can combine a new plugin with an old skill, which neither roster has.
+    old_names = {*observed_base["skills"], *(row["old"] for row in renames.rows)}
     for side, observed in (("base", base), ("candidate", candidate)):
         other = candidate if side == "base" else base
         other_mappings = {core.canonical_bytes(row) for row in other["input_mapping_projection"]}
@@ -1018,9 +1021,7 @@ def compare(repository, base_revision, candidate_revision):
             if diagnostic.get("code") != "unknown-owner" or diagnostic.get("scope") == "production-release":
                 continue
             # A rename can take a name out of the roster and leave a file that still gives it unchanged.
-            lost_name = renames.rows and side == "candidate" and any(
-                (diagnostic["source"]["path"], diagnostic.get("pointer"), renames.skill(owner)) not in unknown_before
-                for owner in diagnostic["owners"])
+            lost_name = renames.rows and side == "candidate" and not old_names.isdisjoint(diagnostic["owners"])
             if lost_name or {diagnostic["source"]["path"], *diagnostic.get("inputs", [])}.intersection(changed):
                 complete = False
                 unsupported.append({**diagnostic, "side": side})
