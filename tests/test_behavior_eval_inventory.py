@@ -2225,7 +2225,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([(row["skill"], row["reason"]) for row in checked["skills"]], [
             (skill, "selected inventory is unresolved") for skill in result["affected_skills"]])
 
-    def assert_gained_case_selects(self, base, skill, corpus):
+    def assert_gained_case_selects(self, base, skill, corpus, side="candidate"):
         """The file only moved and the skill already read it, so only the gained case can select."""
         self.rename_plugin("example", "surreal-example")
         self.list_renames(("example", "surreal-example"))
@@ -2237,7 +2237,7 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn(corpus, checked["changed_paths"])
         self.assertNotIn(inventory.INPUT_MAP, checked["changed_paths"])
         self.assertEqual(checked["causes"], {skill: [
-            {"path": corpus, "side": "candidate", "kind": "input-consumption-change"}]})
+            {"path": corpus, "side": side, "kind": "input-consumption-change"}]})
         self.assertEqual(checked["status"], "fail")
         self.assertEqual([(row["skill"], row["status"]) for row in checked["skills"]], [(skill, "fail")])
         self.assertIn(f"release/receipts/{skill}.json", checked["skills"][0]["reason"])
@@ -2262,15 +2262,67 @@ class InventoryTests(unittest.TestCase):
             "surreal-example/writing": [{"path": path, "side": side, "kind": "behavioral-input"}
                                         for side in ("base", "candidate")]})
 
+    def map_case(self, corpus, path, pointer, owner, role="current-corpus", **changes):
+        """Record one accepted entry for a case of the corpus, at the path that the entry gives."""
+        entry = self.reviewed_input({
+            "source": {"path": path, "sha256": hashlib.sha256((self.repo / corpus).read_bytes()).hexdigest()},
+            "pointer": pointer, "owners": [owner], "role": role, "behavior_inputs": [], "dependencies": []})
+        self.write(inventory.INPUT_MAP, {"schema_version": 1, "entries": [{**entry, **changes}]})
+
     def test_rename_selects_a_skill_that_gains_a_case_through_a_map_entry_for_the_new_path(self):
         self.gained_corpus("second:reviewing", None)
-        semantic = {"source": {"path": "evals/surreal-example/corpus.json", "sha256": hashlib.sha256(
-                        (self.repo / "evals/example/corpus.json").read_bytes()).hexdigest()},
-                    "pointer": "/scenarios/1", "owners": ["second/reviewing"], "role": "current-corpus",
-                    "behavior_inputs": [], "dependencies": []}
-        self.write(inventory.INPUT_MAP, {"schema_version": 1, "entries": [self.reviewed_input(semantic)]})
+        self.map_case("evals/example/corpus.json", "evals/surreal-example/corpus.json", "/scenarios/1", "second/reviewing")
         base = self.commit("an entry of another plugin that gives the new path")
         self.assert_gained_case_selects(base, "second/reviewing", "evals/surreal-example/corpus.json")
+
+    def test_unreviewed_entry_for_the_new_path_does_not_hide_a_gained_case(self):
+        """Without a valid review the entry assigns nothing, so the skill that the case names still has to cover it."""
+        self.gained_corpus("writing", "surreal-example:writing")
+        start = self.commit("one plugin-relative case and one that gives the new name")
+        for role, owner in (("reference-only", "second/reviewing"), ("current-corpus", "unknown/skill")):
+            with self.subTest(role=role):
+                self.git("reset", "-q", "--hard", start)
+                self.map_case("evals/example/corpus.json", "evals/surreal-example/corpus.json", "/scenarios/1",
+                              owner, role, review={})
+                base = self.commit("an entry without a review that gives the new path")
+                self.assert_gained_case_selects(base, "surreal-example/writing", "evals/surreal-example/corpus.json")
+
+    def test_unreviewed_entry_for_the_new_path_still_selects_the_skill_whose_case_it_claims(self):
+        self.gained_corpus("writing", "writing")
+        self.map_case("evals/example/corpus.json", "evals/surreal-example/corpus.json", "/scenarios/1",
+                      "second/reviewing", "reference-only", review={})
+        base = self.commit("an entry without a review that gives the new path of one of the skill's two cases")
+        self.assert_gained_case_selects(base, "surreal-example/writing", "evals/surreal-example/corpus.json", side="base")
+
+    def test_rename_does_not_select_a_skill_that_gains_a_case_for_reference_only(self):
+        self.gained_corpus("writing", None)
+        self.map_case("evals/example/corpus.json", "evals/surreal-example/corpus.json", "/scenarios/1",
+                      "second/reviewing", "reference-only")
+        base = self.commit("a reviewed entry that gives the new path and asks for no run")
+        self.rename_plugin("example", "surreal-example")
+        self.list_renames(("example", "surreal-example"))
+        checked = inventory.check(self.repo, base, self.commit("rename the plugin and nothing else"), "release/receipts")
+        self.assertEqual((checked["unsupported"], checked["causes"], checked["status"]), ([], {}, "not-required"))
+
+    def test_rename_selects_a_skill_whose_case_comes_or_goes_with_the_review_of_its_entry(self):
+        self.gained_corpus()
+        corpus = "evals/cases.json"
+        self.write(corpus, {"scenarios": [
+            {"id": "own", "skill": "second:reviewing", "expectations": ["Keep."]}, {"id": "mapped", "expectations": ["Keep."]}]})
+        self.map_case(corpus, corpus, "/scenarios/1", "second/reviewing", review={})
+        unreviewed = self.commit("a mapped case whose entry has no review")
+        self.map_case(corpus, corpus, "/scenarios/1", "second/reviewing")
+        reviewed = self.commit("a mapped case whose entry has its review")
+        self.assertEqual(inventory.compare(self.repo, unreviewed, reviewed)["affected_skills"], [])
+        for base, review, side in ((unreviewed, None, "candidate"), (reviewed, {}, "base")):
+            with self.subTest(side=side):
+                self.git("reset", "-q", "--hard", base)
+                self.rename_plugin("example", "surreal-example")
+                self.list_renames(("example", "surreal-example"))
+                self.map_case(corpus, corpus, "/scenarios/1", "second/reviewing", **({} if review is None else {"review": review}))
+                result = inventory.compare(self.repo, base, self.commit("rename and change the review"))
+                self.assertEqual(result["causes"], {"second/reviewing": [
+                    {"path": corpus, "side": side, "kind": "input-consumption-change"}]})
 
     def test_rename_does_not_excuse_a_mapping_that_was_not_reviewed_again(self):
         base = self.renamed_corpus()

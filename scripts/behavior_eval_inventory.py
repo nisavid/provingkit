@@ -817,6 +817,7 @@ class _Renames:
                 **{field: [self.path(path) for path in skill[field]] for field in ("shared_references", "behavior_inputs")},
                 **{field: sorted(map(self.declaration, skill[field]), key=core.canonical_bytes) for field in (
                     "mapping_projection", "case_selection_projection", "expectation_mapping_projection")},
+                "records": [self.declaration(record) for record in skill["records"]],
                 "matrix_consumption": {self.path(path): row for path, row in skill["matrix_consumption"].items()},
                 "projections": {self.path(copy): self.path(shared) for copy, shared in skill["projections"].items()}}
         return {**observed, "skills": skills,
@@ -956,12 +957,15 @@ def compare(repository, base_revision, candidate_revision):
                 causes.setdefault(key, []).append({"path": path, "side": "both", "kind": "matrix-consumption-change"})
         if renames.rows and key in base["skills"] and key in candidate["skills"]:
             # An unchanged file or map entry can give an old or a new name, and so change what a skill consumes.
-            old_inputs, new_inputs = ({(path, None) for path in side["skills"][key]["behavior_inputs"]}
-                                      | {(case["source"], case["pointer"])
+            # An entry without a valid review counts in the declared cases, but not in the owned ones.
+            old_inputs, new_inputs = ({(path, None, None) for path in side["skills"][key]["behavior_inputs"]}
+                                      | {(case["source"], case["pointer"], "declared")
                                          for case in side["skills"][key]["case_selection_projection"]}
+                                      | {(record["source"]["path"], record["pointer"], "owned")
+                                         for record in side["skills"][key]["records"] if _ordinary_record(record)}
                                       for side in (base, candidate))
             for side, inputs in (("base", old_inputs - new_inputs), ("candidate", new_inputs - old_inputs)):
-                for path in sorted({path for path, _ in inputs}.difference(changed)):
+                for path in sorted({path for path, *_ in inputs}.difference(changed)):
                     causes.setdefault(key, []).append({"path": path, "side": side,
                                                        "kind": "input-consumption-change"})
         old = base["skills"].get(key, {}).get("mapping_projection", [])
