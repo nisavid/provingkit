@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -132,6 +133,44 @@ class RemoteRefDeletionTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tempdir.cleanup()
         self.profile.stop()
+
+    def test_deletion_planner_and_executor_name_the_hook_they_do_not_run(
+        self,
+    ) -> None:
+        marker = self.root / "pre-push-ran"
+        hook = self.repo / ".git/hooks/pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+        hook.chmod(0o700)
+        notice = (
+            "notice: Git hooks switched off in this repository for this run "
+            "and not run in it: pre-push (hook file)"
+        )
+
+        for label, run in (
+            (
+                "planner",
+                lambda: plan_remote_ref_deletion(
+                    self.repo, deletion_request(self.target)
+                ),
+            ),
+            ("executor", lambda: execute(self.repo, self.plan)),
+        ):
+            with self.subTest(tool=label):
+                stderr = io.StringIO()
+                with mock.patch.object(sys, "stderr", stderr):
+                    result = run()
+                self.assertIn(result["status"], {"ready", "verified"}, result)
+                self.assertEqual(
+                    [
+                        line
+                        for line in stderr.getvalue().splitlines()
+                        if line.startswith("notice: ")
+                    ],
+                    [notice],
+                )
+        self.assertFalse(marker.exists())
+        self.assertFalse(ref_exists(self.remote, "refs/heads/topic"))
 
     def test_deletes_exact_leased_ref_and_verifies_absence(self) -> None:
         result = execute(self.repo, self.plan)

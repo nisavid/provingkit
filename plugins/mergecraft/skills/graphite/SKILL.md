@@ -69,7 +69,42 @@ restack or unchanged resubmission does not reacquire relations or settings.
    `scripts/submit_draft_stack.py plan`. Review its content-addressed private
    plan. Git operations use the host-compatible configuration profile by
    default, keeping the host's global/system config, credential providers, and
-   normal command path available. Set
+   normal command path available. Both profiles point `core.hooksPath` at an
+   empty directory and switch Git hooks off per event
+   (`hook.<event>.enabled=false`) for every Git and Graphite command the tool
+   runs. The empty directory keeps hook files out, and the switch keeps out a
+   hook defined in Git configuration, so a repository that depends on a
+   `pre-push` hook, such as a hook manager, does not get it from this tool. In
+   a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
+   large files, and this tool does not run it. Publish such a repository with
+   an ordinary `git push` instead of this tool; if this tool has already pushed
+   the branch, use `git lfs push --all <remote> <branch>`. An ordinary push runs
+   the repository's hooks.
+   The tool stops when Git does not report the empty directory among the
+   configuration it read for a command. The default profile loads
+   global/system config, and a hook defined there has only the switch to keep
+   it out: the tool first tries the switch for that hook's events in a scratch
+   repository that loads no global/system config, and stops when the installed
+   Git is not shown to honor it, or when such a hook has no event, names an
+   event the tool does not switch off, or is named like an event.
+   These settings reach the commands the tool starts in this repository. They
+   do not reach the repository that receives a push, which runs its own Git
+   process: a hosting service runs its server-side hooks as it does for any
+   push, and a remote at a local path runs its own hooks in both profiles. In
+   the default profile it also runs hooks defined in global/system config, and
+   a hooks directory named there takes the place of its own.
+   `plan` and `execute` print one `notice:` line on standard error that names
+   each hook left out in this repository, and print none for a repository the
+   tool refuses for its Git configuration. The line names every executable
+   hook file in the hooks directory Git would use, and every hook defined in
+   Git configuration, for any event the tool switches off, whether or not the
+   run reaches that event. The notice is
+   built from file names, file modes, configuration key names, and the event
+   and enabled values of configured hooks. It never runs a hook and never reads
+   or prints a hook file or a hook command. Relay the notice to the user. The
+   hardened profile does not load global/system config, so it does not list a
+   hook defined only there. `repair` runs no Git or Graphite command and prints
+   no notice. Set
    `MERGECRAFT_GIT_CONFIG_PROFILE=hardened` for the explicit closed profile;
    it masks global/system config, uses a fixed trusted command path, disables
    implicit commit/tag/push signing, and rejects executable local/worktree

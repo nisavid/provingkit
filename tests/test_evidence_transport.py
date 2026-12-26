@@ -449,6 +449,168 @@ class EvidenceTransportTests(unittest.TestCase):
             ),
         )
 
+    def test_candidate_git_config_classifier_closes_unsafe_classes(self) -> None:
+        cases = {
+            "core.alternateRefsCommand": "core.alternateRefsCommand",
+            "core.askPass": "core.askPass",
+            "core.gitProxy": "core.gitProxy",
+            "core.sshCommand": "core.sshCommand",
+            "include.path": "include*.path",
+            "include..path": "include*.path",
+            "includeIf.onbranch:topic.path": "include*.path",
+            "includeIf..path": "include*.path",
+            "protocol..allow": "protocol.*.allow",
+            "protocol.custom.allow": "protocol.*.allow",
+            "protocol.a.b.allow": "protocol.*.allow",
+            "filter.attack.clean": "filter.*.(clean|smudge|process)",
+            "filter.attack.smudge": "filter.*.(clean|smudge|process)",
+            "filter.attack.process": "filter.*.(clean|smudge|process)",
+            "filter..clean": "filter.*.(clean|smudge|process)",
+            "filter..smudge": "filter.*.(clean|smudge|process)",
+            "filter..process": "filter.*.(clean|smudge|process)",
+            "hook.attack.command": "hook.*.command",
+            "hook..command": "hook.*.command",
+            "hook.a\rb.command": "hook.*.command",
+            "hook.a\nb.command": "hook.*.command",
+            "gpg.program": "gpg.program",
+            "gpg.openpgp.program": "gpg.*.program",
+            "gpg..program": "gpg.*.program",
+            "gpg.ssh.defaultKeyCommand": "gpg.ssh.defaultKeyCommand",
+            "credential..helper": "credential.*.helper",
+            "credential.example.com.helper": "credential.*.helper",
+            "diff.external": "diff.external",
+            "diff.attack.command": "diff.*.(command|textconv)",
+            "diff.attack.textconv": "diff.*.(command|textconv)",
+            "diff..command": "diff.*.(command|textconv)",
+            "diff..textconv": "diff.*.(command|textconv)",
+            "difftool.attack.cmd": "difftool.*.cmd",
+            "difftool..cmd": "difftool.*.cmd",
+            "merge.attack.driver": "merge.*.driver",
+            "merge..driver": "merge.*.driver",
+            "mergetool.attack.cmd": "mergetool.*.cmd",
+            "mergetool..cmd": "mergetool.*.cmd",
+            "remote.origin.vcs": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote.origin.uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote.origin.receivepack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..vcs": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..receivepack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote.a\rb.uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
+            "url.ext::.insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url.ext::.pushInsteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url..insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url..pushInsteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url.https://example.invalid/\r.insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "submodule.attack.update": "submodule.*.update",
+            "submodule..update": "submodule.*.update",
+        }
+        for key, expected in cases.items():
+            with self.subTest(key=key):
+                self.assertEqual(
+                    SUPPORT._unsafe_candidate_git_config_class(key), expected
+                )
+        for allowed in (
+            "credential.helper",
+            "protocol.allow",
+            "protocol.https.allow",
+            "remote.origin.url",
+            "remote.origin.fetch",
+            "branch.main.merge",
+            "branch.main.remote",
+            "hook.x.event",
+            "hook..event",
+            "filter.lfs.required",
+            "diff.algorithm",
+            "merge.conflictstyle",
+            "submodule.recurse",
+            "submodule.x.url",
+            "url.x.other",
+            "user.name",
+            "core.bare",
+            "credential.usehttppath",
+            "protocol.version",
+            "gpg.format",
+        ):
+            with self.subTest(allowed=allowed):
+                self.assertIsNone(SUPPORT._unsafe_candidate_git_config_class(allowed))
+
+    def test_candidate_git_blocks_configured_filters_and_disables_hook_events(
+        self,
+    ) -> None:
+        config_pairs = dict(SUPPORT._CANDIDATE_GIT_CONFIG)
+        env = SUPPORT._candidate_git_environment()
+        env_pairs = {
+            env[f"GIT_CONFIG_KEY_{index}"]: env[f"GIT_CONFIG_VALUE_{index}"]
+            for index in range(int(env["GIT_CONFIG_COUNT"]))
+        }
+        for event in SUPPORT._DISABLED_HOOK_EVENTS:
+            self.assertEqual(config_pairs.get(f"hook.{event}.enabled"), "false")
+            self.assertEqual(env_pairs.get(f"hook.{event}.enabled"), "false")
+
+        candidate = self.root / "candidate-filters"
+        candidate.mkdir(mode=0o700)
+        subprocess.run(["/usr/bin/git", "init", "-q", str(candidate)], check=True)
+        (candidate / "file.txt").write_text("content\n", encoding="utf-8")
+        subprocess.run(["/usr/bin/git", "-C", str(candidate), "add", "."], check=True)
+        subprocess.run(
+            [
+                "/usr/bin/git",
+                "-C",
+                str(candidate),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
+            ],
+            check=True,
+        )
+        base_config = (candidate / ".git/config").read_text(encoding="utf-8")
+        for snippet in (
+            '[filter ""]\n\tsmudge = "cat"\n',
+            '[hook ""]\n\tevent = post-index-change\n\tcommand = "true"\n',
+        ):
+            with self.subTest(snippet=snippet):
+                (candidate / ".git/config").write_text(
+                    base_config + snippet, encoding="utf-8"
+                )
+                with self.assertRaisesRegex(
+                    SupportError, "unsafe candidate Git configuration"
+                ):
+                    SUPPORT.run_candidate_git(
+                        candidate,
+                        ["ls-files"],
+                        error_factory=SupportError,
+                        operation="enumerate fixture",
+                        runtime_policy="host-compatible",
+                    )
+
+        marker = self.root / "candidate-hook-ran"
+        (candidate / ".git/config").write_text(
+            base_config
+            + '[hook "probe"]\n'
+            + "\tevent = reference-transaction\n"
+            + f'\tcommand = "touch {marker}"\n'
+            + "\tenabled = true\n"
+            + '[hook "reference-transaction"]\n'
+            + "\tenabled = true\n",
+            encoding="utf-8",
+        )
+        runtime = SUPPORT._bind_candidate_git_runtime(
+            candidate, error_factory=SupportError, runtime_policy="host-compatible"
+        )
+        SUPPORT._run_candidate_git_raw(
+            candidate,
+            ["update-ref", "refs/heads/probe", "HEAD"],
+            error_factory=SupportError,
+            operation="update probe ref",
+            runtime=runtime,
+        )
+        self.assertFalse(marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

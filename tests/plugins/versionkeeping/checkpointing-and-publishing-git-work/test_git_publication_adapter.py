@@ -1,12 +1,15 @@
 import hashlib
+import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -47,6 +50,33 @@ def git(repo, *args, env=None):
     ).stdout.strip()
 
 
+def git_ignoring_command_config(key_pattern):
+    """Stand in for a Git that does not read some command configuration.
+
+    Returns a `subprocess.run` replacement that drops the matching keys from
+    the `GIT_CONFIG_COUNT` environment of every child before starting it.
+    """
+    real_run = subprocess.run
+
+    def run(arguments, *args, **kwargs):
+        env = kwargs.get("env")
+        if env is not None and "GIT_CONFIG_COUNT" in env:
+            env = dict(env)
+            pairs = [
+                (env.pop(f"GIT_CONFIG_KEY_{index}"), env.pop(f"GIT_CONFIG_VALUE_{index}"))
+                for index in range(int(env["GIT_CONFIG_COUNT"]))
+            ]
+            pairs = [pair for pair in pairs if not re.fullmatch(key_pattern, pair[0])]
+            env["GIT_CONFIG_COUNT"] = str(len(pairs))
+            for index, (key, value) in enumerate(pairs):
+                env[f"GIT_CONFIG_KEY_{index}"] = key
+                env[f"GIT_CONFIG_VALUE_{index}"] = value
+            kwargs["env"] = env
+        return real_run(arguments, *args, **kwargs)
+
+    return run
+
+
 def commit(repo, name):
     (Path(repo) / name).write_text(name, encoding="utf-8")
     git(repo, "add", "--", name)
@@ -81,28 +111,55 @@ class RequestTests(unittest.TestCase):
             "core.hooksPath": "core.hooksPath",
             "core.sshCommand": "core.sshCommand",
             "include.path": "include*.path",
+            "include..path": "include*.path",
             "includeIf.onbranch:topic.path": "include*.path",
+            "includeIf..path": "include*.path",
+            "protocol.allow": "protocol.*.allow",
+            "protocol..allow": "protocol.*.allow",
             "protocol.ext.allow": "protocol.*.allow",
+            "protocol.a.b.allow": "protocol.*.allow",
             "filter.attack.clean": "filter.*.(clean|smudge|process)",
             "filter.attack.smudge": "filter.*.(clean|smudge|process)",
             "filter.attack.process": "filter.*.(clean|smudge|process)",
+            "filter..clean": "filter.*.(clean|smudge|process)",
+            "filter..smudge": "filter.*.(clean|smudge|process)",
+            "filter..process": "filter.*.(clean|smudge|process)",
             "hook.attack.command": "hook.*.command",
+            "hook..command": "hook.*.command",
+            "hook.a\rb.command": "hook.*.command",
+            "hook.a\nb.command": "hook.*.command",
             "gpg.program": "gpg.program",
             "gpg.openpgp.program": "gpg.*.program",
+            "gpg..program": "gpg.*.program",
             "gpg.ssh.defaultKeyCommand": "gpg.ssh.defaultKeyCommand",
             "credential.helper": "credential.*.helper",
+            "credential..helper": "credential.*.helper",
             "credential.example.com.helper": "credential.*.helper",
             "diff.external": "diff.external",
             "diff.attack.command": "diff.*.(command|textconv)",
             "diff.attack.textconv": "diff.*.(command|textconv)",
+            "diff..command": "diff.*.(command|textconv)",
+            "diff..textconv": "diff.*.(command|textconv)",
             "difftool.attack.cmd": "difftool.*.cmd",
+            "difftool..cmd": "difftool.*.cmd",
             "merge.attack.driver": "merge.*.driver",
+            "merge..driver": "merge.*.driver",
             "mergetool.attack.cmd": "mergetool.*.cmd",
+            "mergetool..cmd": "mergetool.*.cmd",
             "remote.origin.vcs": "remote.*.(vcs|uploadpack|receivepack)",
             "remote.origin.uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
             "remote.origin.receivepack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..vcs": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..receivepack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote.a\rb.uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
             "url.ext::.insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url.ext::.pushInsteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url..insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url..pushInsteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url.https://example.invalid/\r.insteadOf": "url.*.(insteadOf|pushInsteadOf)",
             "submodule.attack.update": "submodule.*.update",
+            "submodule..update": "submodule.*.update",
         }
         for key, config_class in cases.items():
             with self.subTest(key=key):
@@ -110,7 +167,27 @@ class RequestTests(unittest.TestCase):
                     adapter._unsafe_git_config_class(key),
                     config_class,
                 )
-        self.assertIsNone(adapter._unsafe_git_config_class("remote.origin.url"))
+        for benign in (
+            "remote.origin.url",
+            "remote.origin.fetch",
+            "branch.main.merge",
+            "branch.main.remote",
+            "hook.x.event",
+            "hook..event",
+            "filter.lfs.required",
+            "diff.algorithm",
+            "merge.conflictstyle",
+            "submodule.recurse",
+            "submodule.x.url",
+            "url.x.other",
+            "user.name",
+            "core.bare",
+            "credential.usehttppath",
+            "protocol.version",
+            "gpg.format",
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(adapter._unsafe_git_config_class(benign))
 
     def test_https_credential_configuration_classes_are_closed(self):
         cases = {
@@ -143,12 +220,50 @@ class RequestTests(unittest.TestCase):
                 )
                 self.assertIsNone(adapter._unsafe_git_config_class(key))
 
-        for key in ("credential.username", "credential.example.com.username"):
+        for key in (
+            "credential.username",
+            "credential.example.com.username",
+            "credential.https://a\rb.username",
+            "credential.https://a\nb.username",
+        ):
             with self.subTest(key=key):
                 self.assertEqual(
                     adapter._unsafe_https_git_config_class(key),
                     "credential.*",
                 )
+
+    def test_git_repository_environment_disables_all_hook_events(self):
+        fake_runtime = adapter._TrustedGitRuntime(
+            git_executable="/usr/bin/git",
+            ssh_executable="/usr/bin/ssh",
+            askpass="false",
+            shell="/bin/sh",
+            command_path=adapter.TRUSTED_COMMAND_PATH,
+            windows_root=None,
+            host_executables=(),
+        )
+        for profile in ("host-compatible", "hardened"):
+            with self.subTest(profile=profile):
+                with mock.patch.object(
+                    adapter, "_trusted_git_runtime", return_value=fake_runtime
+                ):
+                    with adapter.GitRepository(
+                        Path("/controlled/repository"), config_profile=profile
+                    ) as repo:
+                        closed = {
+                            repo.env[f"GIT_CONFIG_KEY_{index}"]: repo.env[
+                                f"GIT_CONFIG_VALUE_{index}"
+                            ]
+                            for index in range(int(repo.env["GIT_CONFIG_COUNT"]))
+                        }
+                for event in adapter.DISABLED_HOOK_EVENTS:
+                    self.assertEqual(closed.get(f"hook.{event}.enabled"), "false")
+                if profile == "host-compatible":
+                    self.assertNotIn("credential.helper", closed)
+                    self.assertNotIn("protocol.allow", closed)
+                else:
+                    self.assertEqual(closed.get("credential.helper"), "")
+                    self.assertEqual(closed.get("protocol.allow"), "never")
 
     def test_transport_protocol_allowlist_preserves_https_and_ssh(self):
         for endpoint in (
@@ -1460,6 +1575,469 @@ class RepositoryPlanningTests(unittest.TestCase):
         self.assertEqual(result["push"]["refspec"], f"{source}:refs/heads/topic")
         self.assertNotIn("argv", result["push"])
         self.assertNotIn("publish", json.dumps(result["push"]))
+
+    def test_configured_hooks_block_and_event_switches_disable_hooks(self):
+        for hook_name in ("probe", ""):
+            with self.subTest(hook_name=hook_name):
+                with tempfile.TemporaryDirectory() as scratch:
+                    repo_path = Path(scratch) / "repo"
+                    git(Path(scratch), "init", "-b", "topic", str(repo_path))
+                    commit(repo_path, "base")
+                    marker = Path(scratch) / "hook-ran"
+                    with (repo_path / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(
+                            f'[hook "{hook_name}"]\n'
+                            "\tevent = reference-transaction\n"
+                            f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                        )
+                    with adapter.GitRepository(
+                        repo_path, config_profile="host-compatible"
+                    ) as repo:
+                        with self.assertRaises(adapter.PolicyGate) as raised:
+                            repo.run(["update-ref", "refs/heads/probe", "HEAD"])
+                        self.assertEqual(
+                            raised.exception.code, "UNSAFE_GIT_CONFIGURATION"
+                        )
+                    self.assertFalse(marker.exists())
+
+        for label, raw_snippet in (
+            ("hook-cr", b'[hook "a\rb"]\n\tevent = reference-transaction\n\tcommand = "true"\n'),
+            ("url-cr", b'[url "https://example.invalid/\r"]\n\tpushInsteadOf = https://github.com/\n'),
+            ("remote-cr", b'[remote "a\rb"]\n\tuploadpack = /bin/true\n'),
+            ("credential-cr", b'[credential "https://a\rb"]\n\thelper = /bin/true\n'),
+        ):
+            with self.subTest(label=label):
+                with tempfile.TemporaryDirectory() as scratch:
+                    repo_path = Path(scratch) / "repo"
+                    git(Path(scratch), "init", "-b", "topic", str(repo_path))
+                    commit(repo_path, "base")
+                    with (repo_path / ".git/config").open("ab") as handle:
+                        handle.write(raw_snippet)
+                    with adapter.GitRepository(
+                        repo_path, config_profile="host-compatible"
+                    ) as repo:
+                        with self.assertRaises(adapter.PolicyGate) as raised:
+                            repo._establish_inert_policy()
+                        self.assertEqual(
+                            raised.exception.code, "UNSAFE_GIT_CONFIGURATION"
+                        )
+
+        with tempfile.TemporaryDirectory() as scratch:
+            repo_path = Path(scratch) / "repo"
+            git(Path(scratch), "init", "-b", "topic", str(repo_path))
+            commit(repo_path, "base")
+            marker = Path(scratch) / "late-hook-ran"
+            with adapter.GitRepository(
+                repo_path, config_profile="host-compatible"
+            ) as repo:
+                repo._establish_inert_policy()
+                with (repo_path / ".git/config").open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        '[hook "probe"]\n'
+                        "\tevent = reference-transaction\n"
+                        f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                        "\tenabled = true\n"
+                        '[hook "reference-transaction"]\n'
+                        "\tenabled = true\n"
+                    )
+                with self.assertRaises(adapter.PolicyGate) as raised:
+                    repo.run(["update-ref", "refs/heads/probe", "HEAD"])
+                self.assertEqual(raised.exception.code, "UNSAFE_GIT_CONFIGURATION")
+                # Without the recheck, the event switches alone keep the hook
+                # from running.
+                repo._run_raw(["update-ref", "refs/heads/probe", "HEAD"])
+            self.assertFalse(marker.exists())
+
+    def test_filter_written_after_first_check_blocks_next_command(self):
+        for profile in ("host-compatible", "hardened"):
+            with self.subTest(profile=profile):
+                with tempfile.TemporaryDirectory() as scratch:
+                    repo_path = Path(scratch) / "repo"
+                    git(Path(scratch), "init", "-b", "topic", str(repo_path))
+                    commit(repo_path, "base")
+                    (repo_path / ".gitattributes").write_text(
+                        "* filter=probe\n", encoding="utf-8"
+                    )
+                    git(repo_path, "add", "--", ".gitattributes")
+                    git(repo_path, "commit", "-m", "attributes")
+                    marker = Path(scratch) / "filter-ran"
+                    with adapter.GitRepository(
+                        repo_path, config_profile=profile
+                    ) as repo:
+                        repo.run(["status", "--porcelain"])
+                        with (repo_path / ".git/config").open(
+                            "a", encoding="utf-8"
+                        ) as handle:
+                            handle.write(
+                                '[filter "probe"]\n'
+                                f'\tclean = "touch {shlex.quote(str(marker))}; cat"\n'
+                            )
+                        (repo_path / "base").write_text("changed", encoding="utf-8")
+                        with self.assertRaises(adapter.PolicyGate) as raised:
+                            repo.run(["status", "--porcelain"])
+                        self.assertEqual(
+                            raised.exception.code, "UNSAFE_GIT_CONFIGURATION"
+                        )
+                    self.assertFalse(marker.exists())
+
+    def _install_hooks_for_notice(self, repo_path: Path) -> tuple[Path, Path, str]:
+        """Hook files in the repository and a hook in a user configuration."""
+        marker = self.root / "hook-ran"
+        secret = "hook-text-83d1f0"
+        text = f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n"
+        hooks = repo_path / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        for name, mode in (
+            ("pre-push", 0o700),
+            ("reference-transaction", 0o700),
+            # Git does not run a hook file that is not executable or a sample.
+            ("post-commit", 0o600),
+            ("pre-commit.sample", 0o700),
+        ):
+            (hooks / name).write_text(text, encoding="utf-8")
+            (hooks / name).chmod(mode)
+        home = self.root / "notice-home"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text(
+            '[hook "large files"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            '[hook "switched-off-by-user"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            "\tenabled = false\n",
+            encoding="utf-8",
+        )
+        return home, marker, secret
+
+    def _notice_environment(self, home: Path, profile: str):
+        return mock.patch.dict(
+            os.environ,
+            {
+                adapter.GIT_CONFIG_PROFILE_ENV: profile,
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home / "xdg"),
+            },
+        )
+
+    @staticmethod
+    def _notices(stderr: str) -> list[str]:
+        return [line for line in stderr.splitlines() if line.startswith("notice: ")]
+
+    def test_planner_names_skipped_hooks_on_standard_error_only(self):
+        source = commit(self.repo, "change")
+        without_hooks = self.plan(raw_request(self.start, source))
+        home, marker, secret = self._install_hooks_for_notice(self.repo)
+        expected = {
+            "host-compatible": (
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: "
+                'pre-push (configured hook "large files", global configuration); '
+                "pre-push (hook file); reference-transaction (hook file)"
+            ),
+            # The hardened profile does not load user-level configuration, so
+            # a hook defined only there is not seen and not listed.
+            "hardened": (
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: "
+                "pre-push (hook file); reference-transaction (hook file)"
+            ),
+        }
+        for profile, notice in expected.items():
+            with self.subTest(profile=profile):
+                stderr = io.StringIO()
+                with self._notice_environment(home, profile), redirect_stderr(stderr):
+                    result = self.plan(raw_request(self.start, source))
+                self.assertEqual(result["status"], "ready", result)
+                self.assertEqual(self._notices(stderr.getvalue()), [notice])
+                # The plan document itself does not change with the hooks.
+                self.assertEqual(set(result), set(without_hooks))
+                self.assertNotIn(secret, stderr.getvalue() + json.dumps(result))
+        self.assertFalse(marker.exists())
+
+    def test_notice_is_printed_once_and_only_when_a_hook_is_skipped(self):
+        hooks = self.repo / ".git/hooks"
+        if hooks.is_dir():
+            shutil.rmtree(hooks)
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            with adapter.GitRepository(self.repo) as repo:
+                repo.run(["status", "--porcelain"])
+        # No hook is installed yet, so there is nothing to give notice of.
+        self.assertEqual(self._notices(stderr.getvalue()), [])
+
+        home, marker, _secret = self._install_hooks_for_notice(self.repo)
+        # A hook file that cannot be read is still named: it is never opened.
+        (hooks / "pre-push").chmod(0o100)
+        stderr = io.StringIO()
+        with self._notice_environment(home, "hardened"), redirect_stderr(stderr):
+            with adapter.GitRepository(self.repo) as repo:
+                repo.run(["status", "--porcelain"])
+                repo.run(["status", "--porcelain"])
+        self.assertEqual(
+            self._notices(stderr.getvalue()),
+            [
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: "
+                "pre-push (hook file); reference-transaction (hook file)"
+            ],
+        )
+
+        # The tool refuses a repository that configures a filter; it runs no
+        # further Git command there, so there is nothing to give notice of.
+        with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write('[filter "probe"]\n\tsmudge = cat\n')
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            with adapter.GitRepository(self.repo) as repo:
+                with self.assertRaises(adapter.PolicyGate):
+                    repo.run(["status", "--porcelain"])
+        self.assertEqual(self._notices(stderr.getvalue()), [])
+        self.assertFalse(marker.exists())
+
+    def test_notice_follows_a_user_level_hooks_directory(self):
+        home, marker, _secret = self._install_hooks_for_notice(self.repo)
+        shared = home / "shared-hooks"
+        shared.mkdir(mode=0o700)
+        (shared / "pre-rebase").write_text("#!/bin/sh\n", encoding="utf-8")
+        (shared / "pre-rebase").chmod(0o700)
+        with (home / ".gitconfig").open("a", encoding="utf-8") as handle:
+            handle.write(f"[core]\n\thooksPath = {shared}\n")
+        with self._notice_environment(home, "host-compatible"):
+            with adapter.GitRepository(self.repo) as repo:
+                notice = repo.skipped_hooks_notice()
+        # Git would use the configured directory, not the repository's own.
+        self.assertEqual(
+            notice,
+            "notice: Git hooks switched off in this repository for this run "
+            "and not run in it: "
+            "pre-rebase (hook file); "
+            'pre-push (configured hook "large files", global configuration)',
+        )
+        self.assertFalse(marker.exists())
+
+    def test_notice_reports_when_hooks_cannot_be_listed(self):
+        with adapter.GitRepository(self.repo) as repo:
+            with mock.patch.object(
+                repo,
+                "_repository_skipped_hook_names",
+                side_effect=adapter.PolicyGate("GIT_COMMAND_TIMEOUT"),
+            ):
+                notice = repo.skipped_hooks_notice()
+        self.assertEqual(
+            notice,
+            "notice: Git hooks are switched off in this repository for "
+            "this run; the hooks that did not run in it could not be listed",
+        )
+
+    def _command_config(self, repo) -> dict[str, str]:
+        return {
+            repo.env[f"GIT_CONFIG_KEY_{index}"]: repo.env[f"GIT_CONFIG_VALUE_{index}"]
+            for index in range(int(repo.env["GIT_CONFIG_COUNT"]))
+        }
+
+    def _user_hook_home(self, lines: str) -> tuple[Path, Path]:
+        """A user configuration that defines one hook; `{touch}` runs it."""
+        marker = self.root / "user-hook-ran"
+        home = self.root / "user-hook-home"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text(
+            lines.format(touch=f"touch {shlex.quote(str(marker))}"),
+            encoding="utf-8",
+        )
+        return home, marker
+
+    def test_both_profiles_point_every_command_at_an_empty_hooks_directory(self):
+        for profile in ("host-compatible", "hardened"):
+            with self.subTest(profile=profile):
+                with adapter.GitRepository(self.repo, config_profile=profile) as repo:
+                    config = self._command_config(repo)
+                    self.assertEqual(config["core.hooksPath"], str(repo.hooks_path))
+                    self.assertEqual(list(repo.hooks_path.iterdir()), [])
+                    for event in adapter.DISABLED_HOOK_EVENTS:
+                        self.assertEqual(config[f"hook.{event}.enabled"], "false")
+                    # The default profile adds nothing else from the closed set.
+                    self.assertEqual(
+                        "credential.helper" in config, profile == "hardened"
+                    )
+
+    def test_hook_file_stays_out_when_git_ignores_the_event_switch(self):
+        marker = self.root / "hook-file-ran"
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "reference-transaction").write_text(
+            f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+        )
+        (hooks / "reference-transaction").chmod(0o700)
+        empty_home = self.root / "empty-home"
+        empty_home.mkdir(mode=0o700)
+        for profile in ("host-compatible", "hardened"):
+            with self.subTest(profile=profile):
+                marker.unlink(missing_ok=True)
+                stderr = io.StringIO()
+                with (
+                    self._notice_environment(empty_home, profile),
+                    mock.patch.object(
+                        subprocess,
+                        "run",
+                        git_ignoring_command_config(r"hook\..*\.enabled"),
+                    ),
+                    redirect_stderr(stderr),
+                ):
+                    with adapter.GitRepository(self.repo) as repo:
+                        repo.run(["update-ref", "refs/heads/probe", self.start])
+                        repo.run(["update-ref", "-d", "refs/heads/probe"])
+                # The notice says the hook did not run, and it did not.
+                self.assertEqual(
+                    self._notices(stderr.getvalue()),
+                    [
+                        "notice: Git hooks switched off in this repository for "
+                        "this run and not run in it: "
+                        "reference-transaction (hook file)"
+                    ],
+                )
+                self.assertFalse(marker.exists())
+        # Control: an ordinary Git command runs the same hook file.
+        git(self.repo, "update-ref", "refs/heads/probe", self.start)
+        self.assertTrue(marker.exists())
+
+    def test_run_is_refused_when_git_does_not_apply_command_configuration(self):
+        marker = self.root / "hook-file-ran"
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "reference-transaction").write_text(
+            f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+        )
+        (hooks / "reference-transaction").chmod(0o700)
+        for profile in ("host-compatible", "hardened"):
+            with self.subTest(profile=profile):
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(
+                        subprocess, "run", git_ignoring_command_config(r".*")
+                    ),
+                    redirect_stderr(stderr),
+                ):
+                    with adapter.GitRepository(
+                        self.repo, config_profile=profile
+                    ) as repo:
+                        with self.assertRaises(adapter.PolicyGate) as raised:
+                            repo.run(["update-ref", "refs/heads/probe", self.start])
+                self.assertEqual(
+                    raised.exception.code, "GIT_COMMAND_CONFIGURATION_NOT_APPLIED"
+                )
+                # A refused run gives no notice and reaches no hook.
+                self.assertEqual(self._notices(stderr.getvalue()), [])
+                self.assertFalse(marker.exists())
+
+    def test_user_level_configured_hook_is_kept_off_and_the_switch_is_tried_once(
+        self,
+    ):
+        home, marker = self._user_hook_home(
+            '[hook "team"]\n\tcommand = "{touch}"\n\tevent = reference-transaction\n'
+        )
+        stderr = io.StringIO()
+        with (
+            self._notice_environment(home, "host-compatible"),
+            redirect_stderr(stderr),
+        ):
+            with adapter.GitRepository(self.repo) as repo:
+                with mock.patch.object(
+                    repo,
+                    "_git_honors_hook_event_switch",
+                    wraps=repo._git_honors_hook_event_switch,
+                ) as probe:
+                    repo.run(["update-ref", "refs/heads/probe", self.start])
+                    repo.run(["update-ref", "-d", "refs/heads/probe"])
+                self.assertEqual(
+                    [call.args for call in probe.call_args_list],
+                    [({("probe", "reference-transaction")},)],
+                )
+        self.assertEqual(
+            self._notices(stderr.getvalue()),
+            [
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: reference-transaction "
+                '(configured hook "team", global configuration)'
+            ],
+        )
+        self.assertFalse(marker.exists())
+        # Control: an ordinary Git command with that configuration runs it.
+        with self._notice_environment(home, "host-compatible"):
+            git(self.repo, "update-ref", "refs/heads/probe", self.start)
+        self.assertTrue(marker.exists())
+
+    def test_user_level_configured_hook_is_refused_when_git_ignores_the_switch(
+        self,
+    ):
+        source = commit(self.repo, "change")
+        home, marker = self._user_hook_home(
+            '[hook "team"]\n\tcommand = "{touch}"\n\tevent = reference-transaction\n'
+        )
+        stderr = io.StringIO()
+        with (
+            self._notice_environment(home, "host-compatible"),
+            mock.patch.object(
+                subprocess, "run", git_ignoring_command_config(r"hook\..*\.enabled")
+            ),
+            redirect_stderr(stderr),
+        ):
+            result = self.plan(raw_request(self.start, source))
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertEqual(
+            result["reasons"],
+            [
+                {
+                    "code": "GIT_HOOK_SWITCH_UNVERIFIED",
+                    "evidence": {"events": ["reference-transaction"]},
+                }
+            ],
+        )
+        # Nothing claims the hook stayed out, and trying the switch did not
+        # reach the user's hook either.
+        self.assertEqual(self._notices(stderr.getvalue()), [])
+        self.assertFalse(marker.exists())
+        self.assertNotIn(str(marker), stderr.getvalue() + json.dumps(result))
+
+    def test_user_level_configured_hook_without_a_switch_is_refused(self):
+        cases = {
+            "an event the tool does not switch off": (
+                '[hook "team"]\n\tcommand = "{touch}"\n\tevent = not-a-listed-event\n'
+            ),
+            "one listed event and one that is not": (
+                '[hook "team"]\n\tcommand = "{touch}"\n'
+                "\tevent = pre-push\n\tevent = not-a-listed-event\n"
+            ),
+            "no event": '[hook "team"]\n\tcommand = "{touch}"\n',
+            "a name that is itself an event": (
+                '[hook "pre-push"]\n\tcommand = "{touch}"\n\tevent = pre-push\n'
+            ),
+        }
+        home, marker = self._user_hook_home("")
+        for label, lines in cases.items():
+            with self.subTest(hook=label):
+                (home / ".gitconfig").write_text(
+                    lines.format(touch=f"touch {shlex.quote(str(marker))}"),
+                    encoding="utf-8",
+                )
+                stderr = io.StringIO()
+                with (
+                    self._notice_environment(home, "host-compatible"),
+                    redirect_stderr(stderr),
+                ):
+                    with adapter.GitRepository(self.repo) as repo:
+                        with mock.patch.object(
+                            repo, "_git_honors_hook_event_switch"
+                        ) as probe:
+                            with self.assertRaises(adapter.PolicyGate) as raised:
+                                repo.run(["status", "--porcelain"])
+                self.assertEqual(raised.exception.code, "UNSAFE_GIT_CONFIGURATION")
+                self.assertEqual(
+                    raised.exception.evidence, {"config_classes": ["hook.*.command"]}
+                )
+                probe.assert_not_called()
+                self.assertEqual(self._notices(stderr.getvalue()), [])
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

@@ -50,12 +50,40 @@ present destinations and unsafe branch refs. It requires the sibling parent,
 main clone, and worktree root to be current-user-owned and not group- or
 world-writable; creates a missing root with mode `0700`; revalidates the parent,
 clone, root, and target immediately around `git worktree add`; disables ambient
-Git hooks and terminal prompts; disables implicit signing; rejects configured
-hooks, filters, signing programs, helpers, and unsafe includes without exposing
-config values; uses a credential-minimized environment; closes stdin; bounds
-every Git call; and verifies the resulting worktree's exact symbolic branch. Any
-timeout or failure after the mutator starts is `unknown`, even when no target
-directory remains; raw Git stderr is not returned.
+Git hooks and terminal prompts; disables implicit signing; switches configured
+hooks off per event (`hook.<event>.enabled=false`) on every Git command it runs
+so it never runs a configured hook, blocking on a configured hook when the
+installed Git is not shown to honor the switch or when a hook targets an event
+the creator does not switch off; follows plain repository `include.path` entries
+whose targets are readable regular files passing its ownership, permission,
+symlink, cycle, and nesting-depth rules and judges every key they bring in,
+while refusing conditional includes (`includeIf`), per-worktree includes, and
+unresolved or unsafe include targets; rejects filters, signing programs,
+helpers, `core.hooksPath`, and other executable configuration without exposing
+config values or include targets; uses a credential-minimized environment;
+closes stdin; bounds every Git call; and verifies the resulting worktree's exact
+symbolic branch. Any timeout or failure after the mutator starts is `unknown`,
+even when no target directory remains; raw Git stderr is not returned.
+When a hook is installed for an event the creator switches off, the creator
+prints one `notice:` line on standard error that names each hook left out:
+every executable hook file in the main clone's hooks directory, and every hook
+defined in the main clone's Git configuration, whether or not
+`git worktree add` reaches that event. The notice is built from file names,
+file modes, configuration key names, and the event and enabled values of
+configured hooks. It never runs a
+hook, never opens a hook file, and never prints a hook file or a hook command,
+and the JSON result on standard output does not change. Relay the notice to
+the user. The creator does not load
+user-level or system-level Git configuration, so it does not list a hook
+defined only there.
+The creator checks the main clone's Git configuration when it starts, again
+immediately before `git worktree add`, and again before the commands that
+verify the new worktree. Configuration that fails a check before
+`git worktree add` is `blocked`; configuration that fails the check after it is
+`unknown`. These checks assume nothing else writes the main clone's Git
+configuration while the creator runs: a filter or include written after a check
+can still execute in the Git commands that follow it, and is reported only if a
+later check still finds it.
 Do not reconstruct a receipt, run the Git command separately, or override a
 blocked or `unknown` result by hand.
 

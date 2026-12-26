@@ -8,12 +8,18 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+
+try:
+    import pwd
+except ImportError:
+    pwd = None
 
 
 # Load this skill's installed projection, independent of cwd and sibling plugins.
@@ -38,9 +44,48 @@ recheck_host_executable = _host_trust.recheck_host_executable
 CONTROL = re.compile(r"[\x00-\x20\x7f]")
 FORBIDDEN_REF_TOKENS = ("..", "@{", "\\", "~", "^", ":", "?", "*", "[")
 GIT_TIMEOUT_SECONDS = 120
+MAX_INCLUDE_DEPTH = 10
+MAX_INCLUDE_EXPANSIONS = 256
 OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 TRUSTED_GIT_EXECUTABLE = Path("/usr/bin/git")
 TRUSTED_COMMAND_PATH = "/usr/bin:/bin"
+DISABLED_HOOK_EVENTS = (
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-push",
+    "pre-receive",
+    "update",
+    "proc-receive",
+    "post-receive",
+    "post-update",
+    "reference-transaction",
+    "receive-report",
+    "push-to-checkout",
+    "pre-auto-gc",
+    "post-rewrite",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+    "p4-changelist",
+    "p4-prepare-changelist",
+    "p4-post-changelist",
+    "p4-pre-submit",
+    "post-index-change",
+)
+DISABLED_HOOK_EVENT_SET = frozenset(DISABLED_HOOK_EVENTS)
+WORKTREE_TRIGGER_HOOK_EVENTS = (
+    "post-checkout",
+    "post-index-change",
+    "reference-transaction",
+)
 GIT_ENV_ALLOWLIST = {
     "COMSPEC",
     "HOME",
@@ -73,29 +118,31 @@ def unsafe_git_config_class(key: str) -> str | None:
         return exact[normalized]
     if normalized.startswith("include.") or normalized.startswith("includeif."):
         return "include*.path"
-    if re.fullmatch(r"protocol(?:\.[^.]+)?\.allow", normalized):
+    if re.fullmatch(r"protocol(?:\..*)?\.allow", normalized, re.DOTALL):
         return "protocol.*.allow"
-    if re.fullmatch(r"filter\..+\.(?:clean|smudge|process)", normalized):
+    if re.fullmatch(r"filter\..*\.(?:clean|smudge|process)", normalized, re.DOTALL):
         return "filter.*.(clean|smudge|process)"
-    if re.fullmatch(r"hook\..+\.command", normalized):
+    if re.fullmatch(r"hook\..*\.command", normalized, re.DOTALL):
         return "hook.*.command"
-    if re.fullmatch(r"gpg\..+\.program", normalized):
+    if re.fullmatch(r"gpg\..*\.program", normalized, re.DOTALL):
         return "gpg.*.program"
-    if re.fullmatch(r"credential(?:\..+)?\.helper", normalized):
+    if re.fullmatch(r"credential(?:\..*)?\.helper", normalized, re.DOTALL):
         return "credential.*.helper"
-    if re.fullmatch(r"diff\..+\.(?:command|textconv)", normalized):
+    if re.fullmatch(r"diff\..*\.(?:command|textconv)", normalized, re.DOTALL):
         return "diff.*.(command|textconv)"
-    if re.fullmatch(r"difftool\..+\.cmd", normalized):
+    if re.fullmatch(r"difftool\..*\.cmd", normalized, re.DOTALL):
         return "difftool.*.cmd"
-    if re.fullmatch(r"merge\..+\.driver", normalized):
+    if re.fullmatch(r"merge\..*\.driver", normalized, re.DOTALL):
         return "merge.*.driver"
-    if re.fullmatch(r"mergetool\..+\.cmd", normalized):
+    if re.fullmatch(r"mergetool\..*\.cmd", normalized, re.DOTALL):
         return "mergetool.*.cmd"
-    if re.fullmatch(r"remote\..+\.(?:vcs|uploadpack|receivepack)", normalized):
+    if re.fullmatch(
+        r"remote\..*\.(?:vcs|uploadpack|receivepack)", normalized, re.DOTALL
+    ):
         return "remote.*.(vcs|uploadpack|receivepack)"
-    if re.fullmatch(r"url\..+\.(?:insteadof|pushinsteadof)", normalized):
+    if re.fullmatch(r"url\..*\.(?:insteadof|pushinsteadof)", normalized, re.DOTALL):
         return "url.*.(insteadOf|pushInsteadOf)"
-    if re.fullmatch(r"submodule\..+\.update", normalized):
+    if re.fullmatch(r"submodule\..*\.update", normalized, re.DOTALL):
         return "submodule.*.update"
     return None
 
@@ -241,14 +288,18 @@ def validated_target(main_clone: Path, name: str, branch: str) -> dict:
     }
 
 
-Runner = Callable[..., subprocess.CompletedProcess[str]]
+Runner = Callable[..., subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]]
 
 
-def run_command(arguments: list[str], **options) -> subprocess.CompletedProcess[str]:
+def run_command(
+    arguments: list[str], **options
+) -> subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]:
     return subprocess.run(arguments, **options)
 
 
-def git_environment(hooks_path: Path) -> dict[str, str]:
+def git_environment(
+    hooks_path: Path, *, disable_hooks: bool = True
+) -> dict[str, str]:
     environment = {
         name: value for name, value in os.environ.items() if name in GIT_ENV_ALLOWLIST
     }
@@ -274,7 +325,7 @@ def git_environment(hooks_path: Path) -> dict[str, str]:
             "SSH_ASKPASS_REQUIRE": "never",
         }
     )
-    closed_config = (
+    closed_config: list[tuple[str, str]] = [
         ("core.hooksPath", str(hooks_path)),
         ("core.fsmonitor", "false"),
         ("core.attributesFile", os.devnull),
@@ -289,7 +340,11 @@ def git_environment(hooks_path: Path) -> dict[str, str]:
         ("protocol.ssh.allow", "never"),
         ("gc.auto", "0"),
         ("maintenance.auto", "false"),
-    )
+    ]
+    if disable_hooks:
+        closed_config.extend(
+            (f"hook.{event}.enabled", "false") for event in DISABLED_HOOK_EVENTS
+        )
     environment["GIT_CONFIG_COUNT"] = str(len(closed_config))
     for index, (key, value) in enumerate(closed_config):
         environment[f"GIT_CONFIG_KEY_{index}"] = key
@@ -317,6 +372,7 @@ def invoke_git(
     hooks_path: Path,
     *arguments: str,
     runtime: HostExecutable | None = None,
+    disable_hooks: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     runtime = runtime or _bind_git_runtime(clone)
     try:
@@ -327,8 +383,7 @@ def invoke_git(
         git_arguments(clone, hooks_path, *arguments, runtime=runtime),
         check=False,
         capture_output=True,
-        text=True,
-        env=git_environment(hooks_path),
+        env=git_environment(hooks_path, disable_hooks=disable_hooks),
         stdin=subprocess.DEVNULL,
         timeout=GIT_TIMEOUT_SECONDS,
     )
@@ -336,17 +391,39 @@ def invoke_git(
         recheck_host_executable(runtime)
     except HostTrustError as error:
         raise GitRuntimeChanged("trusted Git executable changed during execution") from error
+    encoding = sys.getfilesystemencoding()
+    stdout = (
+        result.stdout.decode(encoding, errors="surrogateescape")
+        if isinstance(result.stdout, bytes)
+        else result.stdout
+    )
+    stderr = (
+        result.stderr.decode(encoding, errors="surrogateescape")
+        if isinstance(result.stderr, bytes)
+        else result.stderr
+    )
+    if stdout is not result.stdout or stderr is not result.stderr:
+        return subprocess.CompletedProcess(
+            result.args, result.returncode, stdout, stderr
+        )
     return result
 
 
-def git_config_key_inventory(
+def _parse_config_entry(entry: str) -> tuple[str, str | None]:
+    if "\n" in entry:
+        key, value = entry.split("\n", 1)
+        return key, value
+    return entry, None
+
+
+def git_config_inventory(
     runner: Runner,
     clone: Path,
     hooks_path: Path,
     *,
     includes: bool,
     runtime: HostExecutable | None = None,
-) -> list[tuple[str, str, str]]:
+) -> list[tuple[str, str, str, str | None]]:
     try:
         result = invoke_git(
             runner,
@@ -357,7 +434,6 @@ def git_config_key_inventory(
             "--show-origin",
             "--show-scope",
             "--includes" if includes else "--no-includes",
-            "--name-only",
             "--list",
             runtime=runtime,
         )
@@ -371,10 +447,564 @@ def git_config_key_inventory(
         len(fields) % 3 == 0,
         "Git configuration preflight returned malformed metadata",
     )
-    return [
-        (fields[index], fields[index + 1], fields[index + 2])
-        for index in range(0, len(fields), 3)
-    ]
+    entries: list[tuple[str, str, str, str | None]] = []
+    for index in range(0, len(fields), 3):
+        key, value = _parse_config_entry(fields[index + 2])
+        entries.append((fields[index], fields[index + 1], key, value))
+    return entries
+
+
+def _git_config_file_entries(
+    runner: Runner,
+    clone: Path,
+    hooks_path: Path,
+    config_file: Path,
+    *,
+    runtime: HostExecutable | None = None,
+) -> list[tuple[str, str | None]]:
+    try:
+        result = invoke_git(
+            runner,
+            clone,
+            hooks_path,
+            "config",
+            "--file",
+            str(config_file),
+            "--no-includes",
+            "--null",
+            "--list",
+            runtime=runtime,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise InvalidTarget("Git configuration include inspection timed out") from error
+    require(result.returncode == 0, "Git configuration include target is unreadable")
+    fields = result.stdout.split("\0")
+    if fields and fields[-1] == "":
+        fields.pop()
+    return [_parse_config_entry(field) for field in fields]
+
+
+def _origin_file_path(origin: str, clone: Path) -> Path:
+    require(origin.startswith("file:"), "Git configuration origin is unsupported")
+    raw = origin[len("file:") :]
+    require(bool(raw) and "\x00" not in raw, "Git configuration origin is unsupported")
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = clone / candidate
+    return lexical_absolute(candidate)
+
+
+def _split_posix_segments(raw: str) -> tuple[str, ...]:
+    return tuple(segment for segment in raw.split("/") if segment)
+
+
+def _expand_include_path(
+    raw_value: str | None,
+    declaring_file: Path,
+    home: str | None,
+) -> tuple[Path, tuple[str, ...]]:
+    require(
+        raw_value is not None
+        and bool(raw_value)
+        and "\x00" not in raw_value
+        and "\n" not in raw_value
+        and "\r" not in raw_value,
+        "Git configuration include target is missing or unreadable",
+    )
+    assert raw_value is not None
+    require(
+        not raw_value.endswith("/"),
+        "Git configuration include target must be a regular file",
+    )
+    require(
+        not raw_value.startswith("%("),
+        "Git configuration include target cannot be resolved",
+    )
+    if raw_value.startswith("~"):
+        username, _separator, tail = raw_value[1:].partition("/")
+        if username:
+            require(
+                pwd is not None,
+                "Git configuration include target cannot be resolved",
+            )
+            assert pwd is not None
+            try:
+                base = pwd.getpwnam(username).pw_dir
+            except KeyError:
+                raise InvalidTarget(
+                    "Git configuration include target cannot be resolved"
+                ) from None
+        else:
+            require(
+                bool(home),
+                "Git configuration include target cannot be resolved",
+            )
+            assert home is not None
+            base = home
+        require(
+            base.startswith("/"),
+            "Git configuration include target cannot be resolved",
+        )
+        return Path("/"), (*_split_posix_segments(base), *_split_posix_segments(tail))
+    if raw_value.startswith("/"):
+        return Path("/"), _split_posix_segments(raw_value)
+    return (
+        Path(declaring_file.anchor),
+        (
+            *_split_posix_segments(os.fspath(declaring_file.parent)),
+            *_split_posix_segments(raw_value),
+        ),
+    )
+
+
+def _validate_include_target(
+    raw_value: str | None,
+    declaring_file: Path,
+    clone: Path,
+    home: str | None,
+) -> tuple[Path, tuple[int, int]]:
+    current, parts = _expand_include_path(raw_value, declaring_file, home)
+    try:
+        root_meta = current.lstat()
+    except OSError:
+        raise InvalidTarget(
+            "Git configuration include target ancestry is unavailable"
+        ) from None
+    require(
+        not stat.S_ISLNK(root_meta.st_mode) and stat.S_ISDIR(root_meta.st_mode),
+        "Git configuration include target ancestry is unsafe",
+    )
+    current_uid = os.getuid()
+    clone_parent = lexical_absolute(clone.parent)
+
+    def require_safe_ancestor(
+        parent: Path,
+        parent_meta: os.stat_result,
+        child_meta: os.stat_result | None,
+        *,
+        require_owner: bool = False,
+    ) -> None:
+        writable = stat.S_IMODE(parent_meta.st_mode) & 0o022
+        if require_owner or parent.is_relative_to(clone_parent):
+            require(
+                parent_meta.st_uid == current_uid,
+                "Git configuration include target ancestry must be owned by the current user",
+            )
+            require(
+                writable == 0,
+                "Git configuration include target ancestry must not be group- or world-writable",
+            )
+        else:
+            sticky_protected = (
+                child_meta is not None
+                and bool(parent_meta.st_mode & stat.S_ISVTX)
+                and child_meta.st_uid == current_uid
+            )
+            require(
+                writable == 0 or sticky_protected,
+                "Git configuration include target ancestry must not be group- or world-writable",
+            )
+
+    ancestors: list[tuple[Path, os.stat_result]] = [(current, root_meta)]
+    leaf_meta: os.stat_result | None = None
+    for index, part in enumerate(parts):
+        if part == ".":
+            continue
+        if part == "..":
+            require(
+                len(ancestors) > 1,
+                "Git configuration include target ancestry is unsafe",
+            )
+            popped_path, popped_meta = ancestors.pop()
+            require_safe_ancestor(
+                popped_path, popped_meta, None, require_owner=True
+            )
+            current = ancestors[-1][0]
+            continue
+        next_path = current / part
+        try:
+            meta = next_path.lstat()
+        except OSError:
+            raise InvalidTarget(
+                "Git configuration include target is missing or unreadable"
+            ) from None
+        require(
+            not stat.S_ISLNK(meta.st_mode),
+            "Git configuration include target must not be a symlink",
+        )
+        if index < len(parts) - 1:
+            require(
+                stat.S_ISDIR(meta.st_mode),
+                "Git configuration include target is missing or unreadable",
+            )
+            require_safe_ancestor(ancestors[-1][0], ancestors[-1][1], meta)
+            ancestors.append((next_path, meta))
+            current = next_path
+        else:
+            current = next_path
+            leaf_meta = meta
+
+    require(
+        leaf_meta is not None,
+        "Git configuration include target must be a regular file",
+    )
+    assert leaf_meta is not None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        descriptor = os.open(current, flags)
+    except OSError:
+        raise InvalidTarget(
+            "Git configuration include target is missing or unreadable"
+        ) from None
+    try:
+        target_meta = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    require(
+        stat.S_ISREG(target_meta.st_mode),
+        "Git configuration include target must be a regular file",
+    )
+    require(
+        (leaf_meta.st_dev, leaf_meta.st_ino)
+        == (target_meta.st_dev, target_meta.st_ino),
+        "Git configuration include target changed during inspection",
+    )
+    require(
+        target_meta.st_uid == current_uid,
+        "Git configuration include target must be owned by the current user",
+    )
+    require(
+        stat.S_IMODE(target_meta.st_mode) & 0o022 == 0,
+        "Git configuration include target must not be group- or world-writable",
+    )
+    require_safe_ancestor(
+        ancestors[-1][0], ancestors[-1][1], target_meta, require_owner=True
+    )
+
+    return current, (target_meta.st_dev, target_meta.st_ino)
+
+
+def _walk_plain_includes(
+    runner: Runner,
+    clone: Path,
+    hooks_path: Path,
+    base_entries: list[tuple[str, str, str, str | None]],
+    *,
+    runtime: HostExecutable,
+) -> set[Path]:
+    home = os.environ.get("HOME")
+    allowed_origins: set[Path] = set()
+    parsed_cache: dict[tuple[int, int], list[tuple[str, str | None]]] = {}
+    expansions = 0
+
+    def visit(
+        raw_value: str | None,
+        declaring_file: Path,
+        depth: int,
+        active_stack: frozenset[tuple[int, int]],
+    ) -> None:
+        nonlocal expansions
+        require(
+            depth <= MAX_INCLUDE_DEPTH,
+            "Git configuration include nesting exceeds limit",
+        )
+        expansions += 1
+        require(
+            expansions <= MAX_INCLUDE_EXPANSIONS,
+            "Git configuration include expansion exceeds limit",
+        )
+        target_path, target_id = _validate_include_target(
+            raw_value, declaring_file, clone, home
+        )
+        require(
+            target_id not in active_stack,
+            "Git configuration include cycle detected",
+        )
+        allowed_origins.add(target_path)
+        entries = parsed_cache.get(target_id)
+        if entries is None:
+            entries = _git_config_file_entries(
+                runner, clone, hooks_path, target_path, runtime=runtime
+            )
+            parsed_cache[target_id] = entries
+        next_stack = active_stack | {target_id}
+        for key, value in entries:
+            lowered = key.lower()
+            if lowered == "include.path":
+                visit(value, target_path, depth + 1, next_stack)
+            elif unsafe_git_config_class(key) == "include*.path":
+                raise InvalidTarget("unsafe Git configuration: include*.path")
+
+    for scope, origin, key, value in base_entries:
+        if scope == "command":
+            continue
+        origin_path = _origin_file_path(origin, clone)
+        allowed_origins.add(origin_path)
+        lowered = key.lower()
+        if lowered == "include.path":
+            require(
+                scope == "local",
+                "unsafe Git configuration: worktree include.path",
+            )
+            try:
+                origin_meta = origin_path.lstat()
+            except OSError:
+                raise InvalidTarget(
+                    "Git configuration preflight failed"
+                ) from None
+            origin_id = (origin_meta.st_dev, origin_meta.st_ino)
+            visit(value, origin_path, 1, frozenset({origin_id}))
+        elif unsafe_git_config_class(key) == "include*.path":
+            raise InvalidTarget("unsafe Git configuration: include*.path")
+
+    return allowed_origins
+
+
+def _extract_configured_hook_events(
+    inventory: list[tuple[str, str, str, str | None]],
+) -> tuple[set[str], set[str], bool]:
+    hook_command_names: set[str] = set()
+    events_by_hook: dict[str, list[str]] = {}
+    invalid_hooks: set[str] = set()
+
+    for scope, _origin, key, value in inventory:
+        if scope == "command":
+            continue
+        lowered = key.lower()
+        if (
+            lowered.startswith("hook.")
+            and lowered.endswith(".command")
+            and len(key) >= len("hook.") + len(".command")
+        ):
+            hook_name = key[len("hook.") : -len(".command")]
+            hook_command_names.add(hook_name)
+            if value is None:
+                invalid_hooks.add(hook_name)
+        elif (
+            lowered.startswith("hook.")
+            and lowered.endswith(".event")
+            and len(key) >= len("hook.") + len(".event")
+        ):
+            hook_name = key[len("hook.") : -len(".event")]
+            if value is None:
+                invalid_hooks.add(hook_name)
+            elif value == "":
+                events_by_hook[hook_name] = []
+            else:
+                events_by_hook.setdefault(hook_name, []).append(value)
+
+    if not hook_command_names:
+        return set(), set(), True
+
+    all_events: set[str] = set()
+    all_admissible = True
+    for hook_name in hook_command_names:
+        if hook_name in invalid_hooks or hook_name in DISABLED_HOOK_EVENT_SET:
+            all_admissible = False
+            continue
+        events = events_by_hook.get(hook_name, [])
+        if not events or any(event not in DISABLED_HOOK_EVENT_SET for event in events):
+            all_admissible = False
+            continue
+        all_events.update(events)
+    return hook_command_names, all_events, all_admissible
+
+
+def _config_value_is_false(value: str | None) -> bool:
+    # A key without a value is true; Git reads these spellings as false.
+    return value is not None and value.lower() in {"", "false", "no", "off", "0"}
+
+
+def skipped_hook_names(
+    entries: list[tuple[str, str, str | None]],
+    hooks_directory: Path | None,
+) -> list[str]:
+    """Name the hooks that the per-event switches keep from running.
+
+    A hook file is found by its name and mode and is never opened. A hook
+    defined in Git configuration is named without its command. `entries` are
+    `(scope, key, value)` configuration entries in the order Git read them.
+    """
+    scopes: dict[str, str] = {}
+    events: dict[str, list[str]] = {}
+    switched_off: dict[str, bool] = {}
+    for scope, key, value in entries:
+        if scope == "command" or not key.lower().startswith("hook."):
+            continue
+        name, separator, variable = key[len("hook.") :].rpartition(".")
+        variable = variable.lower()
+        if not separator:
+            continue
+        if variable == "command":
+            scopes[name] = scope
+        elif variable == "event" and value is not None:
+            if value == "":
+                events[name] = []
+            else:
+                events.setdefault(name, []).append(value)
+        elif variable == "enabled":
+            switched_off[name] = _config_value_is_false(value)
+    # The user already switched these off; this tool is not what skips them.
+    already_off = {
+        name
+        for name, is_off in switched_off.items()
+        if is_off and name in DISABLED_HOOK_EVENT_SET
+    }
+    names: list[str] = []
+    for event in DISABLED_HOOK_EVENTS:
+        if event in already_off:
+            continue
+        for name, scope in scopes.items():
+            if switched_off.get(name) or event not in events.get(name, ()):
+                continue
+            label = (
+                scope
+                if scope in {"local", "worktree", "global", "system"}
+                else "other"
+            )
+            names.append(
+                f"{event} (configured hook {json.dumps(name)}, {label} configuration)"
+            )
+        if hooks_directory is None:
+            continue
+        candidate = hooks_directory / event
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                names.append(f"{event} (hook file)")
+        except OSError:
+            continue
+    return names
+
+
+def skipped_hooks_notice(names: list[str] | None) -> str | None:
+    if names is None:
+        return (
+            "notice: Git hooks are switched off for this run; "
+            "the hooks that did not run could not be listed"
+        )
+    if not names:
+        return None
+    return (
+        "notice: Git hooks switched off for this run and not run: "
+        + "; ".join(names)
+    )
+
+
+def _hooks_directory(
+    runner: Runner,
+    clone: Path,
+    hooks_path: Path,
+    *,
+    runtime: HostExecutable,
+) -> Path | None:
+    # Every Git command here points `core.hooksPath` at an empty directory, so
+    # the directory an ordinary Git command would use is derived instead.
+    try:
+        result = invoke_git(
+            runner,
+            clone,
+            hooks_path,
+            "rev-parse",
+            "--git-common-dir",
+            runtime=runtime,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    raw = result.stdout.removesuffix("\n")
+    if result.returncode != 0 or not raw or "\x00" in raw:
+        return None
+    return clone / raw / "hooks"
+
+
+def _escape_git_config_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def git_honors_hook_event_switch(
+    runner: Runner,
+    hooks_path: Path,
+    events: set[str],
+    *,
+    include_blank_hook_name: bool = False,
+    runtime: HostExecutable,
+) -> bool:
+    probe_events = sorted(set(WORKTREE_TRIGGER_HOOK_EVENTS) | set(events))
+    probe_hook_names = ("probe", "") if include_blank_hook_name else ("probe",)
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="versionkeeping-hook-probe-"
+        ) as tmpdir:
+            probe_root = Path(tmpdir).resolve()
+            probe_repo = probe_root / "repo"
+            probe_repo.mkdir(mode=0o700)
+            init_result = invoke_git(
+                runner, probe_repo, hooks_path, "init", "-q", runtime=runtime
+            )
+            if init_result.returncode != 0:
+                return False
+            config_path = probe_repo / ".git/config"
+            base_config = config_path.read_bytes()
+            marker = probe_root / "marker"
+            token = "hook-switch-probe"
+            command = f"printf %s {shlex.quote(token)} > {shlex.quote(str(marker))}"
+            escaped_command = _escape_git_config_value(command)
+
+            for hook_name in probe_hook_names:
+                config_path.write_bytes(base_config)
+                with config_path.open(
+                    "a",
+                    encoding=sys.getfilesystemencoding(),
+                    errors="surrogateescape",
+                ) as handle:
+                    handle.write(f'\n[hook "{hook_name}"]\n')
+                    for event in probe_events:
+                        handle.write(f"\tevent = {event}\n")
+                    handle.write(
+                        f'\tcommand = "{escaped_command}"\n'
+                        "\tenabled = true\n"
+                    )
+                    for event in probe_events:
+                        handle.write(f'[hook "{event}"]\n\tenabled = true\n')
+                for event in probe_events:
+                    if marker.exists():
+                        marker.unlink()
+                    control = invoke_git(
+                        runner,
+                        probe_repo,
+                        hooks_path,
+                        "hook",
+                        "run",
+                        event,
+                        runtime=runtime,
+                        disable_hooks=False,
+                    )
+                    if (
+                        control.returncode != 0
+                        or not marker.is_file()
+                        or marker.read_text(encoding="utf-8") != token
+                    ):
+                        return False
+                    marker.unlink()
+                    switched_off = invoke_git(
+                        runner,
+                        probe_repo,
+                        hooks_path,
+                        "hook",
+                        "run",
+                        event,
+                        runtime=runtime,
+                        disable_hooks=True,
+                    )
+                    if switched_off.returncode != 0 or marker.exists():
+                        return False
+            return True
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return False
 
 
 def establish_inert_git_policy(
@@ -383,42 +1013,112 @@ def establish_inert_git_policy(
     hooks_path: Path,
     *,
     runtime: HostExecutable | None = None,
-) -> None:
+) -> list[tuple[str, str, str | None]]:
+    """Refuse unsafe configuration; return the `(scope, key, value)` entries checked."""
     runtime = runtime or _bind_git_runtime(clone)
-    without_includes = git_config_key_inventory(
+    without_includes = git_config_inventory(
         runner,
         clone,
         hooks_path,
         includes=False,
         runtime=runtime,
     )
-    include_classes = {
-        config_class
-        for scope, _origin, key in without_includes
-        if scope != "command"
-        if (config_class := unsafe_git_config_class(key)) == "include*.path"
-    }
+    direct_unsafe_classes: set[str] = set()
+    for scope, _origin, key, _value in without_includes:
+        if scope == "command":
+            continue
+        lowered = key.lower()
+        if lowered == "include.path":
+            require(
+                scope == "local",
+                "unsafe Git configuration: worktree include.path",
+            )
+            continue
+        config_class = unsafe_git_config_class(key)
+        if config_class is not None and config_class != "hook.*.command":
+            direct_unsafe_classes.add(config_class)
     require(
-        not include_classes,
-        "unsafe Git configuration: " + ",".join(sorted(include_classes)),
+        not direct_unsafe_classes,
+        "unsafe Git configuration: " + ",".join(sorted(direct_unsafe_classes)),
     )
-    inventory = git_config_key_inventory(
+    try:
+        toplevel_result = invoke_git(
+            runner,
+            clone,
+            hooks_path,
+            "rev-parse",
+            "--show-toplevel",
+            runtime=runtime,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise InvalidTarget("Git configuration preflight timed out") from error
+    require(
+        toplevel_result.returncode == 0,
+        "main clone must be a Git repository top-level directory",
+    )
+    toplevel_raw = toplevel_result.stdout.removesuffix("\n")
+    require(
+        bool(toplevel_raw) and "\x00" not in toplevel_raw,
+        "main clone must be a Git repository top-level directory",
+    )
+    toplevel_path = Path(toplevel_raw)
+    require(
+        toplevel_path.is_absolute()
+        and lexical_absolute(toplevel_path) == lexical_absolute(clone),
+        "main clone must be a Git repository top-level directory",
+    )
+    allowed_origins = _walk_plain_includes(
+        runner,
+        clone,
+        hooks_path,
+        without_includes,
+        runtime=runtime,
+    )
+    inventory = git_config_inventory(
         runner,
         clone,
         hooks_path,
         includes=True,
         runtime=runtime,
     )
-    unsafe_classes = {
-        config_class
-        for scope, _origin, key in inventory
-        if scope != "command"
-        if (config_class := unsafe_git_config_class(key)) is not None
-    }
+    unsafe_classes: set[str] = set()
+    for scope, origin, key, _value in inventory:
+        if scope == "command":
+            continue
+        origin_path = _origin_file_path(origin, clone)
+        require(
+            origin_path in allowed_origins,
+            "Git configuration include origin was not validated",
+        )
+        lowered = key.lower()
+        if lowered == "include.path":
+            require(
+                scope == "local",
+                "unsafe Git configuration: worktree include.path",
+            )
+            continue
+        config_class = unsafe_git_config_class(key)
+        if config_class is not None:
+            unsafe_classes.add(config_class)
+
+    if "hook.*.command" in unsafe_classes:
+        hook_names, hook_events, all_admissible = _extract_configured_hook_events(
+            inventory
+        )
+        if all_admissible and git_honors_hook_event_switch(
+            runner,
+            hooks_path,
+            hook_events,
+            include_blank_hook_name="" in hook_names,
+            runtime=runtime,
+        ):
+            unsafe_classes.discard("hook.*.command")
+
     require(
         not unsafe_classes,
         "unsafe Git configuration: " + ",".join(sorted(unsafe_classes)),
     )
+    return [(scope, key, value) for scope, _origin, key, value in inventory]
 
 
 def local_branch_oid(
@@ -524,9 +1224,21 @@ def create_worktree(
         else:
             add_arguments.extend(["-b", branch, "--", str(target)])
 
+        hooks_directory = _hooks_directory(runner, clone, hooks_path, runtime=runtime)
         require_same_directory(clone.parent, parent_identity, "worktree root parent")
         require_same_directory(clone, clone_identity, "main clone")
         require_same_directory(worktree_root, root_identity, "sibling worktree root")
+        # The configuration may have changed since the first check: check it
+        # again immediately before the command that acts on it.
+        entries = establish_inert_git_policy(runner, clone, hooks_path, runtime=runtime)
+        # Hooks stay switched off. Say which ones that leaves out, by name only.
+        notice = skipped_hooks_notice(
+            skipped_hook_names(entries, hooks_directory)
+            if hooks_directory is not None
+            else None
+        )
+        if notice is not None:
+            print(notice, file=sys.stderr)
         try:
             result = invoke_git(runner, clone, hooks_path, *add_arguments, runtime=runtime)
         except GitRuntimeChanged as error:
@@ -569,6 +1281,10 @@ def create_worktree(
                 == worktree_root.resolve(strict=True),
                 "created worktree escapes sibling root",
             )
+            # A change made while `git worktree add` ran cannot be undone, but
+            # it must not be reported as a clean creation, and the commands
+            # below must not run under it.
+            establish_inert_git_policy(runner, clone, hooks_path, runtime=runtime)
             listing = invoke_git(
                 runner, clone, hooks_path, "worktree", "list", "--porcelain", runtime=runtime
             )
