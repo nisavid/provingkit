@@ -292,7 +292,8 @@ narrow the hatch.
   force, says when to return to the question of an override, the agent keeps
   to that instruction and does not ask sooner. Asking supplies no override.
   The agent carries out as much of their command as fits within the check and
-  does not depend on the delivery that the check stopped, and says at once
+  does not depend, as this point says one part depends on another, on the
+  delivery that the check stopped, and says at once
   what does not fit, what waits with it, and what would let it through. Where
   the check is itself a gate that came with installed, enabled equipment, it
   holds as this point says of the check and not as it says of such a gate.
