@@ -3846,7 +3846,7 @@ class ProcedureBinding(unittest.TestCase):
             "ends before the worker's answer although it was taken as finished",
             "For a turn that was not taken as finished, the lists hold what the transcript "
             "shows, and the statement says that it may lack the turn's last steps",
-            "is inferred, not observed in a transcript",
+            "A finished turn ended with its answer",
             "Neither a call nor a `GENERIC` step names the other",
         ):
             with self.subTest(required=required):
@@ -3859,7 +3859,8 @@ class ProcedureBinding(unittest.TestCase):
                        "the way from the folder into the home folder", "`<withheld N>/`",
                        "the turn at the CLI's count for this run",
                        "as long as the turns that the helper finds match the CLI's count.",
-                       "observed with one call each"):
+                       "observed with one call", "is inferred, not observed",
+                       "the one observed run"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, prose)
 
@@ -4017,6 +4018,8 @@ class ProcedureBinding(unittest.TestCase):
             "this conversation",
             "A result records a turn when its turn count is at least 1",
             "start one only when no worker of that conversation can still be running",
+            "The helper neither stops nor checks those, so `remaining_processes` `none` and "
+            "`worker_process.running` `false` do not cover them",
             "After a helper was killed, `show` says so when `worker_process.running` is `false`; "
             "that operation has no final result, so name an earlier one by the same rule",
             "a killed continuation leaves no `conversation_id`, and the conversation goes on "

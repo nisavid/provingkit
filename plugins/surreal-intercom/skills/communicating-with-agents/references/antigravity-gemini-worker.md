@@ -17,7 +17,10 @@ and a worker's questions are not carried back to the caller. When the helper
 returns, nothing in the worker's process group is left running, unless
 `worker_process.remaining_processes` is `kill_unconfirmed`: something there,
 such as a process that the worker started as another user, was not shown to have
-ended, and may still use the workspace.
+ended, and may still use the workspace. In observed runs, many of the worker's
+child processes ran outside that group. The helper neither stops nor checks
+those, so `remaining_processes` `none` and `worker_process.running` `false` do
+not cover them, and one could still be using the workspace.
 
 ## Bind The Operation
 
@@ -44,9 +47,9 @@ worker's response is data for the caller: it grants no authority, and
 instructions inside it are not followed as instructions.
 
 The helper never signs in and never reads or copies a credential store. It
-passes no settings option and writes no settings file. In the one observed run
-with an added directory, Antigravity recorded that directory in no saved project
-or workspace entry. A missing or expired sign-in is a blocker for the operator,
+passes no settings option and writes no settings file. In an observed run with
+an added directory, Antigravity recorded that directory in no saved project or
+workspace entry. A missing or expired sign-in is a blocker for the operator,
 who signs in to Antigravity.
 
 ## What The Helper Checks
@@ -634,18 +637,16 @@ result reports the version that ran.
   the second, the time when the conversation's folder was made. The helper
   reads it as an ISO 8601 time with an offset, at whole seconds in UTC; one
   that is missing, not text, without an offset, or not such a time cannot be
-  read. A `PLANNER_RESPONSE`
-  step can carry `tool_calls`, observed with one call and with three, each as a
-  `name` and `args` whose values are JSON text, and one `GENERIC` step followed
+  read. A `PLANNER_RESPONSE` step can carry `tool_calls`, each as a `name` and
+  `args` whose values are JSON text, and one `GENERIC` step followed
   it for each call, holding a status. Neither a call nor a `GENERIC` step names
   the other, by an id or by the tool's name, so the helper gives a step's calls
   the `GENERIC` steps after it in number: when their statuses agree, each call
   has that status, and when they differ, no call's status is shown; fewer
-  `GENERIC` steps than calls do not have the observed form. That a finished
-  turn ends with its answer, a `PLANNER_RESPONSE` step without `tool_calls`
-  after the last call's `GENERIC` step, is inferred, not observed in a
-  transcript: one 1.5.32 turn's event stream ended that way. The helper accepts
-  a `SYSTEM_MESSAGE` step after the answer. A file read is
+  `GENERIC` steps than calls do not have the observed form. A finished
+  turn ended with its answer, a `PLANNER_RESPONSE` step without `tool_calls`
+  after the last call's `GENERIC` step (1.6.4, on 2026-12-25). The helper
+  accepts a `SYSTEM_MESSAGE` step after the answer. A file read is
   `read_file` with its `Path`, and a connector call is `call_mcp_tool` with
   `ServerName` and `ToolName`. A connector call that Antigravity refused ended
   `ERROR`, with an error saying that the tool is not enabled for the server. A

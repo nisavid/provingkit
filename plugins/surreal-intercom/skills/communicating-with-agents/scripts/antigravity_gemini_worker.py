@@ -120,15 +120,15 @@ WITHHELD = "<withheld {number}>"
 # agy 1.5.28. agy 1.5.29 wrote its turn-opening steps, and agy 1.5.32 its
 # turn-opening and read_file steps, in the same form: one JSON step per line,
 # numbered from 0, each turn opening with
-# one USER_INPUT step. A PLANNER_RESPONSE step can carry tool calls, one or
-# three were observed, whose argument values are JSON text, and one GENERIC
-# step follows for each call, holding a status. Neither names the other, so N
+# one USER_INPUT step. A PLANNER_RESPONSE step can carry tool calls, whose
+# argument values are JSON text, and one GENERIC step follows for each call,
+# holding a status. Neither names the other, so N
 # calls take the N GENERIC steps after them: when their statuses agree, each
-# call has that status, and when they differ, no call's status is shown. That
-# a finished turn ends with its answer, a PLANNER_RESPONSE step without tool
-# calls after the last call's result, is inferred from one 1.5.32 event stream,
-# not seen in a transcript; a SYSTEM_MESSAGE step may follow the answer. A
-# line nested too deeply for the JSON parser reads as not of this form. A
+# call has that status, and when they differ, no call's status is shown. A
+# finished turn ended with its answer, a PLANNER_RESPONSE step without tool
+# calls after the last call's result, with agy 1.6.4 on 2026-12-25; a
+# SYSTEM_MESSAGE step may follow the answer. A line nested too deeply for the
+# JSON parser reads as not of this form. A
 # skill counts as loaded when the worker read its SKILL.md in a skill folder
 # and that read was DONE. A connector call that ran, to a connector
 # configured directly, ended DONE; one that ended ERROR was refused or failed
@@ -147,7 +147,7 @@ SKILL_READ = ("read_file", "Path")
 SKILL_FILE = "SKILL.md"
 CONNECTOR_CALL = ("call_mcp_tool", "ServerName", "ToolName")
 # Where the CLI looks for skills, from Antigravity's documentation and, for an
-# added folder, one observed run: a skill is <skills>/<name>/SKILL.md, one level
+# added folder, observed runs: a skill is <skills>/<name>/SKILL.md, one level
 # deep. A customization root holds skills/ and plugins/<plugin>/skills/. Each
 # workspace folder, meaning the working folder and each added folder, has one
 # at .agents, and so does each of its parents up to its repository root, the
