@@ -1,0 +1,67 @@
+{
+  "agy-1.5.28-result-success.json": {
+    "kind": "captured",
+    "agy_version": "1.5.28",
+    "note": "A print-mode turn's JSON result, captured 2026-12-10; the conversation identity is replaced by a synthetic one."
+  },
+  "agy-1.5.28-result-unknown-conversation.json": {
+    "kind": "captured",
+    "agy_version": "1.5.28",
+    "note": "The JSON result of a print-mode turn sent to a conversation that does not exist, captured 2026-12-10; the identity was synthetic when sent."
+  },
+  "agy-1.5.32-result-success.json": {
+    "kind": "captured",
+    "agy_version": "1.5.32",
+    "note": "A print-mode turn's JSON result, captured 2026-12-17; the conversation identity is replaced by a synthetic one."
+  },
+  "agy-1.5.32-result-unknown-conversation.json": {
+    "kind": "captured",
+    "agy_version": "1.5.32",
+    "note": "The JSON result of a print-mode turn sent to a conversation that does not exist, captured 2026-12-17; the identity was synthetic when sent."
+  },
+  "agy-1.5.32-help-options.txt": {
+    "kind": "derived",
+    "agy_version": "1.5.32",
+    "note": "The help text agy --help wrote to standard error, captured 2026-12-17, keeping its layout, headings, and option names, with each description replaced."
+  },
+  "agy-1.5.32-unknown-option.txt": {
+    "kind": "captured",
+    "agy_version": "1.5.32",
+    "note": "The first line that agy wrote to standard error, before its usage text, for an option it does not take, captured 2026-12-17; it exited with status 2 and wrote nothing to standard output."
+  },
+  "synthesized-result-new-fields.json": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The 1.5.32 result with two fields no observed version returned, standing for a later CLI."
+  },
+  "synthesized-result-without-usage.json": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The 1.5.32 result without its usage field, standing for a CLI that no longer returns it."
+  },
+  "synthesized-help-without-log-file.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The derived 1.5.32 help without its --log-file line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-help-without-print-timeout.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The derived 1.5.32 help without its --print-timeout line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-help-without-conversation.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The derived 1.5.32 help without its --conversation line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-help-without-add-dir.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The derived 1.5.32 help without its --add-dir line, standing for a CLI that no longer takes that option."
+  },
+  "synthesized-unknown-option-print-timeout.txt": {
+    "kind": "synthesized",
+    "agy_version": null,
+    "note": "The captured 1.5.32 refusal line in agy-1.5.32-unknown-option.txt with -print-timeout in place of -no-such-option, standing for a CLI that no longer takes that option."
+  }
+}
