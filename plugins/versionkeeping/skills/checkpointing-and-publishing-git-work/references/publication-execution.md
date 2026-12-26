@@ -268,10 +268,66 @@ safe.
 All planner and executor Git subprocesses scrub ambient repository, index,
 object, config, SSH, credential, and editor routing; disable prompts; close
 stdin; and use a bounded timeout. Every transport command overrides
-`core.hooksPath` with a controlled empty directory, so ambient Git hooks cannot
-observe endpoint or credential-bearing environment data. A timeout before push
-actuation is a deterministic gate. A timeout after push actuation begins has an
-unknown remote outcome. Neither is retried automatically.
+`core.hooksPath` with a controlled empty directory, so ambient Git hooks in this
+repository cannot observe endpoint or credential-bearing environment data. A
+timeout before push actuation is a deterministic gate. A timeout after push
+actuation begins has an unknown remote outcome. Neither is retried
+automatically.
+
+In both configuration profiles, every planner and executor Git subprocess also
+points `core.hooksPath` at that empty directory and switches Git hooks off per
+event (`hook.<event>.enabled=false`). The empty directory keeps hook files out.
+The switch keeps out a hook defined in Git configuration. The tools stop with
+`GIT_COMMAND_CONFIGURATION_NOT_APPLIED` when Git does not report the empty
+directory among the configuration it read for a command. This includes
+`pre-push` hooks: a repository that depends on one, such as a hook manager,
+does not get it from these tools. In a repository that uses Git LFS, the Git LFS
+`pre-push` hook uploads the large files, and these tools do not run it. Publish
+such a repository with an ordinary `git push` instead of these tools; if a tool
+has already pushed the branch, use `git lfs push --all <remote> <branch>`. An
+ordinary push runs the repository's hooks.
+
+The default profile loads user-level and system-level Git configuration, and a
+hook defined there has only the switch to keep it out. When one is defined, the
+tools first try the switch for that hook's events, once per run for each event,
+in a scratch repository that loads no user-level or system-level configuration.
+They stop with `GIT_HOOK_SWITCH_UNVERIFIED` when the installed Git is not shown
+to honor the switch, and with `UNSAFE_GIT_CONFIGURATION` when such a hook has
+no event, names an event the tools do not switch off, or is named like an
+event.
+
+These settings reach the Git commands the tools start in this repository, for
+local commands and for the sending side of transport. They do not reach the
+repository that receives a push, which runs its own Git process. A hosting
+service runs its server-side hooks as it does for any push. For a remote at a
+local path, the receiving repository runs its own hooks in both profiles. In
+the default profile it also runs hooks defined in user-level and system-level
+configuration, and a hooks directory named there takes the place of its own.
+
+Each planner and executor, for publication and for remote ref deletion, prints
+one `notice:` line on standard error that names each hook left out in this
+repository. The notice speaks for this repository only: a hook it names can
+still run in the repository that receives a push, as described above. It prints
+the line once, after its first configuration check passes. The line names every
+executable hook file in the hooks directory Git would use, and every hook
+defined in Git configuration, for any event the tools switch off, whether or
+not the run reaches that event. The notice is built from file names, file
+modes, configuration key names, and the event and enabled values of configured
+hooks. It never runs a hook and never reads or prints a hook file or a hook
+command. The JSON document on standard output does not change. Relay the notice
+to the user. The hardened profile does not load user-level or system-level Git
+configuration, so it does not list a hook defined only there.
+
+The planner and executor check the repository's Git configuration again before
+each Git command they run on the repository or against a remote, instead of
+reusing the first result. The Git configuration reads of the check itself and
+of the credential policy, and the HTTPS credential-provider check, run without
+a preceding check. Configuration that fails a check stops the run before that command: a
+deterministic gate before push actuation, an unknown remote outcome after push
+actuation begins. These checks assume nothing else writes the repository's Git
+configuration during a run: a filter or include written after a check can still
+execute in the command that follows it, and is reported only if a later check
+still finds it.
 
 Execute one immutable source SHA, one explicit nonempty
 `<source_sha>:<full-ref>` branch-update refspec, the exact existing or absent

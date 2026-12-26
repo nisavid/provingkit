@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -457,28 +458,55 @@ class GraphiteTransportTests(unittest.TestCase):
             "core.hooksPath": "core.hooksPath",
             "core.sshCommand": "core.sshCommand",
             "include.path": "include*.path",
+            "include..path": "include*.path",
             "includeIf.onbranch:topic.path": "include*.path",
+            "includeIf..path": "include*.path",
+            "protocol.allow": "protocol.*.allow",
+            "protocol..allow": "protocol.*.allow",
             "protocol.ext.allow": "protocol.*.allow",
+            "protocol.a.b.allow": "protocol.*.allow",
             "filter.attack.clean": "filter.*.(clean|smudge|process)",
             "filter.attack.smudge": "filter.*.(clean|smudge|process)",
             "filter.attack.process": "filter.*.(clean|smudge|process)",
+            "filter..clean": "filter.*.(clean|smudge|process)",
+            "filter..smudge": "filter.*.(clean|smudge|process)",
+            "filter..process": "filter.*.(clean|smudge|process)",
             "hook.attack.command": "hook.*.command",
+            "hook..command": "hook.*.command",
+            "hook.a\rb.command": "hook.*.command",
+            "hook.a\nb.command": "hook.*.command",
             "gpg.program": "gpg.program",
             "gpg.openpgp.program": "gpg.*.program",
+            "gpg..program": "gpg.*.program",
             "gpg.ssh.defaultKeyCommand": "gpg.ssh.defaultKeyCommand",
             "credential.helper": "credential.*.helper",
+            "credential..helper": "credential.*.helper",
             "credential.example.com.helper": "credential.*.helper",
             "diff.external": "diff.external",
             "diff.attack.command": "diff.*.(command|textconv)",
             "diff.attack.textconv": "diff.*.(command|textconv)",
+            "diff..command": "diff.*.(command|textconv)",
+            "diff..textconv": "diff.*.(command|textconv)",
             "difftool.attack.cmd": "difftool.*.cmd",
+            "difftool..cmd": "difftool.*.cmd",
             "merge.attack.driver": "merge.*.driver",
+            "merge..driver": "merge.*.driver",
             "mergetool.attack.cmd": "mergetool.*.cmd",
+            "mergetool..cmd": "mergetool.*.cmd",
             "remote.origin.vcs": "remote.*.(vcs|uploadpack|receivepack)",
             "remote.origin.uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
             "remote.origin.receivepack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..vcs": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote..receivepack": "remote.*.(vcs|uploadpack|receivepack)",
+            "remote.a\rb.uploadpack": "remote.*.(vcs|uploadpack|receivepack)",
             "url.ext::.insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url.ext::.pushInsteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url..insteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url..pushInsteadOf": "url.*.(insteadOf|pushInsteadOf)",
+            "url.https://example.invalid/\r.insteadOf": "url.*.(insteadOf|pushInsteadOf)",
             "submodule.attack.update": "submodule.*.update",
+            "submodule..update": "submodule.*.update",
         }
         for key, config_class in cases.items():
             with self.subTest(key=key):
@@ -486,7 +514,27 @@ class GraphiteTransportTests(unittest.TestCase):
                     GRAPHITE._unsafe_git_config_class(key),
                     config_class,
                 )
-        self.assertIsNone(GRAPHITE._unsafe_git_config_class("remote.origin.url"))
+        for benign in (
+            "remote.origin.url",
+            "remote.origin.fetch",
+            "branch.main.merge",
+            "branch.main.remote",
+            "hook.x.event",
+            "hook..event",
+            "filter.lfs.required",
+            "diff.algorithm",
+            "merge.conflictstyle",
+            "submodule.recurse",
+            "submodule.x.url",
+            "url.x.other",
+            "user.name",
+            "core.bare",
+            "credential.usehttppath",
+            "protocol.version",
+            "gpg.format",
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(GRAPHITE._unsafe_git_config_class(benign))
 
     def test_closed_environment_disables_implicit_signing(self) -> None:
         environment = GRAPHITE._environment()
@@ -499,8 +547,12 @@ class GraphiteTransportTests(unittest.TestCase):
         self.assertEqual(closed["push.gpgSign"], "false")
         self.assertEqual(closed["commit.gpgSign"], "false")
         self.assertEqual(closed["tag.gpgSign"], "false")
+        for event in GRAPHITE.DISABLED_HOOK_EVENTS:
+            self.assertEqual(closed.get(f"hook.{event}.enabled"), "false")
 
-    def test_host_compatible_environment_preserves_host_git_configuration(self) -> None:
+    def test_host_compatible_environment_keeps_host_configuration_but_disables_hooks(
+        self,
+    ) -> None:
         with mock.patch.dict(
             os.environ,
             {
@@ -512,8 +564,768 @@ class GraphiteTransportTests(unittest.TestCase):
         self.assertEqual(environment["PATH"], "/custom/bin")
         self.assertNotIn("GIT_CONFIG_GLOBAL", environment)
         self.assertNotIn("GIT_CONFIG_SYSTEM", environment)
-        self.assertNotIn("GIT_CONFIG_COUNT", environment)
         self.assertNotIn("GIT_PROTOCOL_FROM_USER", environment)
+        closed = {
+            environment[f"GIT_CONFIG_KEY_{index}"]: environment[
+                f"GIT_CONFIG_VALUE_{index}"
+            ]
+            for index in range(int(environment["GIT_CONFIG_COUNT"]))
+        }
+        for event in GRAPHITE.DISABLED_HOOK_EVENTS:
+            self.assertEqual(closed.get(f"hook.{event}.enabled"), "false")
+        # A hook file stays out through the empty hooks directory, without
+        # relying on the per-event switch.
+        self.assertEqual(closed["core.hooksPath"], str(GRAPHITE._empty_hooks_path()))
+        self.assertEqual(list(GRAPHITE._empty_hooks_path().iterdir()), [])
+        self.assertNotIn("credential.helper", closed)
+        self.assertNotIn("protocol.allow", closed)
+
+    def test_host_compatible_push_does_not_run_a_pre_push_hook_file(self) -> None:
+        # The default profile keeps the host's Git configuration but, like the
+        # hardened profile, runs no Git hook: neither a configured hook nor a
+        # hook file such as `.git/hooks/pre-push`.
+        plain_environment = os.environ.copy()
+        plain_environment.update(
+            {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+        )
+
+        def plain_git(*arguments: str) -> None:
+            subprocess.run(
+                ["/usr/bin/git", *arguments],
+                check=True,
+                capture_output=True,
+                env=plain_environment,
+            )
+
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch) / "repo"
+            repo.mkdir(mode=0o700)
+            remote = Path(scratch) / "remote.git"
+            plain_git("init", "-q", "-b", "main", str(repo))
+            plain_git("init", "-q", "--bare", str(remote))
+            remote.chmod(0o700)
+            (repo / "file.txt").write_text("text\n", encoding="utf-8")
+            plain_git("-C", str(repo), "add", ".")
+            plain_git(
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
+            )
+            marker = Path(scratch) / "pre-push-ran"
+            hook = repo / ".git/hooks/pre-push"
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text(
+                f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+            )
+            hook.chmod(0o700)
+
+            with mock.patch.dict(
+                os.environ, {GRAPHITE.GIT_CONFIG_PROFILE_ENV: "host-compatible"}
+            ):
+                GRAPHITE._run(
+                    ["git", "push", str(remote), "HEAD:refs/heads/guarded"], cwd=repo
+                )
+            self.assertFalse(marker.exists())
+            plain_git("--git-dir", str(remote), "rev-parse", "refs/heads/guarded")
+
+            # Control: the same hook file runs when Git is called without the
+            # tool's event switches.
+            plain_git("-C", str(repo), "push", str(remote), "HEAD:refs/heads/control")
+            self.assertTrue(marker.exists())
+
+    def _hook_notice_fixture(self, scratch: str) -> tuple[Path, Path, Path, str]:
+        """A repository with hook files, and a user configuration with a hook."""
+        plain_environment = os.environ.copy()
+        plain_environment.update(
+            {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+        )
+        base = Path(scratch).resolve()
+        repo = base / "repo"
+        repo.mkdir(mode=0o700)
+        subprocess.run(
+            ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
+            check=True,
+            capture_output=True,
+            env=plain_environment,
+        )
+        marker = base / "hook-ran"
+        secret = "hook-text-2f9a6c"
+        text = f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n"
+        hooks = repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        for name, mode in (
+            ("pre-push", 0o700),
+            ("post-checkout", 0o700),
+            # Git does not run a hook file that is not executable or a sample.
+            ("post-commit", 0o600),
+            ("pre-commit.sample", 0o700),
+        ):
+            (hooks / name).write_text(text, encoding="utf-8")
+            (hooks / name).chmod(mode)
+        home = base / "home"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text(
+            '[hook "large files"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            '[hook "switched-off-by-user"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            "\tenabled = false\n",
+            encoding="utf-8",
+        )
+        return repo, home, marker, secret
+
+    def _user_environment(self, home: Path, profile: str):
+        return mock.patch.dict(
+            os.environ,
+            {
+                GRAPHITE.GIT_CONFIG_PROFILE_ENV: profile,
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home / "xdg"),
+            },
+        )
+
+    def test_notice_names_skipped_hook_files_and_configured_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker, secret = self._hook_notice_fixture(scratch)
+            with self._user_environment(home, "host-compatible"):
+                notice = GRAPHITE.skipped_hooks_notice(repo)
+            self.assertEqual(
+                notice,
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: "
+                "post-checkout (hook file); "
+                'pre-push (configured hook "large files", global configuration); '
+                "pre-push (hook file)",
+            )
+            self.assertNotIn(secret, notice)
+            self.assertFalse(marker.exists())
+
+            # A hook file that cannot be read is still named: it is never opened.
+            (repo / ".git/hooks/pre-push").chmod(0o100)
+            with self._user_environment(home, "host-compatible"):
+                self.assertEqual(GRAPHITE.skipped_hooks_notice(repo), notice)
+
+    def test_notice_follows_a_user_level_hooks_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker, secret = self._hook_notice_fixture(scratch)
+            shared = home / "shared-hooks"
+            shared.mkdir(mode=0o700)
+            (shared / "pre-rebase").write_text("#!/bin/sh\n", encoding="utf-8")
+            (shared / "pre-rebase").chmod(0o700)
+            with (home / ".gitconfig").open("a", encoding="utf-8") as handle:
+                handle.write(f"[core]\n\thooksPath = {shared}\n")
+            with self._user_environment(home, "host-compatible"):
+                notice = GRAPHITE.skipped_hooks_notice(repo)
+            # Git would use the configured directory, not the repository's own.
+            self.assertEqual(
+                notice,
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: "
+                "pre-rebase (hook file); "
+                'pre-push (configured hook "large files", global configuration)',
+            )
+            self.assertFalse(marker.exists())
+
+    def test_hardened_notice_names_repository_hook_files_only(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker, _secret = self._hook_notice_fixture(scratch)
+            with self._user_environment(home, "hardened"):
+                notice = GRAPHITE.skipped_hooks_notice(repo)
+            # The hardened profile does not load user-level configuration, so
+            # a hook defined only there is not seen and not listed.
+            self.assertEqual(
+                notice,
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: "
+                "post-checkout (hook file); pre-push (hook file)",
+            )
+            self.assertFalse(marker.exists())
+
+    def test_no_notice_without_hooks_or_for_a_refused_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, _marker, _secret = self._hook_notice_fixture(scratch)
+            for name in ("pre-push", "post-checkout"):
+                (repo / ".git/hooks" / name).unlink()
+            (home / ".gitconfig").unlink()
+            with self._user_environment(home, "host-compatible"):
+                self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                self.assertIsNone(GRAPHITE.skipped_hooks_notice(None))
+                self.assertIsNone(GRAPHITE.skipped_hooks_notice(Path("relative")))
+                # The tool refuses a repository that configures a filter; it
+                # runs nothing there, so there is nothing to give notice of.
+                with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                    handle.write('[filter "probe"]\n\tsmudge = cat\n')
+                (repo / ".git/hooks/pre-push").write_text("#!/bin/sh\n")
+                (repo / ".git/hooks/pre-push").chmod(0o700)
+                self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+
+    def test_notice_reports_when_hooks_cannot_be_listed(self) -> None:
+        with (
+            mock.patch.object(GRAPHITE, "_establish_inert_git_policy"),
+            mock.patch.object(
+                GRAPHITE,
+                "_repository_skipped_hook_names",
+                side_effect=GRAPHITE.GraphiteTransportError("unavailable"),
+            ),
+        ):
+            notice = GRAPHITE.skipped_hooks_notice(self.root.resolve())
+        self.assertEqual(
+            notice,
+            "notice: Git hooks are switched off in this repository for this "
+            "run; the hooks that did not run in it could not be listed",
+        )
+
+    def test_plan_that_fails_still_prints_the_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker, _secret = self._hook_notice_fixture(scratch)
+            failure = GRAPHITE.GraphiteTransportError("stack must be a non-empty list")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                self._user_environment(home, "host-compatible"),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    ["submit_draft_stack", "plan", "--request", "r", "--output", "o"],
+                ),
+                mock.patch.object(
+                    GRAPHITE,
+                    "_strict_json",
+                    return_value={"repository_root": str(repo)},
+                ),
+                mock.patch.object(GRAPHITE, "build_plan", side_effect=failure),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(GRAPHITE.main(), 1)
+            lines = stderr.getvalue().splitlines()
+            self.assertEqual(
+                [line for line in lines if line.startswith("notice: ")],
+                [
+                    "notice: Git hooks switched off in this repository for this "
+                    "run and not run in it: post-checkout (hook file); "
+                    'pre-push (configured hook "large files", global configuration); '
+                    "pre-push (hook file)"
+                ],
+            )
+            self.assertEqual(lines[-1], "ERROR: stack must be a non-empty list")
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertFalse(marker.exists())
+
+    @staticmethod
+    def _git_ignoring_command_config(key_pattern: str):
+        """Stand in for a Git that does not read some command configuration.
+
+        Returns a `subprocess.run` replacement that drops the matching keys
+        from the `GIT_CONFIG_COUNT` environment of every child it starts.
+        """
+        real_run = subprocess.run
+
+        def run(arguments, *args, **kwargs):
+            env = kwargs.get("env")
+            if env is not None and "GIT_CONFIG_COUNT" in env:
+                env = dict(env)
+                pairs = [
+                    (
+                        env.pop(f"GIT_CONFIG_KEY_{index}"),
+                        env.pop(f"GIT_CONFIG_VALUE_{index}"),
+                    )
+                    for index in range(int(env["GIT_CONFIG_COUNT"]))
+                ]
+                pairs = [
+                    pair for pair in pairs if not re.fullmatch(key_pattern, pair[0])
+                ]
+                env["GIT_CONFIG_COUNT"] = str(len(pairs))
+                for index, (key, value) in enumerate(pairs):
+                    env[f"GIT_CONFIG_KEY_{index}"] = key
+                    env[f"GIT_CONFIG_VALUE_{index}"] = value
+                kwargs["env"] = env
+            return real_run(arguments, *args, **kwargs)
+
+        return run
+
+    def _hook_switch_fixture(
+        self, scratch: str, user_configuration: str
+    ) -> tuple[Path, Path, Path]:
+        """A committed repository, a user configuration, and a marker.
+
+        `{touch}` in the configuration is the command that leaves the marker.
+        """
+        repo, home, marker, _secret = self._hook_notice_fixture(scratch)
+        for name in ("pre-push", "post-checkout"):
+            (repo / ".git/hooks" / name).unlink()
+        (home / ".gitconfig").write_text(
+            user_configuration.format(touch=f"touch {shlex.quote(str(marker))}"),
+            encoding="utf-8",
+        )
+        self.addCleanup(GRAPHITE._HOOK_SWITCH_VERIFIED.clear)
+        GRAPHITE._HOOK_SWITCH_VERIFIED.clear()
+        return repo, home, marker
+
+    def test_hook_file_stays_out_when_git_ignores_the_event_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            hook = repo / ".git/hooks/reference-transaction"
+            hook.write_text(
+                f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+            )
+            hook.chmod(0o700)
+            head = "refs/heads/probe"
+            for profile in ("host-compatible", "hardened"):
+                with self.subTest(profile=profile):
+                    marker.unlink(missing_ok=True)
+                    with (
+                        self._user_environment(home, profile),
+                        mock.patch.object(
+                            subprocess,
+                            "run",
+                            self._git_ignoring_command_config(r"hook\..*\.enabled"),
+                        ),
+                    ):
+                        GRAPHITE._run(
+                            ["git", "symbolic-ref", "HEAD", head], cwd=repo
+                        )
+                        # The notice says the hook did not run, and it did not.
+                        self.assertEqual(
+                            GRAPHITE.skipped_hooks_notice(repo),
+                            "notice: Git hooks switched off in this repository "
+                            "for this run and not run in it: "
+                            "reference-transaction (hook file)",
+                        )
+                    self.assertFalse(marker.exists())
+            # Control: an ordinary Git command runs the same hook file.
+            subprocess.run(
+                ["/usr/bin/git", "-C", str(repo), "symbolic-ref", "HEAD", head],
+                check=True,
+                capture_output=True,
+                env={
+                    **os.environ,
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                },
+            )
+            self.assertTrue(marker.exists())
+
+    def test_run_is_refused_when_git_does_not_apply_command_configuration(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            hook = repo / ".git/hooks/reference-transaction"
+            hook.write_text(
+                f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+            )
+            hook.chmod(0o700)
+            for profile in ("host-compatible", "hardened"):
+                with self.subTest(profile=profile):
+                    with (
+                        self._user_environment(home, profile),
+                        mock.patch.object(
+                            subprocess,
+                            "run",
+                            self._git_ignoring_command_config(r".*"),
+                        ),
+                    ):
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError,
+                            "Git did not apply the configuration that keeps hooks "
+                            "switched off",
+                        ):
+                            GRAPHITE._run(
+                                ["git", "symbolic-ref", "HEAD", "refs/heads/probe"],
+                                cwd=repo,
+                            )
+                        # A refused repository gets no notice.
+                        self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                    self.assertFalse(marker.exists())
+
+    def test_user_level_configured_hook_is_kept_off_and_the_switch_is_tried_once(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(
+                scratch,
+                '[hook "team"]\n\tcommand = "{touch}"\n'
+                "\tevent = reference-transaction\n",
+            )
+            head = "refs/heads/probe"
+            with (
+                self._user_environment(home, "host-compatible"),
+                mock.patch.object(
+                    GRAPHITE,
+                    "_git_honors_hook_event_switch",
+                    wraps=GRAPHITE._git_honors_hook_event_switch,
+                ) as probe,
+            ):
+                GRAPHITE._run(["git", "symbolic-ref", "HEAD", head], cwd=repo)
+                GRAPHITE._run(["git", "symbolic-ref", "HEAD", "refs/heads/main"], cwd=repo)
+                notice = GRAPHITE.skipped_hooks_notice(repo)
+            self.assertEqual(
+                [call.args for call in probe.call_args_list],
+                [({("probe", "reference-transaction")},)],
+            )
+            self.assertEqual(
+                notice,
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: reference-transaction "
+                '(configured hook "team", global configuration)',
+            )
+            self.assertFalse(marker.exists())
+            # Control: an ordinary Git command with that configuration runs it.
+            subprocess.run(
+                ["/usr/bin/git", "-C", str(repo), "symbolic-ref", "HEAD", head],
+                check=True,
+                capture_output=True,
+                env={**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"},
+            )
+            self.assertTrue(marker.exists())
+
+    def test_user_level_configured_hook_is_refused_when_git_ignores_the_switch(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(
+                scratch,
+                '[hook "team"]\n\tcommand = "{touch}"\n'
+                "\tevent = reference-transaction\n",
+            )
+            with (
+                self._user_environment(home, "host-compatible"),
+                mock.patch.object(
+                    subprocess,
+                    "run",
+                    self._git_ignoring_command_config(r"hook\..*\.enabled"),
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GRAPHITE.GraphiteTransportError,
+                    "Git was not shown to keep configured hooks switched off: "
+                    "reference-transaction",
+                ):
+                    GRAPHITE._run(
+                        ["git", "symbolic-ref", "HEAD", "refs/heads/probe"], cwd=repo
+                    )
+                # Nothing claims the hook stayed out, and trying the switch
+                # did not reach the user's hook either.
+                self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+            self.assertFalse(marker.exists())
+            self.assertEqual(GRAPHITE._HOOK_SWITCH_VERIFIED, set())
+
+    def test_user_level_configured_hook_without_a_switch_is_refused(self) -> None:
+        cases = {
+            "an event the tool does not switch off": (
+                '[hook "team"]\n\tcommand = "{touch}"\n\tevent = not-a-listed-event\n'
+            ),
+            "one listed event and one that is not": (
+                '[hook "team"]\n\tcommand = "{touch}"\n'
+                "\tevent = pre-push\n\tevent = not-a-listed-event\n"
+            ),
+            "no event": '[hook "team"]\n\tcommand = "{touch}"\n',
+            "a name that is itself an event": (
+                '[hook "pre-push"]\n\tcommand = "{touch}"\n\tevent = pre-push\n'
+            ),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            for label, lines in cases.items():
+                with self.subTest(hook=label):
+                    (home / ".gitconfig").write_text(
+                        lines.format(touch=f"touch {shlex.quote(str(marker))}"),
+                        encoding="utf-8",
+                    )
+                    with (
+                        self._user_environment(home, "host-compatible"),
+                        mock.patch.object(
+                            GRAPHITE, "_git_honors_hook_event_switch"
+                        ) as probe,
+                    ):
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError,
+                            r"unsafe Git configuration: hook\.\*\.command",
+                        ):
+                            GRAPHITE._run(["git", "status", "--porcelain"], cwd=repo)
+                        self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                    probe.assert_not_called()
+            self.assertFalse(marker.exists())
+
+    def test_notice_does_not_speak_for_the_repository_that_receives_the_push(
+        self,
+    ) -> None:
+        # The default profile keeps user-level configuration. Here it names a
+        # hooks directory, which Git also uses in the repository that receives
+        # a push to a local path. The tool configures only the commands it
+        # starts, so the notice speaks for this repository and no further.
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, _marker = self._hook_switch_fixture(scratch, "")
+            base = Path(scratch).resolve()
+            pushed = base / "pre-push-ran"
+            received = base / "pre-receive-ran"
+            shared = home / "shared-hooks"
+            shared.mkdir(mode=0o700)
+            for hook, marker in (("pre-push", pushed), ("pre-receive", received)):
+                (shared / hook).write_text(
+                    f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+                )
+                (shared / hook).chmod(0o700)
+            (home / ".gitconfig").write_text(
+                f"[core]\n\thooksPath = {shared}\n", encoding="utf-8"
+            )
+            plain_environment = {
+                **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+            remote = base / "remote.git"
+            for arguments in (
+                ["init", "-q", "--bare", str(remote)],
+                [
+                    "-C",
+                    str(repo),
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "fixture",
+                ],
+            ):
+                subprocess.run(
+                    ["/usr/bin/git", *arguments],
+                    check=True,
+                    capture_output=True,
+                    env=plain_environment,
+                )
+            remote.chmod(0o700)
+            with self._user_environment(home, "host-compatible"):
+                GRAPHITE._run(
+                    ["git", "push", str(remote), "HEAD:refs/heads/guarded"], cwd=repo
+                )
+                notice = GRAPHITE.skipped_hooks_notice(repo)
+            self.assertEqual(
+                notice,
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: pre-push (hook file); pre-receive (hook file)",
+            )
+            # Neither hook ran in this repository.
+            self.assertFalse(pushed.exists())
+            # The receiving repository ran its own Git process, with the
+            # user's hooks directory and without the switches.
+            self.assertTrue(received.exists())
+
+    def test_plan_and_execute_print_the_notice_and_repair_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker, secret = self._hook_notice_fixture(scratch)
+            output = Path(scratch) / "output.json"
+            plan = {"request": {"repository_root": str(repo)}, "content_sha256": "0"}
+            failure = GRAPHITE.GraphiteTransportError("transport is ambiguous")
+            cases = (
+                (["plan", "--request", "r", "--output", str(output)], 0, True),
+                (["execute", "--plan", "p", "--output", str(output)], 1, True),
+                (
+                    [
+                        "repair",
+                        "--handoff",
+                        "h",
+                        "--output",
+                        str(output),
+                        "--expected-handoff-sha256",
+                        "0",
+                    ],
+                    0,
+                    False,
+                ),
+            )
+            for arguments, status, expects_notice in cases:
+                with self.subTest(operation=arguments[0]):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with (
+                        self._user_environment(home, "host-compatible"),
+                        mock.patch.object(sys, "argv", ["submit_draft_stack", *arguments]),
+                        mock.patch.object(
+                            GRAPHITE, "_strict_json", return_value=plan["request"]
+                        ),
+                        mock.patch.object(GRAPHITE, "build_plan", return_value=plan),
+                        mock.patch.object(GRAPHITE, "_write_private_json"),
+                        mock.patch.object(GRAPHITE, "_load_plan", return_value=plan),
+                        mock.patch.object(GRAPHITE, "execute", side_effect=failure),
+                        mock.patch.object(GRAPHITE, "_load_handoff", return_value={}),
+                        mock.patch.object(
+                            GRAPHITE, "repair", return_value={"status": "done"}
+                        ),
+                        redirect_stdout(stdout),
+                        redirect_stderr(stderr),
+                    ):
+                        self.assertEqual(GRAPHITE.main(), status)
+                    notices = [
+                        line
+                        for line in stderr.getvalue().splitlines()
+                        if line.startswith("notice: ")
+                    ]
+                    if expects_notice:
+                        self.assertEqual(len(notices), 1, stderr.getvalue())
+                        self.assertIn("pre-push (hook file)", notices[0])
+                    else:
+                        self.assertEqual(notices, [])
+                    # The notice goes to standard error only: standard output
+                    # stays one JSON document, or empty on failure.
+                    if status == 0:
+                        json.loads(stdout.getvalue())
+                    else:
+                        self.assertEqual(stdout.getvalue(), "")
+                        self.assertIn("ERROR: transport is ambiguous", stderr.getvalue())
+                    self.assertNotIn(secret, stdout.getvalue() + stderr.getvalue())
+            self.assertFalse(marker.exists())
+
+    def test_graphite_blocks_configured_filters_and_hooks_and_disables_hook_events(
+        self,
+    ) -> None:
+        with mock.patch.dict(
+            os.environ, {GRAPHITE.GIT_CONFIG_PROFILE_ENV: "host-compatible"}
+        ):
+            for kind in ("filter", "hook"):
+                for name in ("probe", ""):
+                    with self.subTest(kind=kind, name=name):
+                        with tempfile.TemporaryDirectory() as scratch:
+                            repo = Path(scratch) / "repo"
+                            repo.mkdir(mode=0o700)
+                            subprocess.run(
+                                ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
+                                check=True,
+                                capture_output=True,
+                            )
+                            marker = Path(scratch) / "ran"
+                            (repo / "file.txt").write_text("text\n", encoding="utf-8")
+                            (repo / ".gitattributes").write_text(
+                                f"*.txt filter={name}\n", encoding="utf-8"
+                            )
+                            subprocess.run(
+                                ["/usr/bin/git", "-C", str(repo), "add", "."],
+                                check=True,
+                                capture_output=True,
+                            )
+                            subprocess.run(
+                                [
+                                    "/usr/bin/git",
+                                    "-C",
+                                    str(repo),
+                                    "-c",
+                                    "user.name=Test",
+                                    "-c",
+                                    "user.email=test@example.invalid",
+                                    "commit",
+                                    "-q",
+                                    "-m",
+                                    "fixture",
+                                ],
+                                check=True,
+                                capture_output=True,
+                            )
+                            with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                                if kind == "filter":
+                                    handle.write(
+                                        f'[filter "{name}"]\n'
+                                        f'\tclean = "touch {shlex.quote(str(marker))}; cat"\n'
+                                    )
+                                else:
+                                    handle.write(
+                                        f'[hook "{name}"]\n'
+                                        "\tevent = post-index-change\n"
+                                        f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                                    )
+                            os.utime(repo / "file.txt", (1, 1))
+                            with self.assertRaisesRegex(
+                                GRAPHITE.GraphiteTransportError,
+                                "unsafe repository Git configuration",
+                            ):
+                                GRAPHITE._run(["git", "status", "--short"], cwd=repo)
+                            self.assertFalse(marker.exists())
+
+            for label, raw_snippet in (
+                ("hook-cr", b'[hook "a\rb"]\n\tevent = post-index-change\n\tcommand = "true"\n'),
+                ("url-cr", b'[url "https://example.invalid/\r"]\n\tinsteadOf = https://github.com/\n'),
+            ):
+                with self.subTest(label=label):
+                    with tempfile.TemporaryDirectory() as scratch:
+                        repo = Path(scratch) / "repo"
+                        repo.mkdir(mode=0o700)
+                        subprocess.run(
+                            ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
+                            check=True,
+                            capture_output=True,
+                        )
+                        with (repo / ".git/config").open("ab") as handle:
+                            handle.write(raw_snippet)
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError,
+                            "unsafe repository Git configuration",
+                        ):
+                            GRAPHITE._run(["git", "status", "--short"], cwd=repo)
+
+            with tempfile.TemporaryDirectory() as scratch:
+                repo = Path(scratch) / "repo"
+                repo.mkdir(mode=0o700)
+                subprocess.run(
+                    ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
+                    check=True,
+                    capture_output=True,
+                )
+                (repo / "file.txt").write_text("text\n", encoding="utf-8")
+                subprocess.run(
+                    ["/usr/bin/git", "-C", str(repo), "add", "."],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    [
+                        "/usr/bin/git",
+                        "-C",
+                        str(repo),
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                        "commit",
+                        "-q",
+                        "-m",
+                        "fixture",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                marker = Path(scratch) / "raw-hook-ran"
+                with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        '[hook "probe"]\n'
+                        "\tevent = reference-transaction\n"
+                        f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                        "\tenabled = true\n"
+                        '[hook "reference-transaction"]\n'
+                        "\tenabled = true\n"
+                    )
+                GRAPHITE._run_raw(
+                    ["git", "update-ref", "refs/heads/probe", "HEAD"], cwd=repo
+                )
+                self.assertFalse(marker.exists())
 
     def test_empty_profile_is_rejected(self) -> None:
         with mock.patch.dict(
@@ -554,7 +1366,8 @@ class GraphiteTransportTests(unittest.TestCase):
                 GRAPHITE._establish_inert_git_policy(self.root)
 
         inventories[True] = [
-            ("global", "file:/home/user/.gitconfig", "credential.helper")
+            ("global", "file:/home/user/.gitconfig", "credential.helper"),
+            ("command", "command line:", "core.hookspath"),
         ]
         with (
             mock.patch.dict(
@@ -613,6 +1426,59 @@ class GraphiteTransportTests(unittest.TestCase):
                 self.root, "hardened"
             )
         self.assertNotEqual(host_digest, hardened_digest)
+
+    def test_effective_config_sha256_handles_non_utf8_config_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            repo = root / "repo"
+            repo.mkdir(mode=0o700)
+            subprocess.run(
+                ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
+                check=True,
+                capture_output=True,
+            )
+            env = {
+                GRAPHITE.GIT_CONFIG_PROFILE_ENV: "host-compatible",
+                "HOME": str(root / "empty-home"),
+                "XDG_CONFIG_HOME": str(root / "empty-xdg"),
+            }
+            with mock.patch.dict(os.environ, env):
+                utf8_digest = GRAPHITE._establish_inert_git_policy(repo)
+                self.assertEqual(len(utf8_digest), 64)
+                with (repo / ".git/config").open("ab") as handle:
+                    handle.write(b"[user]\n\tname = Jos\xe9\n")
+                first_digest = GRAPHITE._establish_inert_git_policy(repo)
+                repeat_digest = GRAPHITE._effective_config_sha256(repo)
+                self.assertEqual(first_digest, repeat_digest)
+                self.assertEqual(len(first_digest), 64)
+                self.assertNotEqual(first_digest, utf8_digest)
+                with (repo / ".git/config").open("ab") as handle:
+                    handle.write(b"[user]\n\tname = Jos\xe8\n")
+                changed_digest = GRAPHITE._effective_config_sha256(repo)
+                self.assertNotEqual(changed_digest, first_digest)
+        utf8_inventory = subprocess.CompletedProcess(
+            [], 0, "local\0file:.git/config\0user.name\nJosé\0", ""
+        )
+        expected_utf8 = GRAPHITE._sha_bytes(
+            GRAPHITE._canonical(
+                [
+                    {"config_profile": "host-compatible"},
+                    {
+                        "scope": "local",
+                        "origin": "file:.git/config",
+                        "key": "user.name",
+                        "value": "José",
+                    },
+                ]
+            )
+        )
+        with mock.patch.object(GRAPHITE, "_run_raw", return_value=utf8_inventory):
+            self.assertEqual(
+                GRAPHITE._effective_config_sha256(self.root, "host-compatible"),
+                expected_utf8,
+            )
+        with self.assertRaises(UnicodeEncodeError):
+            GRAPHITE._canonical({"value": "Jos\udce9"})
 
     def test_submission_never_executes_candidate_path_git_gt_or_ssh(self) -> None:
         self.initialize_git_repository()

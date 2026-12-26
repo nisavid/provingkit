@@ -418,6 +418,92 @@ class PublicationExecutionTests(unittest.TestCase):
         self.tempdir.cleanup()
         self.profile.stop()
 
+    def test_executor_names_the_pre_push_hook_it_does_not_run(self) -> None:
+        marker = self.root / "pre-push-ran"
+        secret = "pre-push-text-51c7ae"
+        hook = self.repo / ".git/hooks/pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(
+            f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        hook.chmod(0o700)
+        stderr = StringIO()
+
+        with mock.patch.object(sys, "stderr", stderr):
+            result = execute(self.repo, self.plan)
+
+        self.assertEqual(result["status"], "verified", result)
+        self.assertEqual(
+            [
+                line
+                for line in stderr.getvalue().splitlines()
+                if line.startswith("notice: ")
+            ],
+            [
+                "notice: Git hooks switched off in this repository for this run "
+                "and not run in it: pre-push (hook file)"
+            ],
+        )
+        self.assertFalse(marker.exists())
+        self.assertNotIn(secret, stderr.getvalue() + json.dumps(result))
+
+    def test_notice_does_not_speak_for_the_repository_that_receives_the_push(
+        self,
+    ) -> None:
+        # The default profile keeps user-level configuration. Here it names a
+        # hooks directory, which Git also uses in the repository that receives
+        # a push to a local path. The tools configure only the Git commands
+        # they start, so the notice speaks for this repository and no further.
+        pushed = self.root / "pre-push-ran"
+        received = self.root / "pre-receive-ran"
+        home = self.root / "home"
+        shared = home / "shared-hooks"
+        shared.mkdir(mode=0o700, parents=True)
+        for hook, marker in (("pre-push", pushed), ("pre-receive", received)):
+            (shared / hook).write_text(
+                f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8"
+            )
+            (shared / hook).chmod(0o700)
+        (home / ".gitconfig").write_text(
+            f"[core]\n\thooksPath = {shared}\n", encoding="utf-8"
+        )
+        stderr = StringIO()
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    adapter.GIT_CONFIG_PROFILE_ENV: "host-compatible",
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / "xdg"),
+                },
+            ),
+            mock.patch.object(sys, "stderr", stderr),
+        ):
+            plan = plan_repository(self.repo, request(self.start, self.source))
+            self.assertEqual(plan["status"], "ready", plan)
+            result = execute(self.repo, plan)
+
+        self.assertEqual(result["status"], "verified", result)
+        notice = (
+            "notice: Git hooks switched off in this repository for this run "
+            "and not run in it: pre-push (hook file); pre-receive (hook file)"
+        )
+        self.assertEqual(
+            [
+                line
+                for line in stderr.getvalue().splitlines()
+                if line.startswith("notice: ")
+            ],
+            # One line from the planner and one from the executor.
+            [notice, notice],
+        )
+        # Neither hook ran in this repository.
+        self.assertFalse(pushed.exists())
+        # The receiving repository ran its own Git process, with the user's
+        # hooks directory and without the switches.
+        self.assertTrue(received.exists())
+
     def _linux_https_closed_config(
         self,
         trusted_helper: str,

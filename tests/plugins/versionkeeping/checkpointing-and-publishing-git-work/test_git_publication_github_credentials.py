@@ -251,8 +251,14 @@ class GitHubCredentialTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, "UNSAFE_GIT_CONFIGURATION")
 
     def test_http_and_credential_overrides_fail_without_disclosing_values(self):
-        for section, key in (("http", "sslVerify"), ("http", "extraHeader"),
-                             ("credential", "username"), ('url "https://other.invalid/"', "insteadOf")):
+        for section, key in (
+            ("http", "sslVerify"),
+            ("http", "extraHeader"),
+            ("credential", "username"),
+            ('url "https://other.invalid/"', "insteadOf"),
+            ('url ""', "insteadOf"),
+            ('url ""', "pushInsteadOf"),
+        ):
             with self.subTest(section=section, key=key):
                 self.config.write_text('[credential "https://github.com"]\n helper = ' + self.helper_value +
                                        f'\n[{section}]\n {key} = secret-looking-override\n')

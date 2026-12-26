@@ -585,6 +585,37 @@ _CANDIDATE_GIT_ENV_ALLOWLIST = {
     "TMPDIR",
     "USER",
 }
+_DISABLED_HOOK_EVENTS = (
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-push",
+    "pre-receive",
+    "update",
+    "proc-receive",
+    "post-receive",
+    "post-update",
+    "reference-transaction",
+    "receive-report",
+    "push-to-checkout",
+    "pre-auto-gc",
+    "post-rewrite",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+    "p4-changelist",
+    "p4-prepare-changelist",
+    "p4-post-changelist",
+    "p4-pre-submit",
+    "post-index-change",
+)
 _CANDIDATE_GIT_CONFIG = (
     ("core.hooksPath", os.devnull),
     ("core.fsmonitor", "false"),
@@ -600,6 +631,7 @@ _CANDIDATE_GIT_CONFIG = (
     ("protocol.ssh.allow", "never"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
+    *((f"hook.{event}.enabled", "false") for event in _DISABLED_HOOK_EVENTS),
 )
 _CANDIDATE_GIT_OVERRIDDEN_CONFIG_KEYS = frozenset(
     key.lower() for key, _value in _CANDIDATE_GIT_CONFIG
@@ -624,24 +656,24 @@ def _unsafe_candidate_git_config_class(key: str) -> str | None:
         return exact[normalized]
     patterns = (
         (r"include(?:if)?\..+", "include*.path"),
-        (r"protocol(?:\.[^.]+)?\.allow", "protocol.*.allow"),
-        (r"filter\..+\.(?:clean|smudge|process)", "filter.*.(clean|smudge|process)"),
-        (r"hook\..+\.command", "hook.*.command"),
-        (r"gpg\..+\.program", "gpg.*.program"),
-        (r"credential(?:\..+)?\.helper", "credential.*.helper"),
-        (r"diff\..+\.(?:command|textconv)", "diff.*.(command|textconv)"),
-        (r"difftool\..+\.cmd", "difftool.*.cmd"),
-        (r"merge\..+\.driver", "merge.*.driver"),
-        (r"mergetool\..+\.cmd", "mergetool.*.cmd"),
+        (r"protocol(?:\..*)?\.allow", "protocol.*.allow"),
+        (r"filter\..*\.(?:clean|smudge|process)", "filter.*.(clean|smudge|process)"),
+        (r"hook\..*\.command", "hook.*.command"),
+        (r"gpg\..*\.program", "gpg.*.program"),
+        (r"credential(?:\..*)?\.helper", "credential.*.helper"),
+        (r"diff\..*\.(?:command|textconv)", "diff.*.(command|textconv)"),
+        (r"difftool\..*\.cmd", "difftool.*.cmd"),
+        (r"merge\..*\.driver", "merge.*.driver"),
+        (r"mergetool\..*\.cmd", "mergetool.*.cmd"),
         (
-            r"remote\..+\.(?:vcs|uploadpack|receivepack)",
+            r"remote\..*\.(?:vcs|uploadpack|receivepack)",
             "remote.*.(vcs|uploadpack|receivepack)",
         ),
-        (r"url\..+\.(?:insteadof|pushinsteadof)", "url.*.(insteadOf|pushInsteadOf)"),
-        (r"submodule\..+\.update", "submodule.*.update"),
+        (r"url\..*\.(?:insteadof|pushinsteadof)", "url.*.(insteadOf|pushInsteadOf)"),
+        (r"submodule\..*\.update", "submodule.*.update"),
     )
     for pattern, config_class in patterns:
-        if re.fullmatch(pattern, normalized):
+        if re.fullmatch(pattern, normalized, re.DOTALL):
             return config_class
     return None
 
