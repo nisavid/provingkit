@@ -3,7 +3,7 @@
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "530c7d2b89cdd7a71a61897b614eb3eba81b8d8fe5657464bbcae5b0f6c9741a",
-    "CHANGELOG.md": "30fef98955b29c9d9323b7add9b9c9fdd9fd68c2e9a99463cae4e03843686f9c",
+    "CHANGELOG.md": "ee0c2ffeaef6a8f1eb2d2183959255b75fba1da0be12421b78c5219bb0171ed3",
     "DEVELOPING.md": "71bd7148a30b8f0f3050aece7bfd4bf43603c0fb65f160d013acb9a90c813fc0",
     "LICENSE": "68950fb14202e1a28da07612a6cc6978163fee3e678520c2740a0d1bde0680e8",
     "README.md": "52ccb177a1b8022996a645df3690cbee76cc0fce527b1a97e11be8fce5b23a9a",

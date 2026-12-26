@@ -38,6 +38,18 @@
   section says which turn counts as this operation's, when a run without one is
   lost, and when the result says that it cannot show these reads and calls. No
   value kept from the log or the transcript holds the signed-in account.
+- Read the listing that the sender's own `claude mcp serve` child returns: a
+  JSON object whose listing text is the peer heading and rows, with no caller
+  line, blank lines, or footer, whose rows must equal its one structured
+  sessions section, and whose notes are empty. Accept the `waiting` and `shell`
+  statuses beside `idle` and `busy`, the session-registry status domain of
+  Claude Code 2.1.330 through 2.1.332. That layout names no caller, so it
+  refuses nothing as `self_destination`. Text outside that object, a caller
+  line or footer, and every other count, row, line, section, or note, still
+  refuses before any `SendMessage` call.
+
+## 0.1.0-alpha.8
+
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing
   identity in both bounded samples.
@@ -83,16 +95,17 @@
   count an unreadable row only when it cannot carry the requested name, and
   retain the count even if the listing fails. Refuse unaddressable names before
   claiming an attempt. Notes and pages stay strict.
-- Read the listing that the sender's own `claude mcp serve` child returns: a
-  JSON object whose listing text is the peer heading and rows, with no caller
-  line, blank lines, or footer, whose rows must equal its one structured
-  sessions section, and whose notes are empty. Accept the `waiting` and `shell`
-  statuses beside `idle` and `busy`, the session-registry status domain of
-  Claude Code 2.1.330 through 2.1.332. That layout names no caller, so it
-  refuses nothing as `self_destination`. Text outside that object, a caller
-  line or footer, and every other count, row, line, section, or note, still
-  refuses before any `SendMessage` call.
 - State the 2026-11-19 decision on a Claude reply waking a Codex sender, and
   that an envelope's sender and actor are claims without authority. The
   Claude sender reference points its note that the child ends after the call
   at that decision.
+
+## 0.1.0-alpha.7
+
+- Extract communication procedures, mailbox, envelope, and directional senders
+  into an independently usable one-skill plugin with contained resources.
+- Preserve original message/attempt identities and conservative outcomes during
+  coordinated caller migration from Rolecasting.
+- Support explicitly selected Daybreak tasks on the same local Codex child
+  after caller-owned creation, an ordinary bootstrap, and saved-selection
+  readback. Retain partial outcomes for reconciliation.
