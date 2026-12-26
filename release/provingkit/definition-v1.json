@@ -82,7 +82,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/artifact-customs.json",
-          "sha256": "sha256:589255c6800221bf5071439826b38edde067873d707ab917176651ec3f9fc4d1"
+          "sha256": "sha256:d30981c4595771f6a81aaa5a8b37cadc73c5b0f0101183b05d7e63407a18c5b3"
         },
         "display_name": "Artifact Customs",
         "distribution_kind": "agent-plugin",
@@ -97,7 +97,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "plugins/proseweaving/content-lock.json",
-          "sha256": "sha256:c23fe01c983cd97036e6ca1fed79bcf63678ed2d04a82ed04e3cf1fbb33ac0b3"
+          "sha256": "sha256:78b8bf12e63da3e57c3b4872b9b96c442b2164bbe49b342cdfb5f9928f04a554"
         },
         "display_name": "Proseweaving",
         "distribution_kind": "agent-plugin",
@@ -112,7 +112,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/surreal-intercom.json",
-          "sha256": "sha256:f441ea575679eaa947474d63dd386e144794308cae150fe3fbdcf59c1a49cd2c"
+          "sha256": "sha256:a76421a903c0f741d055fee78ac803a3a5f5f068fe1367c80f6a836d6939547f"
         },
         "display_name": "Surreal Intercom",
         "distribution_kind": "agent-plugin",

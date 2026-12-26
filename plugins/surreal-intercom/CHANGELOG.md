@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.8
+
 - Distinguish the current filesystem socket from older listeners that retain
   the same name after a Linux socket is replaced. Require a stable backing
   identity in both bounded samples.
@@ -51,3 +53,13 @@
   that an envelope's sender and actor are claims without authority. The
   Claude sender reference points its note that the child ends after the call
   at that decision.
+
+## 0.1.0-alpha.7
+
+- Extract communication procedures, mailbox, envelope, and directional senders
+  into an independently usable one-skill plugin with contained resources.
+- Preserve original message/attempt identities and conservative outcomes during
+  coordinated caller migration from Rolecasting.
+- Support explicitly selected Daybreak tasks on the same local Codex child
+  after caller-owned creation, an ordinary bootstrap, and saved-selection
+  readback. Retain partial outcomes for reconciliation.

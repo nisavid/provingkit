@@ -5,6 +5,11 @@
 - Align the source and Claude adapter versions with the Kit's synchronized
   `0.1.0-trunk` development identity.
 
+## 0.1.0-alpha.8
+
+- Synchronize the source and Claude adapter versions with Provingkit
+  `0.1.0-alpha.8`.
+
 - Use Claude Fable 5.2 as the exceptional-tier baseline, the Claude Sage
   Ultracode target, and the authorized deep-cognition fallback for actual
   cybersecurity work. Require current proof for the selected pair on its
@@ -85,6 +90,11 @@
   same-leader verification observation and strict usability Boolean, preserve
   completed-but-blocked or unverified results as unusable, and reject a usable
   non-completed terminal.
+
+## 0.1.0-alpha.7
+
+- Route addressed agent messages through Surreal Intercom. Rolecasting retains
+  worker selection, authority interpretation, and supervision.
 
 ## Historical source changes (mistakenly labeled 1.0.0)
 
