@@ -102,13 +102,15 @@ claude --plugin-dir ./plugin-claude.zip plugin list
 ```
 
 For persistent installation, [upload the Claude ZIPs to your account](#claude-web-and-desktop).
-Claude Code 2.1.273 or later syncs them when signed in with the same Claude
-account. Each time Claude Code starts, it downloads new and updated plugins in
+In a terminal, Claude Code 2.1.273 or later syncs them when signed in with the
+same Claude account. Each time it starts, it downloads new and updated plugins in
 the background, and the download can finish after your session opens. Start
 Claude Code, then run `claude plugin list` in another terminal. Once the list
 shows the version you uploaded, run `/reload-plugins` in your session or start
-another one. Updates sync after you replace the account's uploaded ZIPs. API-key
-and cloud-provider sessions do not use account sync.
+another one. For a Desktop Code session,
+[refresh Claude Desktop](#refresh-claude-desktop-after-an-update) instead.
+Updates sync after you replace the account's uploaded ZIPs. API-key and
+cloud-provider sessions do not use account sync.
 
 If you signed in on an earlier version of Claude Code, that sign-in does not
 cover account plugins until Claude Code renews it in the background. To get them
