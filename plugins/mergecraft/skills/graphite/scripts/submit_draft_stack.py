@@ -112,6 +112,8 @@ DISABLED_HOOK_EVENTS = (
     "p4-pre-submit",
     "post-index-change",
 )
+DISABLED_HOOK_EVENT_SET = frozenset(DISABLED_HOOK_EVENTS)
+HOOK_EVENT_CONFIG_KEYS = frozenset(("enabled", "jobs"))
 TRUSTED_SYSTEM_EXECUTABLES = {
     "git": Path("/usr/bin/git"),
     "ssh": Path("/usr/bin/ssh"),
@@ -622,6 +624,20 @@ def _run_raw(
     return result
 
 
+def _unsafe_hook_event_config_class(key: str) -> str | None:
+    normalized = key.lower()
+    if not normalized.startswith("hook."):
+        return None
+    name, separator, variable = normalized[len("hook.") :].rpartition(".")
+    if (
+        separator
+        and name in DISABLED_HOOK_EVENT_SET
+        and variable not in HOOK_EVENT_CONFIG_KEYS
+    ):
+        return "hook.<event>.*"
+    return None
+
+
 def _unsafe_git_config_class(key: str) -> str | None:
     normalized = key.lower()
     exact = {
@@ -665,7 +681,7 @@ def _unsafe_git_config_class(key: str) -> str | None:
     for pattern, config_class in patterns:
         if re.fullmatch(pattern, normalized, re.DOTALL):
             return config_class
-    return None
+    return _unsafe_hook_event_config_class(normalized)
 
 
 def _config_key_inventory(root: Path, *, includes: bool) -> list[tuple[str, str, str]]:
@@ -714,15 +730,20 @@ def _effective_config_sha256(root: Path, profile: str | None = None) -> str:
         fields.pop()
     if len(fields) % 3 != 0:
         raise GraphiteTransportError("Git configuration inventory is malformed")
-    inventory: list[dict[str, str]] = []
+    inventory: list[dict[str, str | None]] = []
     for index in range(0, len(fields), 3):
         scope, origin, key_value = fields[index : index + 3]
-        if "\n" not in key_value:
+        key, separator, value = key_value.partition("\n")
+        if not key:
             raise GraphiteTransportError("Git configuration inventory is malformed")
-        key, value = key_value.split("\n", 1)
         if scope != "command":
             inventory.append(
-                {"scope": scope, "origin": origin, "key": key, "value": value}
+                {
+                    "scope": scope,
+                    "origin": origin,
+                    "key": key,
+                    "value": value if separator else None,
+                }
             )
     inventory.insert(0, {"config_profile": profile})
     encoded = json.dumps(
@@ -970,24 +991,41 @@ def _require_hooks_kept_off(
         and key.lower().endswith(".command")
         and len(key) >= len("hook.") + len(".command")
     }
+    events: set[str] = set()
+    if names:
+        declared = _configured_hook_events(root)
+        for name in names:
+            hook_events = declared.get(name, [])
+            # A hook this tool has no switch for cannot be kept switched off:
+            # one with no event, one for an event outside the list, or one
+            # named like an event, which makes the event switch ambiguous.
+            if (
+                name.lower() in DISABLED_HOOK_EVENT_SET
+                or not hook_events
+                or any(
+                    event not in DISABLED_HOOK_EVENT_SET for event in hook_events
+                )
+            ):
+                raise GraphiteTransportError(
+                    "unsafe Git configuration: hook.*.command"
+                )
+            events.update(hook_events)
+    # A non-event-level key under an event's name (such as
+    # `hook.<event>.parallel`, even without a value or a matching `.command`)
+    # can make Git treat the event name as a hook friendly-name and ignore the
+    # per-event switch. Refuse it across every loaded scope before probing.
+    colliding_classes = {
+        config_class
+        for scope, _origin, key in inventory
+        if scope != "command"
+        if (config_class := _unsafe_hook_event_config_class(key)) is not None
+    }
+    if colliding_classes:
+        raise GraphiteTransportError(
+            "unsafe Git configuration: " + ",".join(sorted(colliding_classes))
+        )
     if not names:
         return
-    declared = _configured_hook_events(root)
-    events: set[str] = set()
-    for name in names:
-        hook_events = declared.get(name, [])
-        # A hook this tool has no switch for cannot be kept switched off: one
-        # with no event, one for an event outside the list, or one named like
-        # an event, which makes the event switch ambiguous.
-        if (
-            name in DISABLED_HOOK_EVENTS
-            or not hook_events
-            or any(event not in DISABLED_HOOK_EVENTS for event in hook_events)
-        ):
-            raise GraphiteTransportError(
-                "unsafe Git configuration: hook.*.command"
-            )
-        events.update(hook_events)
     probe_names = ("probe", "") if "" in names else ("probe",)
     pending = {
         (probe_name, event) for probe_name in probe_names for event in events

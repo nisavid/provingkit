@@ -86,7 +86,13 @@ restack or unchanged resubmission does not reacquire relations or settings.
    it out: the tool first tries the switch for that hook's events in a scratch
    repository that loads no global/system config, and stops when the installed
    Git is not shown to honor it, or when such a hook has no event, names an
-   event the tool does not switch off, or is named like an event.
+   event the tool does not switch off, or is named like an event. Both profiles
+   also stop before probing when repository, worktree, or (in the default
+   profile) global/system or included configuration sets any key other than
+   `enabled` or `jobs` under a switched-off event's name (such as
+   `hook.<event>.parallel`, including valueless declarations), because Git can
+   treat that name as a hook friendly-name and ignore the per-event switch;
+   ordinary hook names with `.parallel` stay allowed.
    These settings reach the commands the tool starts in this repository. They
    do not reach the repository that receives a push, which runs its own Git
    process: a hosting service runs its server-side hooks as it does for any

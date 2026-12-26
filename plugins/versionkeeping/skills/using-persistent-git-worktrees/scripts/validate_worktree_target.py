@@ -81,6 +81,7 @@ DISABLED_HOOK_EVENTS = (
     "post-index-change",
 )
 DISABLED_HOOK_EVENT_SET = frozenset(DISABLED_HOOK_EVENTS)
+HOOK_EVENT_CONFIG_KEYS = frozenset(("enabled", "jobs"))
 WORKTREE_TRIGGER_HOOK_EVENTS = (
     "post-checkout",
     "post-index-change",
@@ -96,6 +97,20 @@ GIT_ENV_ALLOWLIST = {
     "TMPDIR",
     "USER",
 }
+
+
+def _unsafe_hook_event_config_class(key: str) -> str | None:
+    normalized = key.lower()
+    if not normalized.startswith("hook."):
+        return None
+    name, separator, variable = normalized[len("hook.") :].rpartition(".")
+    if (
+        separator
+        and name in DISABLED_HOOK_EVENT_SET
+        and variable not in HOOK_EVENT_CONFIG_KEYS
+    ):
+        return "hook.<event>.*"
+    return None
 
 
 def unsafe_git_config_class(key: str) -> str | None:
@@ -124,6 +139,9 @@ def unsafe_git_config_class(key: str) -> str | None:
         return "filter.*.(clean|smudge|process)"
     if re.fullmatch(r"hook\..*\.command", normalized, re.DOTALL):
         return "hook.*.command"
+    hook_event_class = _unsafe_hook_event_config_class(normalized)
+    if hook_event_class is not None:
+        return hook_event_class
     if re.fullmatch(r"gpg\..*\.program", normalized, re.DOTALL):
         return "gpg.*.program"
     if re.fullmatch(r"credential(?:\..*)?\.helper", normalized, re.DOTALL):
@@ -804,7 +822,7 @@ def _extract_configured_hook_events(
     all_events: set[str] = set()
     all_admissible = True
     for hook_name in hook_command_names:
-        if hook_name in invalid_hooks or hook_name in DISABLED_HOOK_EVENT_SET:
+        if hook_name in invalid_hooks or hook_name.lower() in DISABLED_HOOK_EVENT_SET:
             all_admissible = False
             continue
         events = events_by_hook.get(hook_name, [])
@@ -1101,7 +1119,7 @@ def establish_inert_git_policy(
         if config_class is not None:
             unsafe_classes.add(config_class)
 
-    if "hook.*.command" in unsafe_classes:
+    if unsafe_classes == {"hook.*.command"}:
         hook_names, hook_events, all_admissible = _extract_configured_hook_events(
             inventory
         )

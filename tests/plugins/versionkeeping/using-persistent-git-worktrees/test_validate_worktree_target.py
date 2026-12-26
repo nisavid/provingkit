@@ -197,19 +197,30 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             "submodule.attack.update": "submodule.*.update",
             "submodule..update": "submodule.*.update",
         }
+        for event in module.DISABLED_HOOK_EVENTS:
+            cases[f"hook.{event}.command"] = "hook.*.command"
+            cases[f"hook.{event}.parallel"] = "hook.<event>.*"
+            cases[f"HOOK.{event}.PARALLEL"] = "hook.<event>.*"
+            cases[f"hook.{event.upper()}.parallel"] = "hook.<event>.*"
+            cases[f"hook.{event}.event"] = "hook.<event>.*"
+            cases[f"hook.{event}.timeout"] = "hook.<event>.*"
         for key, config_class in cases.items():
             with self.subTest(key=key):
                 self.assertEqual(
                     module.unsafe_git_config_class(key),
                     config_class,
                 )
-        for benign in (
+        benign_keys = [
             "remote.origin.url",
             "remote.origin.fetch",
             "branch.main.merge",
             "branch.main.remote",
             "hook.x.event",
             "hook..event",
+            "hook.x.parallel",
+            "hook..parallel",
+            "hook.post-checkout.extra.parallel",
+            "hook.jobs",
             "filter.lfs.required",
             "diff.algorithm",
             "merge.conflictstyle",
@@ -221,7 +232,12 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             "credential.usehttppath",
             "protocol.version",
             "gpg.format",
-        ):
+        ]
+        for event in module.DISABLED_HOOK_EVENTS:
+            benign_keys.extend(
+                (f"hook.{event}.enabled", f"hook.{event}.jobs", f"hook.{event}")
+            )
+        for benign in benign_keys:
             with self.subTest(benign=benign):
                 self.assertIsNone(module.unsafe_git_config_class(benign))
 
@@ -2344,6 +2360,143 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                     self.assertIn("hook.*.command", payload["reason"])
                     self.assertNotIn(secret, result.stdout + result.stderr)
                     self.assertFalse((base / "project.wt").exists())
+
+    def test_creation_blocks_colliding_event_named_hook_keys(self) -> None:
+        module = load_validator_module()
+        scenarios = (
+            ("parallel-true", '[hook "post-checkout"]\n\tparallel = true\n'),
+            ("parallel-valueless", '[hook "post-checkout"]\n\tparallel\n'),
+            ("parallel-false", '[hook "post-checkout"]\n\tparallel = false\n'),
+            ("unknown-event-key", '[hook "post-checkout"]\n\ttimeout = 10\n'),
+            ("event-key-under-event-name", '[hook "post-checkout"]\n\tevent = pre-push\n'),
+        )
+        for location in ("direct", "included", "worktree"):
+            for with_command in (True, False):
+                for label, collision_cfg in scenarios:
+                    if not with_command and label not in (
+                        "parallel-true",
+                        "parallel-valueless",
+                        "unknown-event-key",
+                    ):
+                        continue
+                    with self.subTest(
+                        location=location, with_command=with_command, label=label
+                    ):
+                        with tempfile.TemporaryDirectory() as scratch:
+                            base = Path(scratch).resolve()
+                            base.chmod(0o700)
+                            clone = base / "project"
+                            self._init_committed_clone(clone)
+                            marker = base / "hook-ran"
+                            secret = "event-collision-secret-61f8"
+                            attack_cfg = (
+                                '[hook "attack"]\n'
+                                "\tevent = post-checkout\n"
+                                f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                                if with_command
+                                else ""
+                            )
+                            if location == "direct":
+                                with (clone / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write(attack_cfg + collision_cfg)
+                            elif location == "included":
+                                inc = clone / ".git/hooks.cfg"
+                                inc.write_text(
+                                    attack_cfg + collision_cfg, encoding="utf-8"
+                                )
+                                inc.chmod(0o600)
+                                with (clone / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write("[include]\n\tpath = hooks.cfg\n")
+                            else:
+                                with (clone / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write(
+                                        attack_cfg
+                                        + "[extensions]\n\tworktreeConfig = true\n"
+                                    )
+                                wt_cfg = clone / ".git/config.worktree"
+                                wt_cfg.write_text(collision_cfg, encoding="utf-8")
+                                wt_cfg.chmod(0o600)
+
+                            receipt = module.validated_target(
+                                clone, "feature", "topic/feature"
+                            )
+                            with mock.patch.object(
+                                module, "git_honors_hook_event_switch"
+                            ) as probe:
+                                with self.assertRaises(module.InvalidTarget) as raised:
+                                    module.create_worktree(receipt)
+                            self.assertIn("hook.<event>.*", str(raised.exception))
+                            self.assertNotIn(secret, str(raised.exception))
+                            probe.assert_not_called()
+                            self.assertFalse(marker.exists())
+                            self.assertFalse((base / "project.wt").exists())
+
+    def test_ordinary_configured_hook_with_parallel_stays_allowed(self) -> None:
+        module = load_validator_module()
+        honors_switch, _supported = self._host_git_hook_switch_support()
+        for location in ("direct", "included", "worktree"):
+            for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
+                with self.subTest(location=location, parallel=parallel_line.strip()):
+                    with tempfile.TemporaryDirectory() as scratch:
+                        base = Path(scratch).resolve()
+                        base.chmod(0o700)
+                        clone = base / "project"
+                        self._init_committed_clone(clone)
+                        marker = base / "hook-ran"
+                        hook_cfg = (
+                            '[hook "team"]\n'
+                            "\tevent = post-checkout\n"
+                            f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                            f"{parallel_line}"
+                            '[hook "post-checkout"]\n'
+                            "\tjobs = 4\n"
+                        )
+                        if location == "direct":
+                            with (clone / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write(hook_cfg)
+                        elif location == "included":
+                            inc = clone / ".git/hooks.cfg"
+                            inc.write_text(hook_cfg, encoding="utf-8")
+                            inc.chmod(0o600)
+                            with (clone / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write("[include]\n\tpath = hooks.cfg\n")
+                        else:
+                            with (clone / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write(
+                                    "[extensions]\n\tworktreeConfig = true\n"
+                                )
+                            wt_cfg = clone / ".git/config.worktree"
+                            wt_cfg.write_text(hook_cfg, encoding="utf-8")
+                            wt_cfg.chmod(0o600)
+
+                        result = self._run_validator_for(clone)
+                        if honors_switch:
+                            self.assertEqual(
+                                result.returncode, 0, result.stdout + result.stderr
+                            )
+                            self.assertEqual(
+                                json.loads(result.stdout)["status"], "created"
+                            )
+                        else:
+                            self.assertEqual(
+                                result.returncode, 2, result.stdout + result.stderr
+                            )
+                            payload = json.loads(result.stdout)
+                            self.assertEqual(payload["status"], "blocked")
+                            self.assertIn("hook.*.command", payload["reason"])
+                        self.assertFalse(marker.exists())
 
     def test_hook_event_switches_apply_to_every_git_command(self) -> None:
         module = load_validator_module()

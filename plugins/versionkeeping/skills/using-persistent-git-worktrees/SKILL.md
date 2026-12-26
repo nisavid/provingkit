@@ -54,7 +54,12 @@ Git hooks and terminal prompts; disables implicit signing; switches configured
 hooks off per event (`hook.<event>.enabled=false`) on every Git command it runs
 so it never runs a configured hook, blocking on a configured hook when the
 installed Git is not shown to honor the switch or when a hook targets an event
-the creator does not switch off; follows plain repository `include.path` entries
+the creator does not switch off; rejects any key other than `enabled` or `jobs`
+under a switched-off event's name (such as `hook.<event>.parallel`, including
+valueless declarations) across direct, included, and worktree configuration
+before probing because Git can treat that name as a hook friendly-name and
+ignore the per-event switch, while keeping ordinary hook names with `.parallel`
+allowed; follows plain repository `include.path` entries
 whose targets are readable regular files passing its ownership, permission,
 symlink, cycle, and nesting-depth rules and judges every key they bring in,
 while refusing conditional includes (`includeIf`), per-worktree includes, and
@@ -64,6 +69,18 @@ config values or include targets; uses a credential-minimized environment;
 closes stdin; bounds every Git call; and verifies the resulting worktree's exact
 symbolic branch. Any timeout or failure after the mutator starts is `unknown`,
 even when no target directory remains; raw Git stderr is not returned.
+
+A worktree can be created in a repository that guarded publication
+(`checkpointing-and-publishing-git-work`) will still refuse. The worktree
+creator runs only local worktree commands with verified hook suppression, so it
+admits vetted plain repository `include.path` files and switched-off repository
+configured hooks (`hook.*.command`). Guarded publication drives remote
+transport and credentials and rejects repository includes and repository
+configured hooks in both profiles before producing a ready plan. If the work
+will later publish through guarded publication, those repository settings need
+an authorized change before planning; the worktree and local work remain
+intact.
+
 When a hook is installed for an event the creator switches off, the creator
 prints one `notice:` line on standard error that names each hook left out:
 every executable hook file in the main clone's hooks directory, and every hook

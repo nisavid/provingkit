@@ -555,19 +555,30 @@ class GraphiteTransportTests(unittest.TestCase):
             "submodule.attack.update": "submodule.*.update",
             "submodule..update": "submodule.*.update",
         }
+        for event in GRAPHITE.DISABLED_HOOK_EVENTS:
+            cases[f"hook.{event}.command"] = "hook.*.command"
+            cases[f"hook.{event}.parallel"] = "hook.<event>.*"
+            cases[f"HOOK.{event}.PARALLEL"] = "hook.<event>.*"
+            cases[f"hook.{event.upper()}.parallel"] = "hook.<event>.*"
+            cases[f"hook.{event}.event"] = "hook.<event>.*"
+            cases[f"hook.{event}.timeout"] = "hook.<event>.*"
         for key, config_class in cases.items():
             with self.subTest(key=key):
                 self.assertEqual(
                     GRAPHITE._unsafe_git_config_class(key),
                     config_class,
                 )
-        for benign in (
+        benign_keys = [
             "remote.origin.url",
             "remote.origin.fetch",
             "branch.main.merge",
             "branch.main.remote",
             "hook.x.event",
             "hook..event",
+            "hook.x.parallel",
+            "hook..parallel",
+            "hook.pre-push.extra.parallel",
+            "hook.jobs",
             "filter.lfs.required",
             "diff.algorithm",
             "merge.conflictstyle",
@@ -579,7 +590,12 @@ class GraphiteTransportTests(unittest.TestCase):
             "credential.usehttppath",
             "protocol.version",
             "gpg.format",
-        ):
+        ]
+        for event in GRAPHITE.DISABLED_HOOK_EVENTS:
+            benign_keys.extend(
+                (f"hook.{event}.enabled", f"hook.{event}.jobs", f"hook.{event}")
+            )
+        for benign in benign_keys:
             with self.subTest(benign=benign):
                 self.assertIsNone(GRAPHITE._unsafe_git_config_class(benign))
 
@@ -1157,6 +1173,148 @@ class GraphiteTransportTests(unittest.TestCase):
                         self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
                     probe.assert_not_called()
             self.assertFalse(marker.exists())
+
+    def test_event_named_hook_keys_are_refused_before_probing(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            base_config = (repo / ".git/config").read_bytes()
+            worktree_config = repo / ".git/config.worktree"
+            global_include = home / "included.gitconfig"
+            team_hook = (
+                '[hook "team"]\n'
+                f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                "\tevent = reference-transaction\n"
+            )
+            scenarios = (
+                ("local-parallel-true", "local", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+                ("local-parallel-valueless", "local", True, '[hook "reference-transaction"]\n\tparallel\n'),
+                ("local-parallel-no-hook", "local", False, '[hook "pre-push"]\n\tparallel = true\n'),
+                ("local-unknown-key", "local", False, '[hook "pre-push"]\n\ttimeout = 10\n'),
+                ("local-event-key", "local", False, '[hook "pre-push"]\n\tevent = pre-push\n'),
+                ("worktree-parallel-true", "worktree", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+                ("worktree-parallel-valueless", "worktree", True, '[hook "reference-transaction"]\n\tparallel\n'),
+                ("global-parallel-true", "global", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+                ("global-parallel-valueless", "global", True, '[hook "reference-transaction"]\n\tparallel\n'),
+                ("global-parallel-no-hook", "global", False, '[hook "pre-push"]\n\tparallel = true\n'),
+                ("global-included-parallel-true", "global-included", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+                ("global-included-parallel-valueless", "global-included", True, '[hook "reference-transaction"]\n\tparallel\n'),
+            )
+            for label, location, with_global_hook, collision in scenarios:
+                with self.subTest(case=label):
+                    (repo / ".git/config").write_bytes(base_config)
+                    worktree_config.unlink(missing_ok=True)
+                    global_include.unlink(missing_ok=True)
+                    global_text = team_hook if with_global_hook else ""
+                    if location == "local":
+                        with (repo / ".git/config").open(
+                            "a", encoding="utf-8"
+                        ) as handle:
+                            handle.write(collision)
+                    elif location == "worktree":
+                        with (repo / ".git/config").open(
+                            "a", encoding="utf-8"
+                        ) as handle:
+                            handle.write("[extensions]\n\tworktreeConfig = true\n")
+                        worktree_config.write_text(collision, encoding="utf-8")
+                    elif location == "global":
+                        global_text += collision
+                    else:
+                        global_include.write_text(collision, encoding="utf-8")
+                        global_text += f"[include]\n\tpath = {global_include}\n"
+                    (home / ".gitconfig").write_text(global_text, encoding="utf-8")
+
+                    with (
+                        self._user_environment(home, "host-compatible"),
+                        mock.patch.object(
+                            GRAPHITE, "_git_honors_hook_event_switch"
+                        ) as probe,
+                    ):
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError,
+                            r"hook\.<event>\.\*",
+                        ):
+                            GRAPHITE._run(
+                                ["git", "symbolic-ref", "HEAD", "refs/heads/probe"],
+                                cwd=repo,
+                            )
+                        self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                    probe.assert_not_called()
+            self.assertFalse(marker.exists())
+
+    def test_ordinary_hook_parallel_and_event_settings_stay_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            base_config = (repo / ".git/config").read_bytes()
+            with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write(
+                    '[hook "team"]\n\tparallel\n'
+                    '[hook "pre-push"]\n\tenabled = false\n\tjobs = 4\n'
+                )
+            with self._user_environment(home, "host-compatible"):
+                GRAPHITE._run(["git", "status", "--porcelain"], cwd=repo)
+
+            for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
+                with self.subTest(parallel=parallel_line.strip()):
+                    (repo / ".git/config").write_bytes(base_config)
+                    marker.unlink(missing_ok=True)
+                    GRAPHITE._HOOK_SWITCH_VERIFIED.clear()
+                    (home / ".gitconfig").write_text(
+                        '[hook "team"]\n'
+                        f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                        "\tevent = reference-transaction\n"
+                        f"{parallel_line}",
+                        encoding="utf-8",
+                    )
+                    with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(
+                            f'[hook "team"]\n{parallel_line}'
+                            '[hook "reference-transaction"]\n'
+                            "\tenabled = true\n\tjobs = 4\n"
+                        )
+                    if not host_git_switches_off_configured_hooks():
+                        self._assert_configured_hook_is_refused(
+                            repo, home, marker, "reference-transaction"
+                        )
+                        continue
+                    head = "refs/heads/probe"
+                    with self._user_environment(home, "host-compatible"):
+                        GRAPHITE._run(
+                            ["git", "symbolic-ref", "HEAD", head], cwd=repo
+                        )
+                        GRAPHITE._run(
+                            ["git", "symbolic-ref", "HEAD", "refs/heads/main"],
+                            cwd=repo,
+                        )
+                    self.assertFalse(marker.exists())
+                    # Control: an ordinary Git command with that configuration runs it.
+                    subprocess.run(
+                        ["/usr/bin/git", "-C", str(repo), "symbolic-ref", "HEAD", head],
+                        check=True,
+                        capture_output=True,
+                        env={
+                            **os.environ,
+                            "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
+                            "GIT_CONFIG_NOSYSTEM": "1",
+                        },
+                    )
+                    self.assertTrue(marker.exists())
+                    subprocess.run(
+                        [
+                            "/usr/bin/git",
+                            "-C",
+                            str(repo),
+                            "symbolic-ref",
+                            "HEAD",
+                            "refs/heads/main",
+                        ],
+                        check=True,
+                        capture_output=True,
+                        env={
+                            **os.environ,
+                            "GIT_CONFIG_GLOBAL": os.devnull,
+                            "GIT_CONFIG_NOSYSTEM": "1",
+                        },
+                    )
 
     def test_notice_does_not_speak_for_the_repository_that_receives_the_push(
         self,

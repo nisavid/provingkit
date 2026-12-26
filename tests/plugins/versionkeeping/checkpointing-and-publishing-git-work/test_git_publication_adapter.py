@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
+from functools import lru_cache
 from pathlib import Path
 from unittest import mock
 
@@ -77,6 +78,7 @@ def git_ignoring_command_config(key_pattern):
     return run
 
 
+@lru_cache(maxsize=None)
 def switches_off_configured_hooks(git_executable):
     """Try one Git executable, apart from the adapter's own check.
 
@@ -86,10 +88,11 @@ def switches_off_configured_hooks(git_executable):
     defines one expects the refusal there.
     """
     environment = {
-        **os.environ,
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_SYSTEM": os.devnull,
+        "LC_ALL": "C",
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
     }
     with tempfile.TemporaryDirectory() as scratch:
         marker = Path(scratch) / "hook-ran"
@@ -206,19 +209,30 @@ class RequestTests(unittest.TestCase):
             "submodule.attack.update": "submodule.*.update",
             "submodule..update": "submodule.*.update",
         }
+        for event in adapter.DISABLED_HOOK_EVENTS:
+            cases[f"hook.{event}.command"] = "hook.*.command"
+            cases[f"hook.{event}.parallel"] = "hook.<event>.*"
+            cases[f"HOOK.{event}.PARALLEL"] = "hook.<event>.*"
+            cases[f"hook.{event.upper()}.parallel"] = "hook.<event>.*"
+            cases[f"hook.{event}.event"] = "hook.<event>.*"
+            cases[f"hook.{event}.timeout"] = "hook.<event>.*"
         for key, config_class in cases.items():
             with self.subTest(key=key):
                 self.assertEqual(
                     adapter._unsafe_git_config_class(key),
                     config_class,
                 )
-        for benign in (
+        benign_keys = [
             "remote.origin.url",
             "remote.origin.fetch",
             "branch.main.merge",
             "branch.main.remote",
             "hook.x.event",
             "hook..event",
+            "hook.x.parallel",
+            "hook..parallel",
+            "hook.pre-push.extra.parallel",
+            "hook.jobs",
             "filter.lfs.required",
             "diff.algorithm",
             "merge.conflictstyle",
@@ -230,7 +244,12 @@ class RequestTests(unittest.TestCase):
             "credential.usehttppath",
             "protocol.version",
             "gpg.format",
-        ):
+        ]
+        for event in adapter.DISABLED_HOOK_EVENTS:
+            benign_keys.extend(
+                (f"hook.{event}.enabled", f"hook.{event}.jobs", f"hook.{event}")
+            )
+        for benign in benign_keys:
             with self.subTest(benign=benign):
                 self.assertIsNone(adapter._unsafe_git_config_class(benign))
 
@@ -1774,7 +1793,7 @@ class RepositoryPlanningTests(unittest.TestCase):
 
         Returns whether the user-level hook for `event` in `home` is refused.
         """
-        with adapter.GitRepository(self.repo) as repo:
+        with adapter.GitRepository(self.repo, config_profile="host-compatible") as repo:
             if switches_off_configured_hooks(repo.git_executable):
                 return False
         stderr = io.StringIO()
@@ -2042,7 +2061,10 @@ class RepositoryPlanningTests(unittest.TestCase):
             "update-ref",
             "refs/heads/probe",
             self.start,
-            env={"GIT_CONFIG_GLOBAL": str(home / ".gitconfig")},
+            env={
+                "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
         )
         self.assertTrue(marker.exists())
 
@@ -2117,6 +2139,126 @@ class RepositoryPlanningTests(unittest.TestCase):
                 probe.assert_not_called()
                 self.assertEqual(self._notices(stderr.getvalue()), [])
         self.assertFalse(marker.exists())
+
+    def test_event_named_hook_keys_are_refused_before_probing(self):
+        base_config = (self.repo / ".git/config").read_bytes()
+        worktree_config = self.repo / ".git/config.worktree"
+        home, marker = self._user_hook_home("")
+        global_include = home / "included.gitconfig"
+        team_hook = (
+            '[hook "team"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+            "\tevent = reference-transaction\n"
+        )
+        scenarios = (
+            ("local-parallel-true", "local", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+            ("local-parallel-valueless", "local", True, '[hook "reference-transaction"]\n\tparallel\n'),
+            ("local-parallel-no-hook", "local", False, '[hook "pre-push"]\n\tparallel = true\n'),
+            ("local-unknown-key", "local", False, '[hook "pre-push"]\n\ttimeout = 10\n'),
+            ("local-event-key", "local", False, '[hook "pre-push"]\n\tevent = pre-push\n'),
+            ("worktree-parallel-true", "worktree", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+            ("worktree-parallel-valueless", "worktree", True, '[hook "reference-transaction"]\n\tparallel\n'),
+            ("global-parallel-true", "global", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+            ("global-parallel-valueless", "global", True, '[hook "reference-transaction"]\n\tparallel\n'),
+            ("global-parallel-no-hook", "global", False, '[hook "pre-push"]\n\tparallel = true\n'),
+            ("global-included-parallel-true", "global-included", True, '[hook "reference-transaction"]\n\tparallel = true\n'),
+            ("global-included-parallel-valueless", "global-included", True, '[hook "reference-transaction"]\n\tparallel\n'),
+        )
+        for label, location, with_global_hook, collision in scenarios:
+            with self.subTest(case=label):
+                (self.repo / ".git/config").write_bytes(base_config)
+                worktree_config.unlink(missing_ok=True)
+                global_include.unlink(missing_ok=True)
+                global_text = team_hook if with_global_hook else ""
+                if location == "local":
+                    with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(collision)
+                elif location == "worktree":
+                    with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write("[extensions]\n\tworktreeConfig = true\n")
+                    worktree_config.write_text(collision, encoding="utf-8")
+                elif location == "global":
+                    global_text += collision
+                else:
+                    global_include.write_text(collision, encoding="utf-8")
+                    global_text += f"[include]\n\tpath = {global_include}\n"
+                (home / ".gitconfig").write_text(global_text, encoding="utf-8")
+
+                stderr = io.StringIO()
+                with (
+                    self._notice_environment(home, "host-compatible"),
+                    redirect_stderr(stderr),
+                ):
+                    with adapter.GitRepository(self.repo) as repo:
+                        with mock.patch.object(
+                            repo, "_git_honors_hook_event_switch"
+                        ) as probe:
+                            with self.assertRaises(adapter.PolicyGate) as raised:
+                                repo.run(["update-ref", "refs/heads/probe", self.start])
+                self.assertEqual(raised.exception.code, "UNSAFE_GIT_CONFIGURATION")
+                self.assertEqual(
+                    raised.exception.evidence, {"config_classes": ["hook.<event>.*"]}
+                )
+                probe.assert_not_called()
+                self.assertEqual(self._notices(stderr.getvalue()), [])
+        self.assertFalse(marker.exists())
+
+    def test_ordinary_hook_parallel_and_event_settings_stay_allowed(self):
+        base_config = (self.repo / ".git/config").read_bytes()
+        home, marker = self._user_hook_home("")
+        with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write(
+                '[hook "team"]\n\tparallel = true\n'
+                '[hook "pre-push"]\n\tenabled = false\n\tjobs = 4\n'
+            )
+        with self._notice_environment(home, "host-compatible"):
+            with adapter.GitRepository(self.repo) as repo:
+                repo.run(["status", "--porcelain"])
+
+        for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
+            with self.subTest(parallel=parallel_line.strip()):
+                (self.repo / ".git/config").write_bytes(base_config)
+                marker.unlink(missing_ok=True)
+                (home / ".gitconfig").write_text(
+                    '[hook "team"]\n'
+                    f'\tcommand = "touch {shlex.quote(str(marker))}"\n'
+                    "\tevent = reference-transaction\n"
+                    f"{parallel_line}",
+                    encoding="utf-8",
+                )
+                with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        f'[hook "team"]\n{parallel_line}'
+                        '[hook "reference-transaction"]\n\tenabled = true\n\tjobs = 4\n'
+                    )
+                if self._refuses_configured_hook(
+                    home, marker, "reference-transaction"
+                ):
+                    continue
+                with self._notice_environment(home, "host-compatible"):
+                    with adapter.GitRepository(self.repo) as repo:
+                        repo.run(["update-ref", "refs/heads/probe", self.start])
+                        repo.run(["update-ref", "-d", "refs/heads/probe"])
+                self.assertFalse(marker.exists())
+                # Control: an ordinary Git command with that configuration runs it.
+                git(
+                    self.repo,
+                    "update-ref",
+                    "refs/heads/probe",
+                    self.start,
+                    env={
+                        "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
+                        "GIT_CONFIG_NOSYSTEM": "1",
+                    },
+                )
+                self.assertTrue(marker.exists())
+                git(
+                    self.repo,
+                    "update-ref",
+                    "-d",
+                    "refs/heads/probe",
+                    env={"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+                )
 
 
 if __name__ == "__main__":

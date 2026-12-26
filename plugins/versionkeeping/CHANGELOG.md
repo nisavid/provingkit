@@ -4,6 +4,21 @@
 
 - Align the source and Claude adapter versions with the Kit's synchronized
   `0.1.0-trunk` development identity.
+- Tighten Git configuration and hook handling across
+  `using-persistent-git-worktrees` and `checkpointing-and-publishing-git-work`:
+  point every Git command at an empty hooks directory, switch hooks off per
+  event with scratch-probe verification, report skipped hooks on standard error,
+  recheck repository configuration around Git commands, and refuse any key other
+  than `enabled` or `jobs` under a switched-off hook event's name (including
+  `hook.<event>.parallel`, valueless keys, included files, and worktree config)
+  before probing while keeping ordinary hook names with `.parallel` allowed.
+- Document that `using-persistent-git-worktrees` can create a worktree in a
+  repository that guarded publication (`checkpointing-and-publishing-git-work`)
+  will still refuse: worktree creation runs only local worktree commands and
+  admits vetted plain repository `include.path` files and verified switched-off
+  repository configured hooks, whereas guarded publication drives remote
+  transport and credentials and rejects repository includes and repository
+  configured hooks in both profiles before planning.
 
 ## Historical source changes (mistakenly labeled 1.0.0)
 
