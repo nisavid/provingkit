@@ -44,9 +44,10 @@ CALLER_SUPPORT = ("Verified for Claude Code callers only; a Codex caller's part 
 
 # Adapter facts.
 # Every contact with the Antigravity CLI is described in this block, as
-# observed with agy 1.5.28 on 2026-12-10 and agy 1.5.32 on 2026-12-17. A
-# changed CLI changes this block and the reference's adapter facts, which say
-# the same to the caller. The release notes, not observation, supply
+# observed with agy 1.5.28 on 2026-12-10, agy 1.5.32 on 2026-12-17, and, where
+# marked, agy 1.6.4 on 2026-12-25. A changed CLI changes this block and the
+# reference's adapter facts, which say the same to the caller. The release
+# notes, not observation, supply
 # the print-timeout finish and the AGY_ERROR line; the help text supplies
 # --add-dir, and says that print mode expands skills unless
 # --disable-slash-commands, which the helper never passes, is given.

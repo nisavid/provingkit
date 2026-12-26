@@ -17,10 +17,11 @@ and a worker's questions are not carried back to the caller. When the helper
 returns, nothing in the worker's process group is left running, unless
 `worker_process.remaining_processes` is `kill_unconfirmed`: something there,
 such as a process that the worker started as another user, was not shown to have
-ended, and may still use the workspace. In observed runs, many of the worker's
-child processes ran outside that group. The helper neither stops nor checks
-those, so `remaining_processes` `none` and `worker_process.running` `false` do
-not cover them, and one could still be using the workspace.
+ended, and may still use the workspace. In observed runs, many processes that
+the worker started, directly or through others, ran outside that group. The
+helper neither stops nor checks those, so `remaining_processes` `none` and
+`worker_process.running` `false` do not cover them, and one could still be using
+the workspace.
 
 ## Bind The Operation
 
@@ -553,12 +554,12 @@ attempt identities can be used again under a new `operation_id`.
 ## Adapter Facts
 
 The helper's contact with Antigravity is limited to these facts, observed with
-`agy` 1.5.28 on 2026-12-10 and, where marked, with `agy` 1.5.32 on 2026-12-17.
-On 2026-12-11, four conversations of `agy` 1.5.29, each one turn without a tool
-call, showed the same transcript facts as far as they reach. No fact is tied
-to a version number. The helper keeps the facts it uses together in one block,
-so a changed CLI changes both that block of the helper and this section; the
-result reports the version that ran.
+`agy` 1.5.28 on 2026-12-10 and, where marked, with `agy` 1.5.32 on 2026-12-17
+and `agy` 1.6.4 on 2026-12-25. On 2026-12-11, four conversations of `agy`
+1.5.29, each one turn without a tool call, showed the same transcript facts as
+far as they reach. No fact is tied to a version number. The helper keeps the
+facts it uses together in one block, so a changed CLI changes both that block
+of the helper and this section; the result reports the version that ran.
 
 - `agy --version` prints the installed version on its first line, which the
   result reports.
