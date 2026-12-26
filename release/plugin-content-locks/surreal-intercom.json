@@ -21,7 +21,7 @@
     "skills/communicating-with-agents/references/native-codex-mailbox.md": "3e03276eb0f20df83afc17ca18e7ee3a0ca66fb322d56a7171045fee75cb0787",
     "skills/communicating-with-agents/references/native-peer-relay.md": "e781ddfcd65c68cd9de4e3fe8ee855d0b90947605e32dfe3a987d5ad1a3327b5",
     "skills/communicating-with-agents/references/peer-messages.md": "907601c16e493230062da47691fbfc493e1bc6d97960747de896d49f7b687c4a",
-    "skills/communicating-with-agents/scripts/antigravity_gemini_worker.py": "1dc9a73494278842207d4a7c3c1c28dbc7def3a59ee7b2639a40c9e63a6d401b",
+    "skills/communicating-with-agents/scripts/antigravity_gemini_worker.py": "4348188b7b9f29f58a3be6202c33a4cd3c4050d29719bf2948f6efe400873166",
     "skills/communicating-with-agents/scripts/claude_mcp_sender.py": "71e7cb15f082a2460d3bc14390e95359a1d0e0f6daf24c48be80b02b7e49a6d6",
     "skills/communicating-with-agents/scripts/claude_route_nomination.py": "132673acbffa4c7d61c4ab05799a36386706bc5e7e82d8b874ddb13c8ce82d32",
     "skills/communicating-with-agents/scripts/codex_capture.py": "9e4621bab683cb310b70df8326b7555d23932348ad8a73fe0bcb25c7c16228f2",

@@ -850,9 +850,21 @@ def signal_group(pgid, number):
         pass
 
 
-def group_alive(pgid):
+def group_alive(process):
+    """Whether any member of a started process's group remains."""
+    if process.returncode is not None:
+        # The leader was reaped, and no new process takes its number while a
+        # member remains: if any process has it, this group has ended.
+        try:
+            os.kill(process.pid, 0)
+        except ProcessLookupError:
+            pass  # No process has it, so the group check below decides.
+        except PermissionError:
+            return False
+        else:
+            return False
     try:
-        os.killpg(pgid, 0)
+        os.killpg(process.pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -862,32 +874,32 @@ def group_alive(pgid):
     return True
 
 
-def group_ends(pgid, seconds):
-    """Whether a group ends within the given time."""
+def group_ends(process, seconds):
+    """Whether a started process's group ends within the given time."""
     end = time.monotonic() + seconds
-    while group_alive(pgid):
+    while group_alive(process):
         if time.monotonic() >= end:
             return False
         time.sleep(0.1)
     return True
 
 
-def clear_group(pgid):
+def clear_group(process):
     """Stop what remains of an exited process's group, and say how it ended."""
-    if not group_alive(pgid):
+    if not group_alive(process):
         return "none"
-    signal_group(pgid, signal.SIGTERM)
-    if group_ends(pgid, TERMINATE_GRACE_SECONDS):
+    signal_group(process.pid, signal.SIGTERM)
+    if group_ends(process, TERMINATE_GRACE_SECONDS):
         return "terminated"
-    signal_group(pgid, signal.SIGKILL)
-    return "killed" if group_ends(pgid, KILL_CHECK_SECONDS) else "kill_unconfirmed"
+    signal_group(process.pid, signal.SIGKILL)
+    return "killed" if group_ends(process, KILL_CHECK_SECONDS) else "kill_unconfirmed"
 
 
 def process_start(pid):
     """A process's start time in clock ticks since boot, where /proc offers it."""
     try:
-        text = Path(f"/proc/{pid}/stat").read_text()
-        return int(text[text.rindex(")") + 2:].split()[19])
+        stat = Path(f"/proc/{pid}/stat").read_bytes()  # A name may not be UTF-8.
+        return int(stat[stat.rindex(b")") + 2:].split()[19])
     except (OSError, ValueError, IndexError):
         return None
 
@@ -948,7 +960,7 @@ def brief(arguments, cwd, seconds, keep_output, umask, with_errors=False):
             process.stdout.close()
         return None, None
     finally:
-        clear_group(process.pid)
+        clear_group(process)
     return process.returncode, output
 
 
@@ -1218,7 +1230,7 @@ def supervise(process, deadline, state):
             selector.close()
         process.stdout.close()
         process.stderr.close()
-        remaining = clear_group(process.pid)
+        remaining = clear_group(process)
     return stdout, stderr, stopped_by, interrupted, remaining
 
 

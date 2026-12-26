@@ -3544,6 +3544,48 @@ class Interruption(Caller):
                 self.assert_completed(result, response="Done.", conversation_id=NEW_CONVERSATION)
                 self.assertEqual(result["worker_process"]["remaining_processes"], remaining)
 
+    def test_a_later_process_with_the_ended_workers_number_is_left_alone(self):
+        later = self.start_later_process()
+        # The worker was reaped, its group emptied, and later got its number.
+        ended = types.SimpleNamespace(pid=later.pid, returncode=0)
+        kill = os.kill
+        for owner, probe in (("this user", kill),
+                             ("another user", mock.Mock(side_effect=PermissionError))):
+            with (self.subTest(owner=owner), mock.patch.object(os, "kill", probe),
+                  mock.patch.object(os, "killpg", wraps=os.killpg) as killpg):
+                self.assertEqual(load_helper(self).clear_group(ended), "none")
+                self.assertEqual([call for call in killpg.mock_calls if call.args[1]], [])
+                self.assertIsNone(later.poll())
+
+    def start_later_process(self):
+        """A process that leads its own group. Linux cuts its name to 15 bytes,
+        here in the middle of a character, so /proc shows it as invalid UTF-8."""
+        program = self.base / "\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430"
+        program.symlink_to(shutil.which("sleep"))
+        later = subprocess.Popen(["sleep", "30"], executable=program, start_new_session=True)
+        self.addCleanup(later.wait)
+        self.addCleanup(later.kill)
+        return later
+
+    def test_show_does_not_take_a_later_process_for_the_worker(self):
+        later = self.start_later_process()
+        (self.base / "worker.json").write_text(
+            json.dumps({"process_group": later.pid, "leader_start": 1}))
+        self.assertIs(load_helper(self).worker_running(self.base), False)
+
+    def test_cleanup_does_not_rely_on_proc(self):
+        # In a private PID namespace, /proc can still show another namespace's processes.
+        left = Path(str(self.calls_path) + ".left")
+        self.script(turn={"stdout": success("Done."), "leaves_process": "obeys SIGTERM"})
+        result = self.in_process(self.request(), process_start=lambda pid: 1)
+        self.addCleanup(self.kill_if_left, int(left.read_text()))
+        self.assertEqual(result["worker_process"]["remaining_processes"], "terminated")
+        self.assert_gone(int(left.read_text()))
+
+    def kill_if_left(self, pid):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
     def refusing_signals_to(self, chosen):
         """Refuse every signal to a group that chosen picks, as the system does
         when all that remains in a group belongs to another user."""
@@ -3600,6 +3642,8 @@ class Interruption(Caller):
                         os.kill(worker, signal.SIGKILL)
                 self.assertEqual(result["reason"], reason)
                 self.assertEqual(result["worker_process"]["stopped_by"], "kill_unconfirmed")
+                self.assertEqual(result["worker_process"]["remaining_processes"],
+                                 "kill_unconfirmed")
                 self.assertNotIn("was stopped", result["detail"])
                 self.assertIn("worker_process says whether it ended", result["detail"])
 
