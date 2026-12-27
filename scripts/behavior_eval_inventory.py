@@ -858,26 +858,21 @@ class _Renames:
         return sorted(path for path in {*before, *after} if before.get(path) != after.get(path))
 
     def unreviewed(self, base_source, candidate_source):
-        """List the candidate's mappings that still give an old name, or that a rename restated without a new review."""
+        """List the candidate's mappings that still give an old name, or that changed without a review of what they now say."""
         def accepted(source, path):
             document = source.json(path) if path in source.files else {}
             entries = document.get("entries") if isinstance(document, dict) else None
             return [entry for entry in entries if isinstance(entry, dict) and entry.get("status") == "accepted"
                     ] if isinstance(entries, list) else []
 
-        def coordinate(entry):
-            origin = entry.get("source")
-            return origin.get("path") if isinstance(origin, dict) else origin, entry.get("pointer")
-
         rows = []
         for path, fields in ((INPUT_MAP, INPUT_MAPPING_FIELDS), (EXPECTATION_MAP, EXPECTATION_MAPPING_FIELDS)):
-            restated = [coordinate(new) for entry in accepted(base_source, path)
-                        if (new := self.declaration(entry)) != entry]
+            before = accepted(base_source, path)
             rows.extend({"code": "renamed-mapping-unreviewed", "path": path,
                          "source": entry.get("source"), "pointer": entry.get("pointer")}
                         for entry in accepted(candidate_source, path)
                         if self.declaration(entry) != entry
-                        or coordinate(entry) in restated and not _reviewed(entry, fields))
+                        or self.rows and entry not in before and not _reviewed(entry, fields))
         return rows
 
 
@@ -894,8 +889,8 @@ def _rename_rows(source):
         document = source.json(RENAMES)
     except (InventoryError, core.ReceiptError) as error:
         return plugins, skills, [_refused(str(error))]
-    if (not isinstance(document, dict) or document.get("schema_version") != 1
-            or not isinstance(document.get("entries"), list)):
+    if (not isinstance(document, dict) or type(document.get("schema_version")) is not int
+            or document["schema_version"] != 1 or not isinstance(document.get("entries"), list)):
         return plugins, skills, [_refused("The list requires schema_version 1 and an entries array.")]
     for row in document["entries"]:
         valid = (isinstance(row, dict) and set(row) == {"old", "new", "decision"}

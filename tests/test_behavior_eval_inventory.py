@@ -2645,6 +2645,7 @@ class InventoryTests(unittest.TestCase):
             variants = {
                 "the review of the old names": {"review": old["review"]},
                 "no review": {"review": {}},
+                "another pointer and the old review": {"pointer": entry["pointer"][:-1] + "1", "review": old["review"]},
                 "a review that is not an object": {"review": "accepted"},
                 "a rejected decision": {"review": {**review, "decision": "rejected"}},
                 "a blank reference": {"review": {**review, "reference": " "}},
@@ -2805,6 +2806,8 @@ class InventoryTests(unittest.TestCase):
                 self.write(RENAMES, {"schema_version": 1, "entries": rows})
                 self.assert_refused(base, self.commit("list under test"), named, message)
         for document, message in (("not JSON", "invalid"), ({"schema_version": 2, "entries": [rename]}, "schema_version 1"),
+                                  ({"schema_version": True, "entries": [rename]}, "schema_version 1"),
+                                  ({"schema_version": 1.0, "entries": [rename]}, "schema_version 1"),
                                   ({"schema_version": 1, "entries": {}}, "entries array"), ([rename], "entries array")):
             with self.subTest(document=document):
                 self.write(RENAMES, document)
