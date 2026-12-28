@@ -127,12 +127,25 @@ class ProfileCorrespondenceTests(unittest.TestCase):
         self.assertEqual((result["status"], result["reason_code"]), ("fail", "closure-mismatch"))
         self.assertEqual(result["diagnostics"][0]["changes"], ["mode"])
 
-    def landed_fixture(self, profile="p24"):
+    def rename_member(self, case, old, new):
+        case.write(inventory.DEFINITION, {"membership": {"members": [
+            {"id": new, "content_identity": {"path": f"release/plugin-content-locks/{new}.json"}}]}})
+        for path in ("plugins/{}", "release/plugin-content-locks/{}.json"):
+            (case.repo / path.format(old)).rename(case.repo / path.format(new))
+
+    def landed_fixture(self, profile="p24", *, renamed_from=None):
+        """Build B, S, H, and C; with a former name, only B still uses it."""
         case = self.fixture(profile)
-        case.write("release/provingkit/definition-v1.json", {"membership": {"members": [
+        case.write(inventory.DEFINITION, {"membership": {"members": [
             {"id": "example", "content_identity": {"path": "release/plugin-content-locks/example.json"}}]}})
         case.write("plugins/example/topology.json", {"skills": {"writing": {}}})
+        if renamed_from:
+            self.rename_member(case, "example", renamed_from)
         case.base = case.commit("complete base inventory")
+        if renamed_from:
+            self.rename_member(case, renamed_from, "example")
+            case.write(inventory.RENAMES, {"schema_version": 1, "entries": [
+                {"old": renamed_from, "new": "example", "decision": "https://example.invalid/decision/1"}]})
         case.write(case.prefix + "/SKILL.md", "The reviewed changed skill.\n")
         case.candidate = case.commit("evaluated source")
         described = inventory.descriptor(case.repo, case.candidate, "example/writing")
@@ -193,6 +206,16 @@ class ProfileCorrespondenceTests(unittest.TestCase):
         landing["context_sha256"] = core.document_digest(context)
         result = inventory.check_landed(case.repo, context=context, landing=landing)
         self.assertEqual(result["status"], "pass", result)
+
+    def test_landed_check_passes_across_a_rename_from_the_original_base(self):
+        case, context, landing = self.landed_fixture(renamed_from="former")
+        self.assertIn("plugins/former/skills/writing/SKILL.md", inventory.Source(case.repo, case.base).files)
+        result = inventory.check_landed(case.repo, context=context, landing=landing)
+        self.assertEqual(result["status"], "pass", result)
+        self.assertEqual([row["skill"] for row in result["skills"]], ["example/writing"])
+        for side in ("reviewed", "landed"):
+            self.assertEqual([(row["old"], row["new"]) for row in result["comparisons"][side]["applied_renames"]],
+                             [("former", "example")])
 
     def test_normalized_prepared_p957_executes_its_matching_profile(self):
         case, context, landing = self.landed_fixture("p957")
