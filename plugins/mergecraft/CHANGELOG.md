@@ -13,6 +13,15 @@
   `hook.<event>.parallel`, worktree config, and included global/system files)
   before probing while keeping other hook names with a valued `.parallel`
   allowed, and handle valueless keys when digesting effective configuration.
+- Read `hook.<name>.enabled` and `hook.<event>.enabled` with Git's boolean
+  rules when listing skipped hooks, leaving out configured hooks that the
+  configuration already switches off while always naming executable hook files
+  even when their event is switched off. In `graphite`, tell the caller to
+  check before `execute` when `plan`'s notice names a `pre-push` hook or says
+  that the hooks could not be listed, to run a required check by hand before
+  executing or publish with an ordinary `git push` instead, and to report the
+  notice with the pushed commits and branches if it first appears during
+  `execute`.
 
 ## 0.1.0-alpha.8
 

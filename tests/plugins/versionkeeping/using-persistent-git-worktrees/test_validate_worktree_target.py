@@ -2439,7 +2439,9 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ("local", "hook.off.enabled", "no"),
             # No command: Git has nothing to run for this name.
             ("local", "hook.no-command.event", "post-checkout"),
-            # The user switched every post-merge hook off already.
+            # Switching post-merge off omits configured hooks for it, not the hook file.
+            ("local", "hook.post-merge-configured.command", "post-merge-command-text"),
+            ("local", "hook.post-merge-configured.event", "post-merge"),
             ("local", "hook.post-merge.enabled", "false"),
             # This tool's own switches are not the user's configuration.
             ("command", "hook.pre-push.enabled", "false"),
@@ -2453,14 +2455,203 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             [
                 'post-checkout (configured hook "Odd\\u001b[31m.name", local configuration)',
                 'post-checkout (configured hook "valueless", local configuration)',
+                "post-merge (hook file)",
                 'pre-push (configured hook "lint", local configuration)',
                 "pre-push (hook file)",
             ],
         )
         self.assertNotIn("command-text", "".join(names))
-        self.assertEqual(module.skipped_hook_names(entries, None), names[:3])
+        self.assertEqual(
+            module.skipped_hook_names(entries, None),
+            [name for name in names if not name.endswith("(hook file)")],
+        )
         self.assertIsNone(module.skipped_hooks_notice([]))
         self.assertIn("could not be listed", module.skipped_hooks_notice(None))
+
+    def test_skipped_hook_names_parse_git_booleans(self) -> None:
+        module = load_validator_module()
+        base = [
+            ("local", "hook.h.command", "cmd"),
+            ("local", "hook.h.event", "pre-push"),
+        ]
+        named = ['pre-push (configured hook "h", local configuration)']
+        for key in ("hook.h.enabled", "hook.pre-push.enabled"):
+            with self.subTest(equivalence=key):
+                self.assertEqual(
+                    module.skipped_hook_names([*base, ("local", key, "00")], None),
+                    module.skipped_hook_names([*base, ("local", key, "false")], None),
+                )
+                self.assertEqual(
+                    module.skipped_hook_names([*base, ("local", key, "00")], None), []
+                )
+
+        false_values = (
+            "", "false", "FALSE", "False", "no", "NO", "off", "OFF",
+            "0", "00", "000", "+0", "-0", "0x0", "0X00", "0b0", "0B0",
+            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k", "0b00k",
+            " 0", "\t0", "\n0", "\v0", "\f0", "\r0", " 00k",
+        )
+        true_values = (
+            None, "true", "TRUE", "True", "yes", "YES", "on", "ON",
+            "1", "01", "010", "0x1", "0b1", "-1", "+1", "2", "1k", " 1",
+            "2147483647", "-2147483648", "2097151k", "-2097152k", "1g", "-2g",
+            "2047m", "-2048m", "0x7fffffff", "-0x80000000", "017777777777",
+            "-020000000000",
+        )
+        ignored_values = (
+            "maybe", "f", "n", "t", "y", "0.0", "0 ", "0\n", "0 k", "0kb",
+            "08", "09", "0x", "0b", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            " false", "false ", "2147483648", "-2147483649", "2097152k",
+            "-2097153k", "2048m", "-2049m", "2g", "-3g", "99999999999999999999",
+            "1" + "0" * 5000, "\u0660", "0\u212a", "\u00a00", "ye\u017f",
+            "o\ufb00", "\x1c0",
+        )
+        groups = (
+            ("false", false_values, ([], [], [])),
+            ("true", true_values, (named, named, named)),
+            ("ignored", ignored_values, (named, [], named)),
+        )
+        for group, values, (alone, after_false, after_true) in groups:
+            for value in values:
+                with self.subTest(group=group, value=value):
+                    self.assertEqual(
+                        module.skipped_hook_names(
+                            [*base, ("local", "hook.h.enabled", value)], None
+                        ),
+                        alone,
+                    )
+                    self.assertEqual(
+                        module.skipped_hook_names(
+                            [
+                                *base,
+                                ("local", "hook.h.enabled", "false"),
+                                ("local", "hook.h.enabled", value),
+                            ],
+                            None,
+                        ),
+                        after_false,
+                    )
+                    self.assertEqual(
+                        module.skipped_hook_names(
+                            [
+                                *base,
+                                ("local", "hook.h.enabled", "true"),
+                                ("local", "hook.h.enabled", value),
+                            ],
+                            None,
+                        ),
+                        after_true,
+                    )
+
+        for first, second, expected in (
+            ("false", "maybe", []),
+            ("00", "2147483648", []),
+            ("true", "maybe", named),
+        ):
+            with self.subTest(event_switch=(first, second)):
+                self.assertEqual(
+                    module.skipped_hook_names(
+                        [
+                            *base,
+                            ("local", "hook.pre-push.enabled", first),
+                            ("local", "hook.pre-push.enabled", second),
+                        ],
+                        None,
+                    ),
+                    expected,
+                )
+
+    def test_creation_notice_uses_git_booleans_and_keeps_switched_off_event_hook_file(
+        self,
+    ) -> None:
+        honors_switch, _supported = self._host_git_hook_switch_support()
+        self._init_committed_clone(self.clone)
+        marker = self.root / "hook-ran"
+        secret = "boolean-hook-secret-6c9a12"
+        hooks = self.clone / ".git/hooks"
+        if hooks.is_dir():
+            shutil.rmtree(hooks)
+        hooks.mkdir()
+        for name in ("post-checkout", "post-merge", "pre-push"):
+            (hooks / name).write_text(
+                f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+                encoding="utf-8",
+            )
+            os.chmod(hooks / name, 0o755)
+        base_config = (self.clone / ".git/config").read_bytes()
+        event_switches = (
+            '[hook "post-checkout"]\n'
+            "\tenabled = false\n"
+            '[hook "post-merge"]\n'
+            "\tenabled = 00\n"
+        )
+        configured_hooks = (
+            '[hook "off-by-00"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            "\tenabled = 00\n"
+            '[hook "off-then-ignored"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            "\tenabled = false\n"
+            "\tenabled = maybe\n"
+            '[hook "on-then-ignored"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n"
+            "\tenabled = true\n"
+            "\tenabled = maybe\n"
+            '[hook "off-by-event-false"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = post-checkout\n"
+            '[hook "off-by-event-00"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = post-merge\n"
+        )
+        with (self.clone / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write(event_switches + configured_hooks)
+
+        result = self.run_validator(create=True)
+
+        if honors_switch:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "created")
+            self.assertEqual(
+                self._notices(result.stderr),
+                [
+                    "notice: Git hooks switched off for this run and not run: "
+                    "post-checkout (hook file); "
+                    "post-merge (hook file); "
+                    'pre-push (configured hook "on-then-ignored", local configuration); '
+                    "pre-push (hook file)"
+                ],
+            )
+        else:
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "blocked")
+            self.assertIn("hook.*.command", payload["reason"])
+            self.assertEqual(self._notices(result.stderr), [])
+            self.assertFalse((self.root / "project.wt").exists())
+            (self.clone / ".git/config").write_bytes(
+                base_config + event_switches.encode("utf-8")
+            )
+            hook_only = self.run_validator(create=True)
+            self.assertEqual(
+                hook_only.returncode, 0, hook_only.stdout + hook_only.stderr
+            )
+            self.assertEqual(json.loads(hook_only.stdout)["status"], "created")
+            self.assertEqual(
+                self._notices(hook_only.stderr),
+                [
+                    "notice: Git hooks switched off for this run and not run: "
+                    "post-checkout (hook file); "
+                    "post-merge (hook file); "
+                    "pre-push (hook file)"
+                ],
+            )
+            self.assertNotIn(secret, hook_only.stdout + hook_only.stderr)
+        self.assertFalse(marker.exists())
+        self.assertNotIn(secret, result.stdout + result.stderr)
 
     def test_filter_written_after_first_check_is_not_reported_created(self) -> None:
         module = load_validator_module()

@@ -26,6 +26,15 @@
   admits verified switched-off repository configured hooks, whereas guarded
   publication drives remote transport and credentials and rejects repository
   configured hooks in both profiles before planning.
+- Read `hook.<name>.enabled` and `hook.<event>.enabled` with Git's boolean
+  rules when listing skipped hooks, leaving out configured hooks that the
+  configuration already switches off while always naming executable hook files
+  even when their event is switched off. In `publication-execution.md`, tell
+  the caller to check before executing when the plan's notice names a
+  `pre-push` hook or says that the hooks could not be listed, to publish with
+  an ordinary `git push` instead if the push depends on that hook, and to
+  report the notice with the pushed commit and ref if it first appears during
+  execution.
 
 ## 0.1.0-alpha.8
 

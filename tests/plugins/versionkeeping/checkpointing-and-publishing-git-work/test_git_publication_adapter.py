@@ -1949,6 +1949,203 @@ class RepositoryPlanningTests(unittest.TestCase):
             "this run; the hooks that did not run in it could not be listed",
         )
 
+    def test_skipped_hook_names_parse_git_booleans(self):
+        base = [
+            ("global", "hook.h.command", "cmd"),
+            ("global", "hook.h.event", "pre-push"),
+        ]
+        named = ['pre-push (configured hook "h", global configuration)']
+        for key in ("hook.h.enabled", "hook.pre-push.enabled"):
+            with self.subTest(equivalence=key):
+                self.assertEqual(
+                    adapter._skipped_hook_names([*base, ("local", key, "00")], None),
+                    adapter._skipped_hook_names([*base, ("local", key, "false")], None),
+                )
+                self.assertEqual(
+                    adapter._skipped_hook_names([*base, ("local", key, "00")], None),
+                    [],
+                )
+
+        false_values = (
+            "", "false", "FALSE", "False", "no", "NO", "off", "OFF",
+            "0", "00", "000", "+0", "-0", "0x0", "0X00", "0b0", "0B0",
+            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k", "0b00k",
+            " 0", "\t0", "\n0", "\v0", "\f0", "\r0", " 00k",
+        )
+        true_values = (
+            None, "true", "TRUE", "True", "yes", "YES", "on", "ON",
+            "1", "01", "010", "0x1", "0b1", "-1", "+1", "2", "1k", " 1",
+            "2147483647", "-2147483648", "2097151k", "-2097152k", "1g", "-2g",
+            "2047m", "-2048m", "0x7fffffff", "-0x80000000", "017777777777",
+            "-020000000000",
+        )
+        ignored_values = (
+            "maybe", "f", "n", "t", "y", "0.0", "0 ", "0\n", "0 k", "0kb",
+            "08", "09", "0x", "0b", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            " false", "false ", "2147483648", "-2147483649", "2097152k",
+            "-2097153k", "2048m", "-2049m", "2g", "-3g", "99999999999999999999",
+            "1" + "0" * 5000, "\u0660", "0\u212a", "\u00a00", "ye\u017f",
+            "o\ufb00", "\x1c0",
+        )
+        groups = (
+            ("false", false_values, ([], [], [])),
+            ("true", true_values, (named, named, named)),
+            ("ignored", ignored_values, (named, [], named)),
+        )
+        for group, values, (alone, after_false, after_true) in groups:
+            for value in values:
+                with self.subTest(group=group, value=value):
+                    self.assertEqual(
+                        adapter._skipped_hook_names(
+                            [*base, ("global", "hook.h.enabled", value)], None
+                        ),
+                        alone,
+                    )
+                    self.assertEqual(
+                        adapter._skipped_hook_names(
+                            [
+                                *base,
+                                ("global", "hook.h.enabled", "false"),
+                                ("global", "hook.h.enabled", value),
+                            ],
+                            None,
+                        ),
+                        after_false,
+                    )
+                    self.assertEqual(
+                        adapter._skipped_hook_names(
+                            [
+                                *base,
+                                ("global", "hook.h.enabled", "true"),
+                                ("global", "hook.h.enabled", value),
+                            ],
+                            None,
+                        ),
+                        after_true,
+                    )
+
+        for first, second, expected in (
+            ("false", "maybe", []),
+            ("00", "2147483648", []),
+            ("true", "maybe", named),
+        ):
+            with self.subTest(event_switch=(first, second)):
+                self.assertEqual(
+                    adapter._skipped_hook_names(
+                        [
+                            *base,
+                            ("local", "hook.pre-push.enabled", first),
+                            ("local", "hook.pre-push.enabled", second),
+                        ],
+                        None,
+                    ),
+                    expected,
+                )
+
+    def test_skipped_hook_names_keep_hook_file_when_event_switched_off(self):
+        hooks = self.root / "event-off-hooks"
+        hooks.mkdir(mode=0o700)
+        for name in ("post-merge", "pre-push"):
+            (hooks / name).write_text("#!/bin/sh\n", encoding="utf-8")
+            (hooks / name).chmod(0o700)
+        for values in (("false",), ("00",), ("false", "maybe")):
+            with self.subTest(values=values):
+                entries = [
+                    ("global", "hook.event-off.command", "cmd"),
+                    ("global", "hook.event-off.event", "post-merge"),
+                    ("global", "hook.active.command", "cmd"),
+                    ("global", "hook.active.event", "pre-push"),
+                    *(
+                        ("local", "hook.post-merge.enabled", value)
+                        for value in values
+                    ),
+                ]
+                self.assertEqual(
+                    adapter._skipped_hook_names(entries, hooks),
+                    [
+                        "post-merge (hook file)",
+                        'pre-push (configured hook "active", global configuration)',
+                        "pre-push (hook file)",
+                    ],
+                )
+                self.assertEqual(
+                    adapter._skipped_hook_names(entries, None),
+                    ['pre-push (configured hook "active", global configuration)'],
+                )
+
+    def test_planner_notice_uses_git_booleans_and_keeps_switched_off_event_hook_file(
+        self,
+    ):
+        source = commit(self.repo, "change")
+        home, marker, secret = self._install_hooks_for_notice(self.repo)
+        refuses = self._refuses_configured_hook(home, marker, "pre-push")
+        hooks = self.repo / ".git/hooks"
+        (hooks / "post-merge").write_text(
+            f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        (hooks / "post-merge").chmod(0o700)
+        with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write(
+                '[hook "post-merge"]\n'
+                "\tenabled = 00\n"
+                '[hook "reference-transaction"]\n'
+                "\tenabled = false\n"
+            )
+        if refuses:
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+            expected_configured: list[str] = []
+        else:
+            with (home / ".gitconfig").open("a", encoding="utf-8") as handle:
+                handle.write(
+                    '[hook "off-by-00"]\n'
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    "\tevent = pre-push\n"
+                    "\tenabled = 00\n"
+                    '[hook "off-then-ignored"]\n'
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    "\tevent = pre-push\n"
+                    "\tenabled = false\n"
+                    "\tenabled = maybe\n"
+                    '[hook "on-then-ignored"]\n'
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    "\tevent = pre-push\n"
+                    "\tenabled = true\n"
+                    "\tenabled = maybe\n"
+                    '[hook "off-by-event-00"]\n'
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    "\tevent = post-merge\n"
+                    '[hook "off-by-event-false"]\n'
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    "\tevent = reference-transaction\n"
+                )
+            expected_configured = [
+                'pre-push (configured hook "large files", global configuration)',
+                'pre-push (configured hook "on-then-ignored", global configuration)',
+            ]
+        expected_notice = (
+            "notice: Git hooks switched off in this repository for this run "
+            "and not run in it: "
+            + "; ".join(
+                [
+                    "post-merge (hook file)",
+                    *expected_configured,
+                    "pre-push (hook file)",
+                    "reference-transaction (hook file)",
+                ]
+            )
+        )
+        stderr = io.StringIO()
+        with (
+            self._notice_environment(home, "host-compatible"),
+            redirect_stderr(stderr),
+        ):
+            result = self.plan(raw_request(self.start, source))
+        self.assertEqual(result["status"], "ready", result)
+        self.assertEqual(self._notices(stderr.getvalue()), [expected_notice])
+        self.assertNotIn(secret, stderr.getvalue() + json.dumps(result))
+        self.assertFalse(marker.exists())
+
     def _command_config(self, repo) -> dict[str, str]:
         return {
             repo.env[f"GIT_CONFIG_KEY_{index}"]: repo.env[f"GIT_CONFIG_VALUE_{index}"]

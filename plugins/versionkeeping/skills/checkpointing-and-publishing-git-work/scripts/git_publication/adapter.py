@@ -1120,9 +1120,29 @@ def parse_request(raw: Any) -> PublicationRequest:
     )
 
 
-def _config_value_is_false(value: str | None) -> bool:
-    # A key without a value is true; Git reads these spellings as false.
-    return value is not None and value.lower() in {"", "false", "no", "off", "0"}
+def _parse_git_maybe_bool(value: str | None) -> bool | None:
+    """Return True, False, or None when Git ignores `value` as a boolean."""
+    if value is None:
+        return True
+    if not value.isascii():
+        return None
+    lowered = value.lower()
+    if lowered in {"true", "yes", "on"}:
+        return True
+    if lowered in {"", "false", "no", "off"}:
+        return False
+    match = re.fullmatch(
+        r"[ \t\n\v\f\r]*([+-]?)"
+        r"(0x[0-9a-f]+|0b[01]+|0[0-7]*|[1-9][0-9]{0,9})([kmg]?)",
+        lowered,
+    )
+    if match is None:
+        return None
+    sign, digits, unit = match.groups()
+    base = {"0x": 16, "0b": 2}.get(digits[:2], 8 if digits[0] == "0" else 10)
+    scale = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[unit]
+    number = (-1 if sign == "-" else 1) * int(digits, base) * scale
+    return (number != 0) if -(1 << 31) <= number < (1 << 31) else None
 
 
 def _skipped_hook_names(
@@ -1153,8 +1173,11 @@ def _skipped_hook_names(
             else:
                 events.setdefault(name, []).append(value)
         elif variable == "enabled":
-            switched_off[name] = _config_value_is_false(value)
-    # The user already switched these off; this tool is not what skips them.
+            parsed = _parse_git_maybe_bool(value)
+            if parsed is not None:
+                switched_off[name] = not parsed
+    # The user already switched these events off; that omits only their
+    # configured hooks from the notice.
     already_off = {
         name
         for name, is_off in switched_off.items()
@@ -1162,10 +1185,12 @@ def _skipped_hook_names(
     }
     names: list[str] = []
     for event in DISABLED_HOOK_EVENTS:
-        if event in already_off:
-            continue
         for name, scope in scopes.items():
-            if switched_off.get(name) or event not in events.get(name, ()):
+            if (
+                event in already_off
+                or switched_off.get(name)
+                or event not in events.get(name, ())
+            ):
                 continue
             label = (
                 scope
@@ -1177,6 +1202,9 @@ def _skipped_hook_names(
             )
         if hooks_directory is None:
             continue
+        # This tool always keeps hook files out through `core.hooksPath`, and
+        # some Git versions still run the file when its event is switched off,
+        # so an executable hook file is named either way.
         candidate = hooks_directory / event
         try:
             if candidate.is_file() and os.access(candidate, os.X_OK):

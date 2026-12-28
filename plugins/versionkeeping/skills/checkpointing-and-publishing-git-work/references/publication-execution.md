@@ -338,13 +338,22 @@ the line once per run when at least one configuration check passes, naming
 every executable hook file in the hooks directory Git would use and every hook
 defined in Git configuration (including hooks revealed only by the transport
 endpoint configuration) for any event the tools switch off, whether or not the
-run reaches that event. The notice is built from file names, file
+run reaches that event. A hook defined in configuration is left out of the line
+when the configuration already switches it or its event off. An executable hook
+file is still named when the configuration switches its event off, because some
+Git versions still run the file then. The notice is built from file names, file
 modes, configuration key names, and the event and enabled values of configured
 hooks. Building the notice never runs a hook, never opens a hook file, and never
-prints a hook file or a hook command.
-The JSON document on standard output does not change. Relay the notice
-to the user. The hardened profile does not load user-level or system-level Git
-configuration, so it does not list a hook defined only there.
+prints a hook file or a hook command. The JSON document on standard output does
+not change. Relay the notice to the user. When the plan's notice names a
+`pre-push` hook or says that the hooks could not be listed, find out before
+executing whether a skipped `pre-push` hook is a check that the push depends
+on. If it is, do not execute the plan. Publish instead with an ordinary
+`git push` in the form given above, which runs the hook and needs the same
+authority and reviews. If that notice first appears during execution, report it
+at once with the commit and the ref that were pushed. The hardened profile does
+not load user-level or system-level Git configuration, so it does not list a
+hook defined only there.
 
 The planner and executor check the repository's Git configuration again before
 each Git command they run on the repository or against a remote, instead of

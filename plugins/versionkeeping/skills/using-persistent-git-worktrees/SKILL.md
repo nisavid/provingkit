@@ -95,12 +95,14 @@ When a hook is installed for an event the creator switches off, the creator
 prints one `notice:` line on standard error that names each hook left out:
 every executable hook file in the main clone's hooks directory, and every hook
 defined in the main clone's Git configuration, whether or not
-`git worktree add` reaches that event. The notice is built from file names,
-file modes, configuration key names, and the event and enabled values of
-configured hooks. It never runs a
-hook, never opens a hook file, and never prints a hook file or a hook command,
-and the JSON result on standard output does not change. Relay the notice to
-the user. The creator does not load
+`git worktree add` reaches that event. A hook defined in configuration is left
+out of the line when the configuration already switches it or its event off. An
+executable hook file is still named when the configuration switches its event
+off, because some Git versions still run the file then. The notice is built
+from file names, file modes, configuration key names, and the event and enabled
+values of configured hooks. It never runs a hook, never opens a hook file, and
+never prints a hook file or a hook command, and the JSON result on standard
+output does not change. Relay the notice to the user. The creator does not load
 user-level or system-level Git configuration, so it does not list a hook
 defined only there.
 The creator checks the main clone's Git configuration when it starts, again

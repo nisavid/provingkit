@@ -114,14 +114,25 @@ restack or unchanged resubmission does not reacquire relations or settings.
    runs or when the tool refuses a repository for its Git configuration. The
    line names every executable hook file in the hooks directory Git would use,
    and every hook defined in Git configuration, for any event the tool switches
-   off, whether or not the run reaches that event. The notice is built from
-   file names, file modes, configuration key names, and the event and enabled
-   values of configured hooks. Building the notice never runs a hook, never
-   opens a hook file, and never prints a hook file or a hook command.
-   Relay the notice to the user. The hardened
-   profile does not load global/system config, so it does not list a hook
-   defined only there. `repair` runs no Git or Graphite command and prints no
-   notice. Set
+   off, whether or not the run reaches that event. A hook defined in
+   configuration is left out of the line when the configuration already
+   switches it or its event off. An executable hook file is still named when
+   the configuration switches its event off, because some Git versions still
+   run the file then. The notice is built from file names, file modes,
+   configuration key names, and the event and enabled values of configured
+   hooks. Building the notice never runs a hook, never opens a hook file, and
+   never prints a hook file or a hook command. Relay the notice to the user.
+   When `plan`'s notice names a `pre-push` hook or says that the hooks could
+   not be listed, find out before running `execute` whether a skipped
+   `pre-push` hook is a check that the push depends on. If it is, do not
+   execute the plan as it stands. Either run the check by hand on the commits
+   that the plan submits and execute only after it passes, or publish with an
+   ordinary `git push`, which runs the hook but does not submit Graphite PRs or
+   produce the repair handoff. If that notice first appears during `execute`,
+   report it at once with the commits and the branches that were pushed. The
+   hardened profile does not load global/system config, so it does not list a
+   hook defined only there. `repair` runs no Git or Graphite command and prints
+   no notice. Set
    `MERGECRAFT_GIT_CONFIG_PROFILE=hardened` for the explicit closed profile;
    it masks global/system config, uses a fixed trusted command path, disables
    implicit commit/tag/push signing, and rejects executable local/worktree
