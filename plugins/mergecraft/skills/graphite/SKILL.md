@@ -83,7 +83,8 @@ restack or unchanged resubmission does not reacquire relations or settings.
    running `submit_draft_stack.py` (or afterward if this tool has already
    pushed the branch and the remote accepted it). Run any other check that
    depends on a hook yourself before you submit. An ordinary `git push` runs
-   local hooks but does not submit Graphite PRs or produce the repair handoff.
+   local hooks unless Git configuration switches a hook or its event off, but
+   it does not submit Graphite PRs or produce the repair handoff.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
@@ -127,9 +128,11 @@ restack or unchanged resubmission does not reacquire relations or settings.
    `pre-push` hook is a check that the push depends on. If it is, do not
    execute the plan as it stands. Either run the check by hand on the commits
    that the plan submits and execute only after it passes, or publish with an
-   ordinary `git push`, which runs the hook but does not submit Graphite PRs or
-   produce the repair handoff. If that notice first appears during `execute`,
-   report it at once with the commits and the branches that were pushed. The
+   ordinary `git push`. An ordinary `git push` does not submit Graphite PRs or
+   produce the repair handoff. It runs the hook unless Git configuration
+   switches the hook or its event off. In that case, run the check by hand
+   before the push. If that notice first appears during `execute`, report it
+   at once with the commits and the branches that were pushed. The
    hardened profile does not load global/system config, so it does not list a
    hook defined only there. `repair` runs no Git or Graphite command and prints
    no notice. Set

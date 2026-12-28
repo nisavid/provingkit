@@ -21,7 +21,9 @@
   that the hooks could not be listed, to run a required check by hand before
   executing or publish with an ordinary `git push` instead, and to report the
   notice with the pushed commits and branches if it first appears during
-  `execute`.
+  `execute`. State that an ordinary `git push` runs local hooks unless Git
+  configuration switches a hook or its event off; in that case, the caller
+  runs the check by hand before the push.
 
 ## 0.1.0-alpha.8
 

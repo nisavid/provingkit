@@ -286,7 +286,8 @@ directory among the configuration it read for a command. This includes
 check, a hook manager, or the Git LFS upload, with an ordinary `git push`
 instead of these tools. If a tool has already pushed a Git LFS branch, use
 `git lfs push --all <remote> <branch>`. An ordinary push runs the repository's
-hooks.
+hooks unless Git configuration switches a hook or its event off. In that case,
+do by hand, before the push, what the hook would have done.
 
 The default profile loads user-level and system-level Git configuration, and a
 hook defined there has only the switch to keep it out. When one is defined, the
@@ -341,19 +342,28 @@ endpoint configuration) for any event the tools switch off, whether or not the
 run reaches that event. A hook defined in configuration is left out of the line
 when the configuration already switches it or its event off. An executable hook
 file is still named when the configuration switches its event off, because some
-Git versions still run the file then. The notice is built from file names, file
-modes, configuration key names, and the event and enabled values of configured
-hooks. Building the notice never runs a hook, never opens a hook file, and never
+Git versions still run the file then. The hardened profile does not load
+user-level or system-level Git configuration, so it does not list a hook
+defined only there. The notice is built from file names, file modes,
+configuration key names, and the event and enabled values of configured hooks.
+Building the notice never runs a hook, never opens a hook file, and never
 prints a hook file or a hook command. The JSON document on standard output does
-not change. Relay the notice to the user. When the plan's notice names a
-`pre-push` hook or says that the hooks could not be listed, find out before
-executing whether a skipped `pre-push` hook is a check that the push depends
-on. If it is, do not execute the plan. Publish instead with an ordinary
-`git push` in the form given above, which runs the hook and needs the same
-authority and reviews. If that notice first appears during execution, report it
-at once with the commit and the ref that were pushed. The hardened profile does
-not load user-level or system-level Git configuration, so it does not list a
-hook defined only there.
+not change. Relay the notice to the user.
+
+When the plan's notice names a `pre-push` hook or says that the hooks could not
+be listed, find out before executing whether a skipped `pre-push` hook is a
+check that the push depends on. If it is, do not execute the plan. For a
+publication plan, publish instead with an ordinary `git push` in the form given
+above. It needs the same authority and reviews. For a deletion plan, delete the
+ref instead with an ordinary push that carries the lease:
+`git push --force-with-lease=<full-ref>:<expected-target-sha> <remote> :<full-ref>`.
+Then check that the remote ref is absent. The verified merge outcome and
+explicit repository and operator authorizations still apply. Either ordinary
+push runs the hook unless Git configuration switches the hook or its event off.
+In that case, run the check by hand before the push. If that notice first
+appears during execution, report it at once: for a publication, with the commit
+and the ref that were pushed; for a deletion, with the ref that was deleted and
+the commit it pointed to.
 
 The planner and executor check the repository's Git configuration again before
 each Git command they run on the repository or against a remote, instead of

@@ -31,10 +31,15 @@
   configuration already switches off while always naming executable hook files
   even when their event is switched off. In `publication-execution.md`, tell
   the caller to check before executing when the plan's notice names a
-  `pre-push` hook or says that the hooks could not be listed, to publish with
-  an ordinary `git push` instead if the push depends on that hook, and to
-  report the notice with the pushed commit and ref if it first appears during
-  execution.
+  `pre-push` hook or says that the hooks could not be listed, and if the push
+  depends on that hook, to use an ordinary `git push` for a publication plan
+  or an ordinary lease-guarded deletion push and absence check (under the same
+  merge verification and authorizations) for a deletion plan. Tell the caller
+  to report that notice if it first appears during execution, with the pushed
+  commit and ref for a publication or the deleted ref and the commit it
+  pointed to for a deletion. State that an ordinary push runs hooks unless Git
+  configuration switches a hook or its event off; in that case, the caller
+  does by hand, before the push, what the hook would have done.
 
 ## 0.1.0-alpha.8
 
