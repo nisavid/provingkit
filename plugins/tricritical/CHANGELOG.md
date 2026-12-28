@@ -5,6 +5,15 @@
 - Align the source and Claude adapter versions with the Kit's synchronized
   `0.1.0-trunk` development identity.
 
+## 0.1.0-alpha.8
+
+- Synchronize the source and Claude adapter versions with Provingkit
+  `0.1.0-alpha.8`.
+
+## 0.1.0-alpha.7
+
+- Use the Alpha 7 version for the Agent Plugins and Claude projections.
+
 ## Historical source changes (mistakenly labeled 1.0.0)
 
 Uses Agent Plugins v1 as the canonical skills package, with native Claude agent

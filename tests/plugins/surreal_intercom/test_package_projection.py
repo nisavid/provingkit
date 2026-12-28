@@ -52,6 +52,7 @@ class IntercomProjectionTests(unittest.TestCase):
                         "codex_route_nomination.py", "owner_admission_sender.py",
                         "codex_daybreak_sender.py",
                         "codex_worker_observer.py",
+                        "antigravity_gemini_worker.py",
                     ):
                         result = subprocess.run([
                             sys.executable, "-B", str(plugin / "skills/"
@@ -78,6 +79,13 @@ class IntercomProjectionTests(unittest.TestCase):
                     claude_nomination_text = claude_nomination_reference.read_text()
                     self.assertIn("claude-route-nomination-request-v1", claude_nomination_text)
                     self.assertIn("claude-sender-request-preparation-v1", claude_nomination_text)
+                    worker_reference = (
+                        plugin / "skills/communicating-with-agents/references/"
+                        "antigravity-gemini-worker.md"
+                    )
+                    self.assertTrue(worker_reference.is_file())
+                    self.assertIn("verified for Claude Code callers only",
+                                  worker_reference.read_text())
                     self.assertFalse((plugin / "DEVELOPING.md").exists())
                     self.assertFalse((plugin / "topology.json").exists())
                     self.assertEqual(

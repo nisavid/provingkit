@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.8
+
 - Add `configuring-repositories` for GitHub repository creation, assessment,
   contextual defaults, authorized focused changes, and project-specific CI
   hardening, with native-tool application and explicit evidence boundaries.
@@ -11,6 +13,10 @@
   unreviewed head, `@coderabbitai full review` only to clear a stale
   changes-requested review that no open thread supports, and count a Greptile
   approval as the hosted review when CodeRabbit has not reviewed the head.
+
+## 0.1.0-alpha.7
+
+- Use the Alpha 7 version for the Agent Plugins and Claude projections.
 
 ## Historical source changes (mistakenly labeled 1.0.0)
 

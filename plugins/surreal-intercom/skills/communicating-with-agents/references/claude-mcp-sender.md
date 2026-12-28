@@ -85,50 +85,104 @@ members and non-finite numbers in these error replies. Notification
 interleaving and other protocol variants are outside this parser's scope. Tool
 results support only text content items with exactly `type` and `text`, an
 optional Boolean `isError`, and optional object `_meta`. Other content shapes
-are unsupported. General result parsing still allows duplicate members and
-non-finite values. Broader support requires a reviewed source change and new
+are unsupported. The outer `ListAgents` reply rejects duplicate members and
+non-finite numbers before any send. Other ordinary results still allow them. Broader support requires a reviewed source change and new
 evidence before use.
 
 ## Find the named recipient
 
 A name request makes one `ListAgents` call before it can call `SendMessage`.
-The entire response must match the observed Claude Desktop layout, including
-the two blank lines. The names and references below are synthetic.
+The result's single text item must be a JSON object with exactly `listing`,
+`sections`, and `notes`, as the sender's own `claude mcp serve` child returns
+it. `notes` must be empty. `sections` must hold exactly one object with exactly
+`kind: "sessions"`, an integer `total` equal to its row count, and `rows`, each
+with exactly the string fields `name`, `ref`, `type`, and `status`. The JSON may
+not repeat a member or carry a non-finite number. The `listing` text is the
+peer heading followed by its rows, one per line, with no caller line, blank
+line, or footer. Its rows must equal the structured rows in order: the same
+name, reference, `interactive` type, and status. The names and references below
+are synthetic.
 
-```text
-This session is Fixture Origin [ab12ef] — the name other sessions use to message it (it is not listed below; a message to it would be a message to yourself).
-
-Peer sessions (2):
-  Fixture Team · Receiver [aa12bc]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago
-  Second Peer [bb34cd]  ·  interactive  ·  busy  ·  Claude Desktop session  ·  started 3h ago
-
-[Cloud sessions and other computers are not listed because Remote Control is off in this session. The user can turn it on with the Remote Control switch in the app; then list again.]
+```json
+{
+  "listing": "Peer sessions (2):\n  Fixture Team · Receiver [aa12bc]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago\n  Second Peer [bb34cd]  ·  interactive  ·  waiting  ·  Claude Desktop session  ·  started 3m ago",
+  "sections": [{"kind": "sessions", "total": 2, "rows": [
+    {"name": "Fixture Team · Receiver", "ref": "aa12bc", "type": "interactive", "status": "idle"},
+    {"name": "Second Peer", "ref": "bb34cd", "type": "interactive", "status": "waiting"}
+  ]}],
+  "notes": []
+}
 ```
 
-The peer heading must declare the exact positive row count. Each row uses two
-leading spaces, a name and a required six-digit lowercase hexadecimal
-reference, `interactive`, `idle` or `busy`, `Claude Desktop session`, and
-`started <age> ago`. The field separator is a middle dot with two spaces on
-each side. A middle dot with single spaces can be part of a name. The caller
-and row names must fit the name bounds and contain no field separators or
-listing control text, including headings, footer text, and notices about
-missing, hidden, or unreadable sessions.
+The `listing` text reads:
+
+```text
+Peer sessions (2):
+  Fixture Team · Receiver [aa12bc]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 8h ago
+  Second Peer [bb34cd]  ·  interactive  ·  waiting  ·  Claude Desktop session  ·  started 3m ago
+```
+
+The first line must be the peer heading, and it must declare the exact
+positive row count. Each row uses two leading spaces, a name and a required
+six-digit lowercase hexadecimal reference, `interactive`, a status,
+`Claude Desktop session`, and `started <age> ago`. The status is `idle`,
+`busy`, `waiting`, or `shell`: the session-registry status domain that
+Claude Code 2.1.330 through 2.1.332 define and that `ListAgents` prints. The
+interactive presence writer reports `shell` for an idle session with an
+unfinished background shell task; the SDK writer reports only `busy`,
+`waiting`, or `idle`. The field separator is a middle dot with two spaces on
+each side. A middle dot with single spaces can be part of a name. Row names
+must fit the name bounds and contain no field separators or listing control
+text, including headings, caller lines, footer text, and notices about
+missing, hidden, or unreadable sessions. Unpaired surrogates in any peer name
+refuse the whole listing.
 
 The Claude Code 2.1.331 duration formatter in `mostSignificantOnly` mode
 emits an integer with an `s`, `m`, `h`, or `d` suffix. The profile keeps
 `0s` and positive integers of up to nine digits without zero padding. The
 section count has the same nine-digit bound.
 
-An altered, missing, or repeated part, extra line, unsupported row, other
-section, note, empty-list form, title block, or pagination footer refuses the
-entire listing before any `SendMessage` call. A layout or count failure records
-`listing_incomplete`, and a heading, row, or label outside the profile records
-`unrecognized_listing`. A row reusing the caller's reference also records
-`listing_incomplete`. The caller's own name and a selection of the caller's
-reference record `self_destination`. A `ListAgents`
-call that fails or runs out of time, errs, or returns another result shape
-records `listing_failed`, `listing_error`, or `unsupported_listing_result`,
-respectively.
+An altered, missing, or repeated part, extra line, blank line, caller line,
+footer, unsupported row, other section, note, empty-list form, title block, or
+pagination footer refuses the entire listing before any `SendMessage` call.
+A `ListAgents` call that fails, runs out of time, or returns an outer reply
+with duplicate members or non-finite numbers records `listing_failed`.
+A result outside the supported tool-result shape above, or with other than
+exactly one text item, records `unsupported_listing_result`, and a supported
+result flagged as an error records `listing_error`. The sender then checks the
+result in this order. The first check that fails records its reason, so each
+refused listing has exactly one reason:
+
+1. The text item must decode, with no repeated member or non-finite number,
+   to an object with exactly the members and member types above: a string
+   `listing`, `sections` and `notes` lists, each section's string `kind`,
+   integer `total`, and `rows` list, and each row's four string fields.
+   Anything else records `unsupported_listing_result`.
+2. Any entry in `notes` records `listing_incomplete`.
+3. A second section, or a section whose `kind` is not `sessions`, records
+   `unrecognized_listing`.
+4. A missing section, or a section `total` that differs from its row count,
+   records `listing_incomplete`.
+5. A first text line that is not a peer heading with a positive count records
+   `unrecognized_listing`.
+6. Any empty line, including one left by a trailing newline, records
+   `listing_incomplete`.
+7. Row by row, in order, a line that repeats an earlier row records
+   `listing_incomplete`. A line outside the row form, a label outside the
+   profile, or an unreadable label that could carry the requested name records
+   `unrecognized_listing`.
+8. A heading total that differs from the row count records
+   `listing_incomplete`.
+9. Text rows that differ from the structured rows in order, name, reference,
+   type, or status record `listing_incomplete`.
+
+The `claude mcp serve` child has no session of its own, so its layout names
+no caller: the sender has no caller name or reference to compare and refuses
+nothing from the listing as `self_destination`. The reserved name `main` still
+refuses before any claim. If the invoking agent's own session is listed, its
+row is an ordinary peer row, and a request for its name addresses it; the
+caller must not request its own name. A name or selection that matches no
+row, or matches more than one, refuses as described below.
 
 In a row with the complete observed form and a valid reference, a title
 containing a square bracket or starting with `(` is unreadable. The sender
@@ -136,8 +190,8 @@ skips it only when its first field, including the bracketed reference,
 neither equals the requested name nor starts with the requested name
 followed by a space and `[`. Otherwise it refuses the whole send as
 `unrecognized_listing`. A shortened row or one missing its six-digit
-reference is outside the form. Embedded control text and the caller's
-reference cause refusal even on rows whose titles are unreadable.
+reference is outside the form. Embedded control text causes refusal even on
+rows whose titles are unreadable.
 Skipped rows count toward the peer total. Once listing begins,
 `unreadable_rows` records how many rows were skipped, in the sender result
 and in the possible-submission or `not_delivered` record. A refusal retains
