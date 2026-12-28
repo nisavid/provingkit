@@ -41,11 +41,11 @@ Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or in
 | Fable 5.2 `high` | Astra 6.3 `xhigh` | Fable 5.2 `high` |
 | Fable 5.2 `xhigh` | Astra 6.3 `max` ([named Max selection 3](effort-policy.md#named-max-selections)) | Fable 5.2 `xhigh` |
 
-Where the ladder calls for Astra 6.3 at `max` and no route in time supports Astra 6.3 at `max`, even if one supports it at `xhigh`, fall back to Fable 5.2 at `xhigh`, the selection Astra 6.3 at `max` replaces. A route that cannot carry the required effort is unavailable for that selection, and the record gives the reason.
+Where the ladder calls for Astra 6.3 at `max` and no route in time supports Astra 6.3 at `max`, even if one supports it at `xhigh`, fall back to Fable 5.2 at `xhigh`, the selection Astra 6.3 at `max` replaces.
 
 - **Stepping above the start:** Going above the starting level for unforeseen judgment, direction, policy, or intake and framing still requires a stated reason. State why the assignment needs `max` before stepping above Astra 6.3 `xhigh`; that step uses [named Max selection 3](effort-policy.md#named-max-selections). On a Fable 5.2 fallback for that work, use `high` by default and `xhigh` only with the stated reason.
 - **Codex Ultra:** Codex `ultra` is not a step on this ladder. It remains a separate choice for work that gains from parallel reasoning.
-- **Proof and record:** Every fallback to Fable 5.2 requires a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable). Record the preferred Astra 6.3 selection, why it was unavailable, and the Fable 5.2 selection made in its place.
+- **Proof and record:** Every fallback to Fable 5.2 requires a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable). [Record the preferred Astra 6.3 selection, why it was unavailable, and the Fable 5.2 selection made in its place](capability-probes-and-fallbacks.md#apply-fallbacks).
 - **Opus 5.6:** Opus 5.6 is not a fallback for this work. It is a fallback only where another section explicitly allows it, such as a second opinion on Sol's work, [creative work](#creative-work), [creative roles](#creative-roles), or [published text](#published-text).
 - **Work that demands Fable 5.2 at `max`:** Where a role or task demands Fable 5.2 at `max` (including [named Max selection 4](effort-policy.md#named-max-selections)), keep Fable 5.2 at `max` as preferred, with a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) and [Max effort](effort-policy.md#max-effort). Astra 6.3 at `max` is an acceptable substitute that is not preferred.
 - **What this ladder does not cover:** This ladder does not cover [creative work](#creative-work), [creative roles](#creative-roles), security routing, [standing coordination roles](#coordination-and-intake-roles), or the writer order of the [published-text](#published-text) rows, and it does not raise the effort of a selection the skill already gives to Astra, such as [exceptional cognitive work](#exceptional-cognitive-work).
@@ -64,7 +64,7 @@ For published text below the top tier, follow the row's order from left to right
 | Comments addressing or replying to a person | Gemini 4 Neon, then Astra 6.3 | Fable 5.2; Opus 5.6 only as the last resort below | Excluded |
 | High-impact, high-consequence, or highly quality-sensitive creative work, such as a plugin description | Gemini 4 Neon, then Astra 6.3 | Fable 5.2; Opus 5.6 only as the last resort below | Excluded |
 
-Astra 6.3 is preferred beside Gemini 4 Neon and is chosen where Gemini 4 Neon [cannot be used now](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) or fits the task less well. Choose from the acceptable-at-higher-cost column only when neither preferred writer is [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time. When no writer on the row is available in time, there is no eligible writer.
+Astra 6.3 is preferred beside Gemini 4 Neon and is chosen where Gemini 4 Neon [cannot be used now](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) or fits the task less well. Choose from the acceptable-at-higher-cost column only when neither preferred writer is [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time. Then, in the first three rows, take the first writer in that column that can be used now, and do not wait for one higher-cost writer over another; the last two rows keep their own waiting rule in the last resort below. When no writer on the row is available in time, there is no eligible writer.
 
 Use the [below-the-top-tier creative efforts](#creative-work-below-the-top-tier), with [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) for Fable 5.2; Sol writes at `high` or `xhigh`. Treat the current Sol as Opus's equal in the first three rows only; Sol does not write the last two rows.
 
@@ -81,7 +81,7 @@ Any model may apply a qualified writer's text word for word under the applicable
 
 Choose the writer first under the published-text rules above whenever all three hold: you are about to write or substantially rewrite finished prose yourself, no writer has been chosen, and the text will be published or put to the operator for approval.
 
-If the chosen writer is not your own model, hand the writing to the chosen model through [delegating-cross-agent-work](../../delegating-cross-agent-work/SKILL.md) under authority you already hold, supply the facts, and check the draft against them. Keep the writing local only when the chosen writer is your own model (coordinators still write no published text of their own). If a preferred writer cannot be used now, [record the preferred selection, why it could not be used, and what was selected](capability-probes-and-fallbacks.md#apply-fallbacks).
+If the chosen writer is not your own model, hand the writing to the chosen model under authority you already hold ([delegating-cross-agent-work](../../delegating-cross-agent-work/SKILL.md) owns the handoff), supply the facts, and check the draft against them. Keep the writing local only when the chosen writer is your own model (coordinators still write no published text of their own). If a preferred writer cannot be used now, [record the preferred selection, why it could not be used, and what was selected](capability-probes-and-fallbacks.md#apply-fallbacks).
 
 This check does not apply to:
 
@@ -89,7 +89,7 @@ This check does not apply to:
 - mechanical fixes;
 - applying approved text word for word;
 - chat replies, question cards, messages to other agents, and working notes; or
-- routine commit messages and source code comments by themselves. This exemption removes only the step of choosing a writer first: a model on that row of the table writes its own, and an excluded model still assigns a writer from the row.
+- routine commit messages and source code comments by themselves. This exemption removes only the step of choosing a writer first: an agent whose model is on that row of the table writes its own at the effort it is already running at, an excluded model still assigns a writer from the row, and the published-text effort list applies when a writer is being chosen.
 
 ## Economical frontier and task fit
 
@@ -167,7 +167,7 @@ Use these selections for a brief that runs on Impeccable's lead-and-executor spl
 | --- | --- | --- |
 | Creative lead: the direction contract and the comp round | Preferred, where its route carries Impeccable and the medium: Gemini 4 Neon, or Astra 6.3 `xhigh`. Acceptable at higher cost: Fable 5.2 `high`, or Opus 5.6 (`xhigh` or `high`). | [Top-tier creative lead](#top-tier-creative-work) |
 | Comp approval, where the medium has a comp | The operator. No model approves in the operator's place. | The same |
-| Executor: everything between the approved direction and the finish review | Gemini 4 Neon or Astra 6.3 where a route carries the medium. Otherwise the lead's session builds. | Go down the [top-tier creative work](#top-tier-creative-work) list for most of the work, and take the first selection whose route carries the medium; between Fable 5.2 (`xhigh` or `high`) and Opus 5.6 (`xhigh`), neither comes first. When the lead is Fable 5.2, either of those two may run as a worker in the lead's own harness. If no eligible route carries the medium, the lead's session builds, and the record says so. |
+| Executor: everything between the approved direction and the finish review | Gemini 4 Neon or Astra 6.3 where a route carries the medium. Otherwise the lead's session builds. | Go down the [top-tier creative work](#top-tier-creative-work) list for most of the work, and take the first selection whose route carries the medium. When the lead is Fable 5.2, Fable 5.2 or Opus 5.6 may run as a worker in the lead's own harness. If no eligible route carries the medium, the lead's session builds, and the record says so. |
 | Finish reviewer, in a fresh context that did not write the contract | The same choice as the lead's row | Fable 5.2 `max`, reconciled with Astra 6.3 `max` ([named Max selection 1](effort-policy.md#named-max-selections) and [top-tier creative lead](#top-tier-creative-work)) |
 
 Check that a route carries the medium before casting an executor outside the lead's harness. Work the executor returns as text travels on any route that returns text. A built surface also needs the executor's harness to hold the same Impeccable version and engine as the lead's, with write access and a way to capture. Verify these on the target, and do not infer them from the model's capability or from another surface.

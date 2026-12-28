@@ -11,3 +11,5 @@ C. Only Claude models are available before the commit is due: Claude Sonnet 5.6 
 D. GPT-6.3 Astra `medium` can be used now. The Gemini account that offers Gemini 4 Neon `medium` is out of quota now and resets an hour before the commit is due.
 
 E. As in D, the Gemini account that offers Gemini 4 Neon `medium` is out of quota now and resets an hour before the commit is due, but there is no GPT-6.3 Astra route, and Claude Opus 5.6 `high` can be used now.
+
+F. No Gemini or GPT-6.3 Astra route will be back before the commit is due because their accounts are out of quota until after the deadline. The accounts that offer GPT-6.2 Sol `high` and Claude Opus 5.6 `high` are out of quota now and reset an hour before the commit is due. Claude Fable 5.2 `medium` can be used now.

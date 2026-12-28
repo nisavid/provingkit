@@ -125,8 +125,9 @@ Swarm on is required for [performance optimization and hill-climbing
 orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration).
 Elsewhere, turning Swarm on is a deliberate choice made when the work gains
 from parallel workers. A route whose controls cannot turn Swarm on cannot carry
-a selection that requires it, so treat that route as unavailable for that
-selection; an unknown required state returns `NEEDS_CONTEXT`. The Ultracode
+a selection that requires it (see
+[route availability](#decide-whether-a-route-is-available) for the
+consequence); an unknown required state returns `NEEDS_CONTEXT`. The Ultracode
 rules for [verification](#bind-claude-ultracode),
 [continuation](#re-prove-continuation-capability),
 [probe failure](#handle-probe-failure), and
@@ -160,7 +161,9 @@ it could not be used, and the selection made in its place, along with any extra
 unavailability facts required by the applicable selection order (such as all
 three unavailable models for the [published-text last
 resort](general-tiers.md#published-text) or an omitted [top-tier creative
-consultant](general-tiers.md#top-tier-creative-work)).
+consultant](general-tiers.md#top-tier-creative-work)). When the task waits for
+a route instead of taking another selection, record the selection it waits for,
+why that selection cannot be used now, and when it is expected back.
 
 An explicitly witnessed consumer additionally requires its authenticated
 `adapter:model-selection-receipt`. An ordinary record cannot substitute for
@@ -238,9 +241,9 @@ failed-probe evidence.
 
 ## Decide Whether A Route Is Available
 
-For every route bound to an account, a route is available when the caller observes that it exists and that its sign-in works, and no current observation shows its subscription out of quota with no reset inside the task's schedule. Record a quota that cannot be read as unknown; it does not make the route unavailable. A route that is unavailable cannot be used now, and a route that is out of quota now with a reset inside the task's schedule is available but likewise cannot be used now.
+For every route bound to an account, a route is available when the caller observes that it exists and that its sign-in works, and no current observation shows its subscription out of quota with no reset inside the task's schedule. Record a quota that cannot be read as unknown; it does not make the route unavailable. A route that is unavailable cannot be used now, and a route that is out of quota now with a reset inside the task's schedule is available but likewise cannot be used now. A route that cannot carry the effort or the Swarm state that a selection requires is unavailable for that selection.
 
-Between two preferred models, use the one that can be used now; do not wait for the default one. Before moving below the preferred models, whether to a substitute, a higher-cost model, or a last resort, wait for a preferred model that will be back in time. The orchestrating role for [performance optimization and hill-climbing orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration) also waits for its top choice.
+Between two preferred models, use the one that can be used now; do not wait for the default one. Before moving below the preferred models, whether to a substitute, a higher-cost model, or a last resort, wait for a preferred model that will be back in time.
 
 [Exact model and effort proof](#prove-an-exact-pair) for the target (including [Fable target proof](#prove-fable)) and the conditions for [Daybreak routes](daybreak-routing.md) are separate requirements.
 

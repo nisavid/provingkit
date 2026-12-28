@@ -162,6 +162,9 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
                 "| Opus 5.6 or Sol, then Fable 5.2 | Excluded |",
                 "follow the row's order from left to right",
+                "in the first three rows, take the first writer in that column that can be used now, "
+                "and do not wait for one higher-cost writer over another",
+                "record the selection it waits for, why that selection cannot be used now, and when it is expected back",
                 "Sol writes at `high` or `xhigh`",
                 "Treat the current Sol as Opus's equal in the first three rows only",
                 "Between two preferred models, use the one that can be used now",
@@ -177,12 +180,13 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
             ("choosing-agent-models", "self-drafted-text-picks-writer"): (
                 "with no writer chosen, apply the [published-text rules]",
                 "Choose the writer first under the published-text rules above whenever all three hold",
-                "hand the writing to the chosen model through [delegating-cross-agent-work]",
+                "hand the writing to the chosen model under authority you already hold ([delegating-cross-agent-work]",
                 "supply the facts, and check the draft against them",
                 "work where a writer is already chosen, including the chosen writer doing the work",
                 "Never run a model merely to prove a route",
-                "under authority you already hold",
-                "a model on that row of the table writes its own, and an excluded model still assigns a writer from the row",
+                "an agent whose model is on that row of the table writes its own at the effort it is already running at, "
+                "an excluded model still assigns a writer from the row, "
+                "and the published-text effort list applies when a writer is being chosen",
             ),
         })
 
@@ -219,7 +223,8 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "workers inside the effort follow the ordinary casting below",
                 "Record a quota that cannot be read as unknown; it does not make the route unavailable.",
                 "A route whose controls cannot turn Swarm on cannot carry a selection that requires it",
-                "also waits for its top choice",
+                "A route that cannot carry the effort or the Swarm state that a selection requires "
+                "is unavailable for that selection.",
                 "use the next eligible selection in the order the applicable section gives",
                 "Where a section gives no order, such as [ordinary casting](general-tiers.md#ordinary-casting), "
                 "the rest of this section applies.",
@@ -246,7 +251,9 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "| Fable 5.2 `high` | Astra 6.3 `xhigh` | Fable 5.2 `high` |",
                 "| Fable 5.2 `xhigh` | Astra 6.3 `max` ([named Max selection 3]",
                 "fall back to Fable 5.2 at `xhigh`, the selection Astra 6.3 at `max` replaces",
-                "A route that cannot carry the required effort is unavailable for that selection",
+                "A route that cannot carry the effort or the Swarm state that a selection requires "
+                "is unavailable for that selection.",
+                "made in its place](capability-probes-and-fallbacks.md#apply-fallbacks)",
                 "it does not raise the effort of a selection the skill already gives to Astra",
                 "Codex `ultra` is not a step on this ladder.",
                 "Opus 5.6 is not a fallback for this work.",
