@@ -79,15 +79,19 @@ restack or unchanged resubmission does not reacquire relations or settings.
    `pre-push` hook, such as a hook manager, does not get it from this tool. In
    a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
    large files, and this tool does not run it. Before uploading, check two
-   things: where Git LFS will send the objects, and that the tip of each stack
-   branch is the commit to submit. Do not rely on `git lfs env`: it shows the
-   download address. Run `GIT_TRACE=1 git lfs locks --verify --remote=<remote>`
-   instead. It uploads nothing, but it contacts the upload server about file
-   locks and may use credentials. Read the address before `/locks/verify` on
-   the `HTTP: POST` line (HTTP or HTTPS), the host and repository path in the
-   `ssh` command, or the `file://` address in the error for a local path (no
-   request). The address appears even if the command fails. Compare it with
-   the server you mean to upload to, and do not upload if it differs. Then
+   things: every address Git LFS could upload to, and that each stack branch
+   tip is the commit to submit. A repository `.lfsconfig` can name another
+   server. Run `git config --includes --file .lfsconfig --list` and
+   `git config --get-regexp '(url|insteadof)$'` from the root to read it and
+   Git config. Neither writes or contacts a server. If `.lfsconfig` is missing
+   from the working tree, Git LFS reads the staged copy or else `HEAD`; use
+   `--blob :.lfsconfig` or `--blob HEAD:.lfsconfig` for `--file .lfsconfig`, or
+   skip that command if there is none. Check `lfs.` and `remote.<remote>.` line
+   addresses in either list (upload remote only); skip `remote.<remote>.url` if
+   the second list has `remote.<remote>.pushurl`. A `url.<base>.insteadof` or
+   `url.<base>.pushinsteadof` line can replace the start of an address with
+   `<base>`. When its value starts one of those addresses, check `<base>` too.
+   Upload only if each is on a server that may receive the objects. Then
    upload the LFS objects with `git lfs push --all <remote> <branch>` for each
    stack branch before running `submit_draft_stack.py` (or afterward if this
    tool has already pushed the branch and the remote accepted it). Run any

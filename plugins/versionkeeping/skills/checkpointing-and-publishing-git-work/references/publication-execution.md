@@ -285,16 +285,19 @@ directory among the configuration it read for a command. This includes
 `pre-push` hooks. Publish a repository that depends on one, such as a safety
 check, a hook manager, or the Git LFS upload, with an ordinary `git push`
 instead of these tools. If a tool has already pushed a Git LFS branch, first
-check where Git LFS will upload. Do not rely on `git lfs env`: it shows the
-download address. Run `GIT_TRACE=1 git lfs locks --verify --remote=<remote>`
-instead. It uploads nothing, but it contacts the upload server about file locks
-and may use credentials. Read the address before `/locks/verify` on the
-`HTTP: POST` trace line (for HTTP or HTTPS), the host and repository path in
-the traced `ssh` command, or the `file://` address in the error for a local
-path (which makes no request). The address is still in the output if the
-command ends with an error, such as when the server has no lock support.
-Compare that address with the intended upload server, and do not upload if it
-differs. If it matches, run `git lfs push --all <remote> <branch>`. An ordinary
+check every address Git LFS could upload to. A repository `.lfsconfig` can name
+another server. Run `git config --includes --file .lfsconfig --list` and
+`git config --get-regexp '(url|insteadof)$'` from the root to read it and Git
+config. Neither writes or contacts a server. If `.lfsconfig` is missing from
+the working tree, Git LFS reads the staged copy or else `HEAD`; use
+`--blob :.lfsconfig` or `--blob HEAD:.lfsconfig` for `--file .lfsconfig`, or
+skip that command if there is none. Check `lfs.` and `remote.<remote>.` line
+addresses in either list (upload remote only); skip `remote.<remote>.url` if
+the second list has `remote.<remote>.pushurl`. A `url.<base>.insteadof` or
+`url.<base>.pushinsteadof` line can replace the start of an address with
+`<base>`. When its value starts one of those addresses, check `<base>` too. Run
+`git lfs push --all <remote> <branch>` only if each is on a server that may
+receive the objects; otherwise do not upload. An ordinary
 push runs the repository's hooks unless Git configuration switches a hook or
 its event off. In that case, do by hand, before the push, what the hook would
 have done.
