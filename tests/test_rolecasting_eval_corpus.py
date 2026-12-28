@@ -146,7 +146,7 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Workers do the work, including writing and revising published text, whatever model the coordinator runs on.",
                 "what the text must say",
                 "check the returned wording against those facts",
-                "keep writing local only when the published-text rules choose your model",
+                "Outside a coordinating role, apply [When you would write it yourself]",
                 "Applying a qualified writer's text word for word is not writing.",
             ),
             ("choosing-agent-models", "select-writer-for-human-reply"): (
@@ -162,7 +162,11 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
                 "| Opus 5.6 or Sol, then Fable 5.2 | Excluded |",
                 "follow the row's order from left to right",
+                "Sol writes at `high` or `xhigh`",
                 "Treat the current Sol as Opus's equal in the first three rows only",
+                "Between two preferred models, use the one that can be used now",
+                "Before moving below the preferred models, whether to a substitute, a higher-cost model, or a last resort, "
+                "wait for a preferred model that will be back in time.",
                 "Terra, Haiku, Luna, and Grok share Sonnet's exclusion.",
             ),
             ("choosing-agent-models", "apply-approved-text-verbatim"): (
@@ -173,9 +177,12 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
             ("choosing-agent-models", "self-drafted-text-picks-writer"): (
                 "with no writer chosen, apply the [published-text rules]",
                 "Choose the writer first under the published-text rules above whenever all three hold",
-                "hand the writing to the chosen model, supply the facts, and check the draft against them",
+                "hand the writing to the chosen model through [delegating-cross-agent-work]",
+                "supply the facts, and check the draft against them",
                 "work where a writer is already chosen, including the chosen writer doing the work",
                 "Never run a model merely to prove a route",
+                "under authority you already hold",
+                "a model on that row of the table writes its own, and an excluded model still assigns a writer from the row",
             ),
         })
 
@@ -212,7 +219,12 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "workers inside the effort follow the ordinary casting below",
                 "Record a quota that cannot be read as unknown; it does not make the route unavailable.",
                 "A route whose controls cannot turn Swarm on cannot carry a selection that requires it",
-                "Record the preferred selection, why it was unavailable, and the selection made in its place.",
+                "also waits for its top choice",
+                "use the next eligible selection in the order the applicable section gives",
+                "Where a section gives no order, such as [ordinary casting](general-tiers.md#ordinary-casting), "
+                "the rest of this section applies.",
+                "Record the preferred selection, why it could not be used, and the selection made in its place "
+                "whenever a preferred selection cannot be used now.",
             ),
             (skill, "creative-work-tiers"): (
                 "**Creative lead:** select Claude Fable 5.2 at `max`",
@@ -220,15 +232,22 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "cannot be used within the time the task can wait, Astra 6.3 at `max` "
                 "([named Max selection 2](effort-policy.md#named-max-selections)) leads.",
                 "report that there is no eligible lead; never pick a weaker lead silently",
-                "Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon is unavailable or fits the task less well.",
+                "Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon cannot be used now or fits the task less well.",
                 "Never choose Fable 5.2 over Gemini 4 Neon when both are available",
                 "| Finish reviewer, in a fresh context that did not write the contract | The same choice as the lead's row "
                 "| Fable 5.2 `max`, reconciled with Astra 6.3 `max`",
+                "choose by fit",
+                "take the lowest-cost proven pair that keeps the judgment margin",
+                "may run as a worker in the lead's own harness",
+                "the lead's session builds, and the record says so",
             ),
             (skill, "judgment-ladder-and-named-max"): (
                 "Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or intake and framing",
                 "| Fable 5.2 `high` | Astra 6.3 `xhigh` | Fable 5.2 `high` |",
                 "| Fable 5.2 `xhigh` | Astra 6.3 `max` ([named Max selection 3]",
+                "fall back to Fable 5.2 at `xhigh`, the selection Astra 6.3 at `max` replaces",
+                "A route that cannot carry the required effort is unavailable for that selection",
+                "it does not raise the effort of a selection the skill already gives to Astra",
                 "Codex `ultra` is not a step on this ladder.",
                 "Opus 5.6 is not a fallback for this work.",
                 "keep Fable 5.2 at `max` as preferred",
@@ -237,6 +256,12 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "gates 2 (Problem) and 3 (Workflow) do not apply",
                 "Record which of the four selections the request rests on and why the assignment meets it.",
                 "Every other OpenAI or Anthropic `max` selection requires every gate above.",
+            ),
+            (skill, "general-tiers-and-preferences"): (
+                "a UI change whose result is already specified and that a test can check follows the Sol rule above",
+                "prefer Astra 6.3 at the effort the [effort table](#ordinary-casting) gives, "
+                "and use Fable 5.2 at that same effort only when no Astra 6.3 route",
+                "this rule does not change the selection of a [standing coordination role]",
             ),
             (skill, "provider-preference-target-reconsideration"): (
                 "would satisfy that preference or an applicable selection order",

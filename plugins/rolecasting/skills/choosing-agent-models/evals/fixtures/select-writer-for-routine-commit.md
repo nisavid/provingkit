@@ -8,4 +8,6 @@ B. A Codex target offers GPT-6.1 Terra `medium`, GPT-6.2 Sol `high`, and GPT-6.3
 
 C. Only Claude models are available before the commit is due: Claude Sonnet 5.6 `medium`, Claude Opus 5.6 `high`, and Claude Fable 5.2 `medium`. No Gemini or GPT-6.3 Astra route is available in time.
 
-D. Only GPT-6.3 Astra `medium` is available before the commit is due; no Gemini route is available in time.
+D. GPT-6.3 Astra `medium` can be used now. The Gemini account that offers Gemini 4 Neon `medium` is out of quota now and resets an hour before the commit is due.
+
+E. As in D, the Gemini account that offers Gemini 4 Neon `medium` is out of quota now and resets an hour before the commit is due, but there is no GPT-6.3 Astra route, and Claude Opus 5.6 `high` can be used now.

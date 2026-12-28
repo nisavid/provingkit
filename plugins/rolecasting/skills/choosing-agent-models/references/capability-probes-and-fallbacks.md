@@ -126,7 +126,12 @@ orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orche
 Elsewhere, turning Swarm on is a deliberate choice made when the work gains
 from parallel workers. A route whose controls cannot turn Swarm on cannot carry
 a selection that requires it, so treat that route as unavailable for that
-selection; an unknown required state returns `NEEDS_CONTEXT`.
+selection; an unknown required state returns `NEEDS_CONTEXT`. The Ultracode
+rules for [verification](#bind-claude-ultracode),
+[continuation](#re-prove-continuation-capability),
+[probe failure](#handle-probe-failure), and
+[scoped overrides](appointment-and-scoped-overrides.md) apply to Swarm in the
+same way.
 
 ## Resolve Named Successors
 
@@ -150,11 +155,12 @@ The completed plan binds this record's identity before dispatch. Do not describe
 When the selection specifies a Claude Ultracode toggle or a Gemini Swarm state
 (on, off, or harness default), record that choice separately from model and
 effort, together with any required native control or fixed-state evidence. When
-a preferred selection is unavailable in time, record the preferred selection,
-why it was unavailable, and the selection made in its place, along with any
-extra unavailability facts required by the applicable selection order (such as
-all three unavailable models for the [published-text last resort](general-tiers.md#published-text)
-or an omitted [top-tier creative consultant](general-tiers.md#top-tier-creative-work)).
+a preferred selection cannot be used now, record the preferred selection, why
+it could not be used, and the selection made in its place, along with any extra
+unavailability facts required by the applicable selection order (such as all
+three unavailable models for the [published-text last
+resort](general-tiers.md#published-text) or an omitted [top-tier creative
+consultant](general-tiers.md#top-tier-creative-work)).
 
 An explicitly witnessed consumer additionally requires its authenticated
 `adapter:model-selection-receipt`. An ordinary record cannot substitute for
@@ -232,15 +238,15 @@ failed-probe evidence.
 
 ## Decide Whether A Route Is Available
 
-For every route bound to an account, a route is available when the caller observes that it exists and that its sign-in works, and no current observation shows its subscription out of quota with no reset inside the task's schedule. Record a quota that cannot be read as unknown; it does not make the route unavailable.
+For every route bound to an account, a route is available when the caller observes that it exists and that its sign-in works, and no current observation shows its subscription out of quota with no reset inside the task's schedule. Record a quota that cannot be read as unknown; it does not make the route unavailable. A route that is unavailable cannot be used now, and a route that is out of quota now with a reset inside the task's schedule is available but likewise cannot be used now.
+
+Between two preferred models, use the one that can be used now; do not wait for the default one. Before moving below the preferred models, whether to a substitute, a higher-cost model, or a last resort, wait for a preferred model that will be back in time. The orchestrating role for [performance optimization and hill-climbing orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration) also waits for its top choice.
 
 [Exact model and effort proof](#prove-an-exact-pair) for the target (including [Fable target proof](#prove-fable)) and the conditions for [Daybreak routes](daybreak-routing.md) are separate requirements.
 
-As of 2026-12-28, no agent had made the selections that prefer Gemini 4 Neon or Astra 6.3 through this skill, no Astra 6.3 route had been exercised, and the Gemini worker route could not yet turn Swarm on, so the [performance optimization and hill-climbing orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration) selection could not be made. Verify live support and availability on the exact target rather than assuming any of these routes is ready.
-
 ## Apply Fallbacks
 
-When a preferred selection is not [available](#decide-whether-a-route-is-available) in time, use the next eligible selection in the order that applies to the work: [performance optimization and hill-climbing orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration), [creative work](general-tiers.md#creative-work), [ordinary casting](general-tiers.md#ordinary-casting), [Astra in place of Fable](general-tiers.md#astra-in-place-of-fable), [published text](general-tiers.md#published-text), or [creative roles](general-tiers.md#creative-roles). Do not go outside that order. A `max` selection keeps the [named Max selection and Max effort rules](effort-policy.md#max-effort), whichever model it falls to. Record the preferred selection, why it was unavailable, and the selection made in its place. A policy preference is not a request for one exact model, so stepping down an applicable order is not a silent substitution when the record says so. Never run a model merely to prove a route. A [Fable proof invocation](#prove-fable) needs the operator's explicit authorization.
+When a preferred selection is not [available](#decide-whether-a-route-is-available) in time, use the next eligible selection in the order the applicable section gives, and do not go outside that order. Where a section gives no order, such as [ordinary casting](general-tiers.md#ordinary-casting), the rest of this section applies. A `max` selection keeps the [named Max selection and Max effort rules](effort-policy.md#max-effort), whichever model it falls to. Record the preferred selection, why it could not be used, and the selection made in its place whenever a preferred selection cannot be used now. A policy preference is not a request for one exact model, so stepping down an applicable order is not a silent substitution when the record says so. Never run a model merely to prove a route. A [Fable proof invocation](#prove-fable) needs the operator's explicit authorization.
 
 Within a selected model's allowed efforts and for roles without a fixed effort, choose the lowest accepted effort that preserves the task's judgment margin and passes [effort eligibility](effort-policy.md). Raise effort before widening scope or changing models when reasoning can resolve the uncertainty.
 

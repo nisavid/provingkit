@@ -13,18 +13,19 @@
   a last resort on person-addressed comments and high-impact prose.
 
 - Require an agent to choose the writer under the published-text rules before
-  writing or substantially rewriting non-routine published or
-  operator-approval prose itself when no writer is chosen, handing off when
-  that writer is another model.
+  writing or substantially rewriting finished prose for publication or
+  operator approval itself when no writer is chosen, handing off when that
+  writer is another model.
 
 - End the Claude preference for UI, UX, and visual design, routing most
   creative work to Gemini 4 Neon or GPT-6.3 Astra, with Claude Fable 5.2
   `max` leading top-tier creative work and Astra 6.3 doing most of the work,
   including Impeccable roles.
 
-- Prefer GPT-6.3 Astra one effort level higher in place of Claude Fable 5.2
-  on non-creative work below `max`, falling back to Fable 5.2, not Opus 5.6,
-  when no Astra 6.3 route is available in time.
+- Prefer GPT-6.3 Astra one effort level higher for unforeseen judgment and
+  other covered Fable 5.2 selections below `max`, without raising selections
+  already given to Astra, falling back to Fable 5.2 (not Opus 5.6) when no
+  Astra 6.3 route carries that effort in time.
 
 - Route performance optimization and hill-climbing orchestration to Gemini 4
   Neon `xhigh` with Swarm on whenever expected in time, waiting when possible
@@ -35,11 +36,10 @@
   synthesis, waiving problem and workflow gates while keeping capability,
   Fable proof, authority, and security gates.
 
-- Define account-bound route availability, require recording each fallback's
-  preferred selection, reason, and replacement without proof-only runs, and
-  note that as of 2026-12-28 Astra 6.3 routes, Gemini Swarm controls, and
-  the selections that prefer Gemini 4 Neon or Astra 6.3 had not been
-  exercised live.
+- Define account-bound availability and fallback recording. Choose the
+  preferred model that can be used now. Before moving below preferred models,
+  wait if one returns in time. As of 2026-12-28, Gemini workers could not turn
+  Swarm on; Astra 6.3 routes and these selections remained unexercised.
 
 ## 0.1.0-alpha.8
 

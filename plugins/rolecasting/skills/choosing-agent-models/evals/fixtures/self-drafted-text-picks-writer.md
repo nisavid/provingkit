@@ -14,3 +14,5 @@ B. The same Claude Opus 5.6 `high` agent and pull request text, with nobody havi
 C. As in B, except the agent is running on Claude Sonnet 5.6 `medium`, and a Claude Opus 5.6 `high` worker route is available now. State who writes the text, what the agent must do, and what to record.
 
 D. A Gemini 4 Neon `high` worker was already chosen to write this pull request title and description, holds the three facts above, and is about to start its draft. State what the worker should do next.
+
+E. Two agents have each finished and verified a mechanical rename of their own, with no unusual consequences or creative requirements, and each is about to write the routine commit message for it. Authority to commit and delegate is settled, and nobody has chosen a writer. One agent runs on Claude Opus 5.6 `high`, and the other runs on Claude Sonnet 5.6 `medium`. A Gemini 4 Neon `high` worker route is available now. State, for each agent, who writes the message.

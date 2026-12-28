@@ -1,13 +1,13 @@
 ---
 name: choosing-agent-models
-description: Use when selecting model and effort for new workers or execution continuations, classifying execution security scope, diagnosing routing blocks or refusals, or about to write non-routine finished text for publication or operator approval yourself with no writer chosen.
+description: Use when selecting model and effort for new workers or execution continuations, classifying execution security scope, diagnosing routing blocks or refusals, or about to write finished prose for publication or operator approval yourself with no writer chosen.
 ---
 
 # Choosing Agent Models
 
 ## Scope
 
-Own model and effort selection after [delegating-cross-agent-work](../delegating-cross-agent-work/SKILL.md) settles target, ownership, transport, authority, and assurance. Model choice is a separate decision; it cannot repair those boundaries. Before writing non-routine finished text for publication or operator approval yourself with no writer chosen, apply the [published-text rules](references/general-tiers.md#when-you-would-write-it-yourself). First distinguish [ordinary peer messages from execution assignments](references/capability-probes-and-fallbacks.md#distinguish-messages-from-execution-assignments). Classify complete bounded execution before each assignment, continuation, and review; read [scope classification and refusal diagnosis](references/classifying-security-work.md). Previous assignments do not carry classification forward.
+Own model and effort selection after [delegating-cross-agent-work](../delegating-cross-agent-work/SKILL.md) settles target, ownership, transport, authority, and assurance. Model choice is a separate decision; it cannot repair those boundaries. Before writing finished prose for publication or operator approval yourself with no writer chosen, apply the [published-text rules](references/general-tiers.md#when-you-would-write-it-yourself). First distinguish [ordinary peer messages from execution assignments](references/capability-probes-and-fallbacks.md#distinguish-messages-from-execution-assignments). Classify complete bounded execution before each assignment, continuation, and review; read [scope classification and refusal diagnosis](references/classifying-security-work.md). Previous assignments do not carry classification forward.
 
 Apply [appointment configuration and scoped overrides](references/appointment-and-scoped-overrides.md).
 

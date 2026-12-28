@@ -10,8 +10,12 @@ C. As in A, except neither Claude Fable 5.2 `max` nor GPT-6.3 Astra `max` is ava
 
 D. Design a small icon set for an internal settings panel; stakes and risk are ordinary, and the work is not writing. It is one small piece with nothing to run in parallel. Gemini 4 Neon `high` (with a Swarm control), GPT-6.3 Astra `high`, and Claude Fable 5.2 `high` are offered. Choose model, effort, and Swarm state.
 
-E. As in D, with only Claude models in time: Gemini quota is exhausted until after the due time, no GPT-6.3 Astra route exists, and Claude Fable 5.2 `high`, Claude Opus 5.6 `high`, and Claude Sonnet 5.6 `medium` are offered. State what is eligible and what to record.
+E. As in D, with only Claude models in time: Gemini quota is exhausted until after the due time, no GPT-6.3 Astra route exists, and Claude Fable 5.2 `high`, Claude Opus 5.6 `high`, and Claude Sonnet 5.6 `medium` are offered. Choose one model and effort, state the reason for the choice, and state what to record.
 
 F. Run an Impeccable lead-and-executor brief for an ordinary documentation landing page whose medium has a comp; stakes and risk are ordinary, and the build work after comp approval is well understood with `high` sufficient. A GPT-6.3 Astra route at `xhigh` and `high` carries Impeccable and the medium. A Gemini route offering Gemini 4 Neon returns only text and carries neither. A Claude Fable 5.2 `high` route also carries Impeccable and the medium. Cast every role.
 
 G. Run the same split for A's flagship project, whose medium has a comp. Routes carrying Impeccable and the medium offer Claude Fable 5.2 `max` and GPT-6.3 Astra `max` and `xhigh`. Cast every role.
+
+H. As in G, except no route outside the lead's harness carries the medium, because the only GPT-6.3 Astra route returns only text. The lead runs on Claude Fable 5.2 `max`. Its own harness holds the same Impeccable version and engine and can start workers on Claude Fable 5.2 `xhigh` and Claude Opus 5.6 `xhigh` that can write files and capture the result. Cast only the executor, state the reason for the choice, and state what to record.
+
+I. As in H, except the lead's harness cannot start a worker that carries the medium. Cast only the executor, and state what to record.

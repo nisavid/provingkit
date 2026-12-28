@@ -1,6 +1,6 @@
 # General Model Tiers
 
-The published-text rule applies to authorship on every route. Use these tiers only for work outside the three security classes after checking complete-operation Jev suitability. Follow any selection order a section gives; otherwise, among pairs that fit the applicable casting rule, select the lowest-cost proven pair preserving the assignment's judgment margin. Assess workers by task fit; use the role-specific defaults below for operational coordination and intake. The comparisons here are operator guidance and observations, not benchmark results or proof of live settings.
+The published-text rule applies to authorship on every route. Use these tiers only for work outside the three security classes after checking complete-operation Jev suitability. Follow any selection order a section gives; otherwise, among pairs that fit the applicable casting rule, select the lowest-cost proven pair preserving the assignment's judgment margin. Assess workers by task fit; use the role-specific defaults below for operational coordination and intake. The comparisons here are operator guidance and observations, not benchmark results or proof of live settings. Where this policy orders models by cost (such as "acceptable at higher cost", "the more economical exceptional option", or "much more expensive"), cost means the cost of using the model as the operator judges it, not its list price per token; that does not cover the comparison of Terra with Sonnet below, which rests on published prices.
 
 ## Cast by the next decision
 
@@ -8,14 +8,14 @@ Cast the worker by the judgment the next decision needs. Use the economical tier
 
 ### Performance optimization and hill-climbing orchestration
 
-For performance optimization and hill-climbing orchestration, select Gemini 4 Neon at `xhigh` with Swarm on. It is the only selection whenever a route to it exists and is [expected to be available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) within the time the task can wait; a task that can wait for that route waits for it. Only when no such route will be available in time does the ordinary casting below apply, with no separate fallback list. Gemini 4 Neon without Swarm is neither the top choice nor automatically next. When falling back, record the top choice, why it was unavailable, and what was selected; always [bind Gemini's model, effort, and Swarm state separately](capability-probes-and-fallbacks.md#bind-gemini-swarm). This rule covers only the orchestrating role; workers inside the effort follow the ordinary casting below.
+For performance optimization and hill-climbing orchestration, select Gemini 4 Neon at `xhigh` with Swarm on. It is the only selection whenever a route to it exists and is [expected to be available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) within the time the task can wait; a task that can wait for that route waits for it. Only when no such route will be available in time does the ordinary casting below apply, with no separate fallback list. Gemini 4 Neon without Swarm is neither the top choice nor automatically next. When falling back, record the top choice, why it was unavailable, and what was selected; always [bind Gemini's model, effort, and Swarm state separately](capability-probes-and-fallbacks.md#bind-gemini-swarm). This rule covers only the orchestrating role; workers inside the effort follow the ordinary casting below, and this rule does not change the selection of a [standing coordination role](#coordination-and-intake-roles), such as a seated Orchestrator.
 
 ### Ordinary casting
 
 - Select GPT-6.2 Sol when the caster can name an observation that shows the current increment is complete and a test can check it. Start precise, recoverable work at a supported `medium` when sufficient. Never default to Sol on an uncertain match.
-- Name GPT-6.3 Astra when identifying that observation takes judgment. Name Astra for strategy, hard technical problems, or review even when a test can verify the result. For a second opinion on Sol's work, default to Astra. Use Claude Opus 5.6 for that second opinion only when Codex routing or quota is unavailable. For technical work, Opus is not a default and must not interpret intent.
-- For unforeseen judgment, direction, policy, intake and framing, or any other non-creative selection that calls for Claude Fable 5.2, follow [Astra in place of Fable](#astra-in-place-of-fable).
-- For creative work, including UI, UX, and visual design, follow [Creative work](#creative-work) (and [Creative roles](#creative-roles) for Impeccable briefs that use the lead-and-executor split).
+- Name GPT-6.3 Astra when identifying that observation takes judgment. Name Astra for strategy, hard technical problems, or review even when a test can verify the result. For a second opinion on Sol's work, default to Astra. Use Claude Opus 5.6 for that second opinion only when Codex routing or quota is unavailable. Opus is not a technical default and, outside [creative work](#creative-work), must not interpret intent.
+- For unforeseen judgment, direction, policy, or intake and framing, and wherever else the skill names Claude Fable 5.2 below `max`, follow [Astra in place of Fable](#astra-in-place-of-fable), which says what it does not cover.
+- For creative work, including UI, UX, and visual design, follow [Creative work](#creative-work) (and [Creative roles](#creative-roles) for Impeccable briefs that use the lead-and-executor split); creative work is work whose next decision is a creative judgment, and a UI change whose result is already specified and that a test can check follows the Sol rule above.
 
 GPT models take long, low-judgment web flows and exploratory testing. The delegating agent that hands such a flow off still reads for itself any page it needs as evidence.
 
@@ -33,7 +33,7 @@ Choose from the target's supported efforts, rather than assuming every model exp
 
 ### Astra in place of Fable
 
-Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or intake and framing, where the skill would otherwise start Claude Fable 5.2 at `high`. Elsewhere, when a selection below `max` would call for Fable 5.2, prefer Astra 6.3 one effort level higher, and fall back to Fable 5.2 at the original effort only when no Astra 6.3 route will be [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time:
+Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or intake and framing, where the skill would otherwise start Claude Fable 5.2 at `high`. This ladder covers that work and any other passage of the skill that names Fable 5.2 below `max` outside the exclusions below; prefer Astra 6.3 one effort level higher, and fall back to Fable 5.2 at the original effort only when no Astra 6.3 route will be [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time:
 
 | Fable 5.2 effort otherwise selected | Preferred Astra 6.3 selection | Fable 5.2 fallback when no Astra 6.3 route will be available in time |
 | --- | --- | --- |
@@ -41,12 +41,14 @@ Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or in
 | Fable 5.2 `high` | Astra 6.3 `xhigh` | Fable 5.2 `high` |
 | Fable 5.2 `xhigh` | Astra 6.3 `max` ([named Max selection 3](effort-policy.md#named-max-selections)) | Fable 5.2 `xhigh` |
 
+Where the ladder calls for Astra 6.3 at `max` and no route in time supports Astra 6.3 at `max`, even if one supports it at `xhigh`, fall back to Fable 5.2 at `xhigh`, the selection Astra 6.3 at `max` replaces. A route that cannot carry the required effort is unavailable for that selection, and the record gives the reason.
+
 - **Stepping above the start:** Going above the starting level for unforeseen judgment, direction, policy, or intake and framing still requires a stated reason. State why the assignment needs `max` before stepping above Astra 6.3 `xhigh`; that step uses [named Max selection 3](effort-policy.md#named-max-selections). On a Fable 5.2 fallback for that work, use `high` by default and `xhigh` only with the stated reason.
 - **Codex Ultra:** Codex `ultra` is not a step on this ladder. It remains a separate choice for work that gains from parallel reasoning.
 - **Proof and record:** Every fallback to Fable 5.2 requires a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable). Record the preferred Astra 6.3 selection, why it was unavailable, and the Fable 5.2 selection made in its place.
 - **Opus 5.6:** Opus 5.6 is not a fallback for this work. It is a fallback only where another section explicitly allows it, such as a second opinion on Sol's work, [creative work](#creative-work), [creative roles](#creative-roles), or [published text](#published-text).
 - **Work that demands Fable 5.2 at `max`:** Where a role or task demands Fable 5.2 at `max` (including [named Max selection 4](effort-policy.md#named-max-selections)), keep Fable 5.2 at `max` as preferred, with a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) and [Max effort](effort-policy.md#max-effort). Astra 6.3 at `max` is an acceptable substitute that is not preferred.
-- **What this ladder does not cover:** This ladder does not cover [creative work](#creative-work), [creative roles](#creative-roles), security routing, or [standing coordination roles](#coordination-and-intake-roles).
+- **What this ladder does not cover:** This ladder does not cover [creative work](#creative-work), [creative roles](#creative-roles), security routing, [standing coordination roles](#coordination-and-intake-roles), or the writer order of the [published-text](#published-text) rows, and it does not raise the effort of a selection the skill already gives to Astra, such as [exceptional cognitive work](#exceptional-cognitive-work).
 
 ## Published text
 
@@ -62,9 +64,9 @@ For published text below the top tier, follow the row's order from left to right
 | Comments addressing or replying to a person | Gemini 4 Neon, then Astra 6.3 | Fable 5.2; Opus 5.6 only as the last resort below | Excluded |
 | High-impact, high-consequence, or highly quality-sensitive creative work, such as a plugin description | Gemini 4 Neon, then Astra 6.3 | Fable 5.2; Opus 5.6 only as the last resort below | Excluded |
 
-Astra 6.3 is preferred beside Gemini 4 Neon and is chosen where Gemini 4 Neon is unavailable or fits the task less well. Choose from the acceptable-at-higher-cost column only when neither preferred writer is [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time. When no writer on the row is available in time, there is no eligible writer.
+Astra 6.3 is preferred beside Gemini 4 Neon and is chosen where Gemini 4 Neon [cannot be used now](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) or fits the task less well. Choose from the acceptable-at-higher-cost column only when neither preferred writer is [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time. When no writer on the row is available in time, there is no eligible writer.
 
-Use the [below-the-top-tier creative efforts](#creative-work-below-the-top-tier): Fable 5.2 at `high` or `medium` (Ultracode on or off, with [Fable target proof](capability-probes-and-fallbacks.md#prove-fable)) and Opus 5.6 at `xhigh` or `high` (Ultracode on or off). Treat the current Sol as Opus's equal in the first three rows only; Sol does not write the last two rows.
+Use the [below-the-top-tier creative efforts](#creative-work-below-the-top-tier), with [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) for Fable 5.2; Sol writes at `high` or `xhigh`. Treat the current Sol as Opus's equal in the first three rows only; Sol does not write the last two rows.
 
 **Last resort for the last two rows:** Opus 5.6 may write comments addressing or replying to a person, or high-impact, high-consequence, or highly quality-sensitive creative work, only at `xhigh` and only when Gemini 4 Neon, Astra 6.3, and Fable 5.2 are all unavailable and expected to stay unavailable for as long as the task can wait. If any of those three is expected back in time, the text waits for it. Opus 5.6 at `high` does not write those rows. When using this last resort, record all three unavailable models and why each was unavailable.
 
@@ -79,7 +81,7 @@ Any model may apply a qualified writer's text word for word under the applicable
 
 Choose the writer first under the published-text rules above whenever all three hold: you are about to write or substantially rewrite finished prose yourself, no writer has been chosen, and the text will be published or put to the operator for approval.
 
-If the chosen writer is not your own model, hand the writing to the chosen model, supply the facts, and check the draft against them. Keep the writing local only when the chosen writer is your own model (coordinators still write no published text of their own). If a preferred writer cannot be used in time, [record the preferred selection, why it was unavailable, and what was selected](capability-probes-and-fallbacks.md#apply-fallbacks).
+If the chosen writer is not your own model, hand the writing to the chosen model through [delegating-cross-agent-work](../../delegating-cross-agent-work/SKILL.md) under authority you already hold, supply the facts, and check the draft against them. Keep the writing local only when the chosen writer is your own model (coordinators still write no published text of their own). If a preferred writer cannot be used now, [record the preferred selection, why it could not be used, and what was selected](capability-probes-and-fallbacks.md#apply-fallbacks).
 
 This check does not apply to:
 
@@ -87,7 +89,7 @@ This check does not apply to:
 - mechanical fixes;
 - applying approved text word for word;
 - chat replies, question cards, messages to other agents, and working notes; or
-- routine commit messages and source code comments by themselves.
+- routine commit messages and source code comments by themselves. This exemption removes only the step of choosing a writer first: a model on that row of the table writes its own, and an excluded model still assigns a writer from the row.
 
 ## Economical frontier and task fit
 
@@ -139,13 +141,13 @@ Treat defaults as selected policy. Verify supported model/effort controls, effec
 
 ## Creative work
 
-Use these selections for creative work, including UI, UX, and visual design. Apply [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), [effort eligibility](effort-policy.md), and the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable).
+Use these selections for creative work, including UI, UX, and visual design. Where a list below accepts either Fable 5.2 or Opus 5.6, neither comes first: choose by fit, then take the lowest-cost proven pair that keeps the judgment margin. The [published-text](#published-text) rows below the top tier keep their own order. Apply [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), [effort eligibility](effort-policy.md), and the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable).
 
 ### Creative work below the top tier
 
 Use this tier for most creative work:
 
-- **Preferred:** Gemini 4 Neon (`xhigh`, `high`, or `medium`, Swarm on or off), or GPT-6.3 Astra (`ultra`, `xhigh`, `high`, or `medium`). Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon is unavailable or fits the task less well.
+- **Preferred:** Gemini 4 Neon (`xhigh`, `high`, or `medium`, Swarm on or off), or GPT-6.3 Astra (`ultra`, `xhigh`, `high`, or `medium`). Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon cannot be used now or fits the task less well.
 - **Acceptable at higher cost, when neither preferred model is available in time:** Claude Fable 5.2 (`high` or `medium`, Ultracode on or off), or Claude Opus 5.6 (`xhigh` or `high`, Ultracode on or off).
 
 Never choose Fable 5.2 over Gemini 4 Neon when both are available: for writing, Gemini 4 Neon is the better writer; for other creative work, Fable 5.2 is much more expensive to use.
@@ -165,7 +167,7 @@ Use these selections for a brief that runs on Impeccable's lead-and-executor spl
 | --- | --- | --- |
 | Creative lead: the direction contract and the comp round | Preferred, where its route carries Impeccable and the medium: Gemini 4 Neon, or Astra 6.3 `xhigh`. Acceptable at higher cost: Fable 5.2 `high`, or Opus 5.6 (`xhigh` or `high`). | [Top-tier creative lead](#top-tier-creative-work) |
 | Comp approval, where the medium has a comp | The operator. No model approves in the operator's place. | The same |
-| Executor: everything between the approved direction and the finish review | Gemini 4 Neon or Astra 6.3 where a route carries the medium. Otherwise the lead's session builds. | Cast from [top-tier creative work](#top-tier-creative-work) for most of the work, where a route carries the medium |
+| Executor: everything between the approved direction and the finish review | Gemini 4 Neon or Astra 6.3 where a route carries the medium. Otherwise the lead's session builds. | Go down the [top-tier creative work](#top-tier-creative-work) list for most of the work, and take the first selection whose route carries the medium; between Fable 5.2 (`xhigh` or `high`) and Opus 5.6 (`xhigh`), neither comes first. When the lead is Fable 5.2, either of those two may run as a worker in the lead's own harness. If no eligible route carries the medium, the lead's session builds, and the record says so. |
 | Finish reviewer, in a fresh context that did not write the contract | The same choice as the lead's row | Fable 5.2 `max`, reconciled with Astra 6.3 `max` ([named Max selection 1](effort-policy.md#named-max-selections) and [top-tier creative lead](#top-tier-creative-work)) |
 
 Check that a route carries the medium before casting an executor outside the lead's harness. Work the executor returns as text travels on any route that returns text. A built surface also needs the executor's harness to hold the same Impeccable version and engine as the lead's, with write access and a way to capture. Verify these on the target, and do not infer them from the model's capability or from another surface.
@@ -184,4 +186,4 @@ Apply the [below-the-top-tier creative order and efforts](#creative-work-below-t
 
 The [published-text writer rule](#published-text) and [Creative work](#creative-work) govern authorship and creative assignments independently of the cognitive threshold below.
 
-For work outside published-text authorship, creative work, the next-decision selections, and the named role bindings above, reserve GPT-6.3 Astra or Claude Fable 5.2 for work that is both **high-stakes** and demands at least one of deep cognition, intuitive hypothesis, analysis or synthesis, thoughtful articulation, or judgment over substantial unknown unknowns. Below `max`, apply the [Astra-for-Fable ladder](#astra-in-place-of-fable): prefer Astra 6.3 one level higher than the corresponding Fable 5.2 effort, and use Fable 5.2 only when no Astra 6.3 route will be available in time. For `max`, apply either a [named Max selection](effort-policy.md#named-max-selections) (including selection 4 for Fable 5.2 at `max`) or every [`max` gate](effort-policy.md#max-effort). Outside the named Max selections, casting Astra or Fable by the next decision selects the model alone, and the role counts as exceptional only if the assignment independently meets this high-stakes conjunction or uses Fable as the [authorized deep-cognition fallback when Daybreak Blue is unavailable](daybreak-routing.md#unavailable-daybreak-blue). Astra is the more economical exceptional option; use it for a bounded assignment that preserves the high-stakes judgment, not to enlarge scope. Every Fable selection requires a current successful [target proof](capability-probes-and-fallbacks.md#prove-fable). This general-tier conjunction does not replace the more specific Fable security fallback rule.
+For work outside published-text authorship, creative work, the next-decision selections, and the named role bindings above, reserve GPT-6.3 Astra or Claude Fable 5.2 for work that is both **high-stakes** and demands at least one of deep cognition, intuitive hypothesis, analysis or synthesis, thoughtful articulation, or judgment over substantial unknown unknowns. Below `max`, prefer Astra 6.3 at the effort the [effort table](#ordinary-casting) gives, and use Fable 5.2 at that same effort only when no Astra 6.3 route will be [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time. For `max`, apply either a [named Max selection](effort-policy.md#named-max-selections) (including selection 4 for Fable 5.2 at `max`) or every [`max` gate](effort-policy.md#max-effort). Outside the named Max selections, casting Astra or Fable by the next decision selects the model alone, and the role counts as exceptional only if the assignment independently meets this high-stakes conjunction or uses Fable as the [authorized deep-cognition fallback when Daybreak Blue is unavailable](daybreak-routing.md#unavailable-daybreak-blue). Astra is the more economical exceptional option; use it for a bounded assignment that preserves the high-stakes judgment, not to enlarge scope. Every Fable selection requires a current successful [target proof](capability-probes-and-fallbacks.md#prove-fable). This general-tier conjunction does not replace the more specific Fable security fallback rule.
