@@ -81,9 +81,8 @@ restack or unchanged resubmission does not reacquire relations or settings.
    large files, and this tool does not run it. Upload the LFS objects first
    with `git lfs push --all <remote> <branch>` for each stack branch before
    running `submit_draft_stack.py` (or afterward if this tool has already
-   pushed the branch and the remote accepted it). Other hook-dependent checks
-   must be run separately by the operator; an ordinary `git push` runs local
-   hooks but does not submit Graphite PRs or produce the repair handoff.
+   pushed the branch and the remote accepted it). Run any other check that
+   depends on a hook yourself before you submit.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
