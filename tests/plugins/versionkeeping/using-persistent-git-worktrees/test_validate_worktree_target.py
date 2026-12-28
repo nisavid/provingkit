@@ -1567,7 +1567,32 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                     self.assertEqual(actual_branch, "topic/feature")
 
     def test_worktree_config_invalid_boolean_and_local_include_precedence(self) -> None:
+        fifo = object()
         cases = (
+            (
+                "invalid-bool-without-worktree-config",
+                "[extensions]\n\tworktreeConfig = maybe\n",
+                None,
+                "Git configuration preflight failed",
+            ),
+            (
+                "invalid-bool-with-benign-worktree-config",
+                "[extensions]\n\tworktreeConfig = maybe\n",
+                "[user]\n\tname = Example\n",
+                "Git configuration preflight failed",
+            ),
+            (
+                "invalid-bool-with-worktree-include",
+                "[extensions]\n\tworktreeConfig = maybe\n",
+                "[include]\n\tpath = extra.cfg\n",
+                "Git configuration preflight failed",
+            ),
+            (
+                "invalid-bool-with-worktree-fifo",
+                "[extensions]\n\tworktreeConfig = maybe\n",
+                fifo,
+                "Git configuration preflight failed",
+            ),
             (
                 "invalid-bool-malformed-worktree",
                 "[extensions]\n\tworktreeConfig = maybe\n",
@@ -1593,7 +1618,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 "unsafe Git configuration: include*.path",
             ),
         )
-        for label, local_extra, worktree_text, expected_reason in cases:
+        for label, local_extra, worktree_content, expected_reason in cases:
             with self.subTest(case=label):
                 with tempfile.TemporaryDirectory() as scratch:
                     base = Path(scratch).resolve()
@@ -1603,9 +1628,11 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                     self._init_committed_clone(clone, env=env)
                     with (clone / ".git/config").open("a", encoding="utf-8") as handle:
                         handle.write(local_extra)
-                    if worktree_text is not None:
+                    if worktree_content is fifo:
+                        os.mkfifo(clone / ".git/config.worktree", 0o600)
+                    elif worktree_content is not None:
                         (clone / ".git/config.worktree").write_text(
-                            worktree_text, encoding="utf-8"
+                            worktree_content, encoding="utf-8"
                         )
                     result = self._run_validator_for(clone, env=env, timeout=10)
                     self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
