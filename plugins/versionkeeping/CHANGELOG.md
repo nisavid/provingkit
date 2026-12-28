@@ -10,18 +10,19 @@
   event with scratch-probe verification, report skipped hooks on standard error,
   recheck repository configuration around Git commands, run publication
   transport checks, probes, and notices in the push-endpoint configuration
-  context, validate plain worktree includes before Git follows any include,
-  refuse hooks with valueless `event` or `command` declarations, and refuse
-  any key other than `enabled` or `jobs` under a switched-off hook event's
-  name (matched case-insensitively, including `hook.<event>.parallel`,
-  valueless keys, included files, and worktree config) before probing while
-  keeping other hook names with `.parallel` allowed.
+  context, check repository config files for includes before Git opens the
+  clone and pin worktree-creation Git commands on the clone to the checked Git
+  directory, refuse a bare main clone, refuse hooks with valueless `event` or
+  `command` declarations, and refuse any key other than `enabled` or `jobs`
+  under a switched-off hook event's name (matched case-insensitively, including
+  `hook.<event>.parallel`, valueless keys, worktree config, and included
+  user-level or system-level files) before probing while keeping other hook
+  names with `.parallel` allowed.
 - Document that `using-persistent-git-worktrees` can create a worktree in a
   repository that guarded publication (`checkpointing-and-publishing-git-work`)
   will still refuse: worktree creation runs only local worktree commands and
-  admits vetted plain repository `include.path` files and verified switched-off
-  repository configured hooks, whereas guarded publication drives remote
-  transport and credentials and rejects repository includes and repository
+  admits verified switched-off repository configured hooks, whereas guarded
+  publication drives remote transport and credentials and rejects repository
   configured hooks in both profiles before planning.
 
 ## Historical source changes (mistakenly labeled 1.0.0)

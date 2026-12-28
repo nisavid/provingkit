@@ -37,22 +37,32 @@ from git_publication.execution import execute_repository  # noqa: E402
 
 
 def git(repo, *args, env=None):
-    merged = os.environ.copy()
-    merged.update({"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com"})
-    merged.update(
-        {"GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
-    )
-    if env:
-        merged.update(env)
-    return subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        env=merged,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    ).stdout.strip()
+    with tempfile.TemporaryDirectory() as home:
+        merged = os.environ.copy()
+        merged.update(
+            {
+                "HOME": home,
+                "XDG_CONFIG_HOME": str(Path(home) / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+        )
+        if env:
+            merged.update(env)
+        return subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            env=merged,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        ).stdout.strip()
 
 
 def git_ignoring_command_config(key_pattern):
@@ -91,14 +101,16 @@ def switches_off_configured_hooks(git_executable):
     hook at all. The adapter refuses the hook on that Git, so a test that
     defines one expects the refusal there.
     """
-    environment = {
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_SYSTEM": os.devnull,
-        "LC_ALL": "C",
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-    }
     with tempfile.TemporaryDirectory() as scratch:
+        environment = {
+            "HOME": scratch,
+            "XDG_CONFIG_HOME": str(Path(scratch) / "xdg"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "LC_ALL": "C",
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        }
         marker = Path(scratch) / "hook-ran"
 
         def hook_runs(event, *options):
@@ -1797,9 +1809,6 @@ class RepositoryPlanningTests(unittest.TestCase):
                 adapter.GIT_CONFIG_PROFILE_ENV: profile,
                 "HOME": str(home),
                 "XDG_CONFIG_HOME": str(home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
             },
         )
 

@@ -296,12 +296,13 @@ to honor the switch, and with `UNSAFE_GIT_CONFIGURATION` when such a hook has
 no event, has a valueless `event` or `command` declaration, names an event the
 tools do not switch off, or is named like an event (matched
 case-insensitively). Both profiles also stop with `UNSAFE_GIT_CONFIGURATION`
-before probing when repository, worktree, or (in the default profile)
-user-level, system-level, or included configuration sets any key other than
-`enabled` or `jobs` under a switched-off event's name (matched
-case-insensitively, such as `hook.<event>.parallel`, including valueless
-declarations), because Git can treat that name as a hook friendly-name and
-ignore the per-event switch; other hook names with `.parallel` stay allowed.
+before probing when repository or worktree configuration, or (in the default
+profile) user-level or system-level configuration and files they include, sets
+any key other than `enabled` or `jobs` under a switched-off event's name
+(matched case-insensitively, such as `hook.<event>.parallel`, including
+valueless declarations), because Git can treat that name as a hook
+friendly-name and ignore the per-event switch; other hook names with
+`.parallel` stay allowed.
 Transport commands (`ls-remote`, `fetch`, and `push`) run these configuration
 checks and probes in the same ephemeral push-endpoint configuration context as
 the transport command itself, so conditional user-level or system-level
@@ -309,13 +310,11 @@ includes matching the push endpoint are judged before transport runs.
 
 `using-persistent-git-worktrees` can create a worktree in a repository that
 guarded publication still refuses. Worktree creation runs only local commands
-with verified hook suppression and admits vetted plain repository
-`include.path` files and switched-off repository configured hooks, whereas
-guarded publication drives remote transport and credentials and rejects
-repository includes and repository configured hooks in both profiles before
-producing a ready plan. Publishing from such a worktree through guarded
-publication requires an authorized change to those repository settings and a
-fresh plan.
+with verified hook suppression and admits switched-off repository configured
+hooks, whereas guarded publication drives remote transport and credentials and
+rejects repository configured hooks in both profiles before producing a ready
+plan. Publishing from such a worktree through guarded publication requires an
+authorized change to those repository hook settings and a fresh plan.
 
 These settings reach the Git commands the tools start in this repository, for
 local commands and for the sending side of transport. They do not reach the

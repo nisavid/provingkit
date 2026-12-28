@@ -46,42 +46,40 @@ scripts/validate_worktree_target.py --create \
 
 Add `--existing-branch` only when the exact branch already exists. The operation
 rejects absolute, traversing, option-like, symlinked, non-sibling, or already
-present destinations and unsafe branch refs. It requires the sibling parent,
-main clone, and worktree root to be current-user-owned and not group- or
-world-writable; creates a missing root with mode `0700`; revalidates the parent,
-clone, root, and target immediately around `git worktree add`; disables ambient
-Git hooks and terminal prompts; disables implicit signing; switches configured
-hooks off per event (`hook.<event>.enabled=false`) on every Git command it runs
-so it never runs a configured hook, blocking on a configured hook when the
-installed Git is not shown to honor the switch, when a hook has a valueless
-`event` or `command` declaration, when a hook targets an event the creator does
-not switch off, or when a hook is named like a switched-off event (matched
-case-insensitively); rejects any key other than `enabled` or `jobs` under a
-switched-off event's name (matched case-insensitively, such as
-`hook.<event>.parallel`, including valueless declarations) across direct,
-included, and worktree configuration before probing because Git can treat that
-name as a hook friendly-name and ignore the per-event switch, while keeping
-other hook names with `.parallel` allowed; validates plain repository
-`include.path` entries before Git follows any include, accepting only readable
-regular files passing its ownership, permission, symlink, cycle, and
-nesting-depth rules and judging every key they bring in, while refusing
-conditional includes (`includeIf`), per-worktree includes, and unresolved or
-unsafe include targets; rejects filters, signing programs,
-helpers, `core.hooksPath`, and other executable configuration without exposing
-config values or include targets; uses a credential-minimized environment;
-closes stdin; bounds every Git call; and verifies the resulting worktree's exact
+present destinations, bare clones, and unsafe branch refs. It requires the
+sibling parent, main clone, and worktree root to be current-user-owned and not
+group- or world-writable; requires the clone's `.git` entry, and the Git
+directory that a `.git` file names, to belong to the current user; creates a
+missing root with mode `0700`; revalidates
+the parent, clone, root, and target immediately around `git worktree add`; runs
+its Git commands on the clone against the resolved Git directory it checked;
+disables ambient Git hooks and terminal prompts; disables implicit signing;
+switches configured hooks off per event (`hook.<event>.enabled=false`) on every
+Git command it runs so it never runs a configured hook, blocking on a configured
+hook when the installed Git is not shown to honor the switch, when a hook has a
+valueless `event` or `command` declaration, when a hook targets an event the
+creator does not switch off, or when a hook is named like a switched-off event
+(matched case-insensitively); rejects any key other than `enabled` or `jobs`
+under a switched-off event's name (matched case-insensitively, such as
+`hook.<event>.parallel`, including valueless declarations) across repository and
+worktree configuration before probing because Git can treat that name as a hook
+friendly-name and ignore the per-event switch, while keeping other hook names
+with `.parallel` allowed; refuses every include (`include.*` and `includeIf.*`)
+in the repository's configuration before Git opens the clone; rejects filters,
+signing programs, helpers, `core.hooksPath`, and other executable configuration
+without exposing config values; uses a credential-minimized environment; closes
+stdin; bounds every Git call; and verifies the resulting worktree's exact
 symbolic branch. Any timeout or failure after the mutator starts is `unknown`,
 even when no target directory remains; raw Git stderr is not returned.
 
 A worktree can be created in a repository that guarded publication
 (`checkpointing-and-publishing-git-work`) will still refuse. The worktree
 creator runs only local worktree commands with verified hook suppression, so it
-admits vetted plain repository `include.path` files and switched-off repository
-configured hooks (`hook.*.command`). Guarded publication drives remote
-transport and credentials and rejects repository includes and repository
+admits switched-off repository configured hooks (`hook.*.command`). Guarded
+publication drives remote transport and credentials and rejects repository
 configured hooks in both profiles before producing a ready plan. If the work
-will later publish through guarded publication, those repository settings need
-an authorized change before planning; the worktree and local work remain
+will later publish through guarded publication, those repository hook settings
+need an authorized change before planning; the worktree and local work remain
 intact.
 
 When a hook is installed for an event the creator switches off, the creator

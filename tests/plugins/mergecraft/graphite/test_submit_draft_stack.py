@@ -34,14 +34,16 @@ def host_git_switches_off_configured_hooks() -> bool:
     hook at all. The tool refuses the hook on that Git, so a test that defines
     one expects the refusal there.
     """
-    environment = {
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_SYSTEM": os.devnull,
-        "LC_ALL": "C",
-        "PATH": "/usr/bin:/bin",
-    }
     with tempfile.TemporaryDirectory() as scratch:
+        environment = {
+            "HOME": scratch,
+            "XDG_CONFIG_HOME": str(Path(scratch) / "xdg"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "LC_ALL": "C",
+            "PATH": "/usr/bin:/bin",
+        }
         marker = Path(scratch) / "hook-ran"
 
         def hook_runs(event: str, *options: str) -> bool:
@@ -711,15 +713,19 @@ class GraphiteTransportTests(unittest.TestCase):
 
     def _hook_notice_fixture(self, scratch: str) -> tuple[Path, Path, Path, str]:
         """A repository with hook files, and a user configuration with a hook."""
+        base = Path(scratch).resolve()
+        setup_home = base / "setup-home"
+        setup_home.mkdir(mode=0o700, exist_ok=True)
         plain_environment = os.environ.copy()
         plain_environment.update(
             {
+                "HOME": str(setup_home),
+                "XDG_CONFIG_HOME": str(setup_home / "xdg"),
                 "GIT_CONFIG_GLOBAL": os.devnull,
                 "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CONFIG_SYSTEM": os.devnull,
             }
         )
-        base = Path(scratch).resolve()
         repo = base / "repo"
         repo.mkdir(mode=0o700)
         subprocess.run(
@@ -763,11 +769,19 @@ class GraphiteTransportTests(unittest.TestCase):
                 GRAPHITE.GIT_CONFIG_PROFILE_ENV: profile,
                 "HOME": str(home),
                 "XDG_CONFIG_HOME": str(home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
             },
         )
+
+    @staticmethod
+    def _isolated_git_env(home: Path) -> dict[str, str]:
+        return {
+            **os.environ,
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / "xdg"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
+        }
 
     def _assert_configured_hook_is_refused(
         self, repo: Path, home: Path, marker: Path, event: str
@@ -1138,11 +1152,7 @@ class GraphiteTransportTests(unittest.TestCase):
                 ["/usr/bin/git", "-C", str(repo), "symbolic-ref", "HEAD", head],
                 check=True,
                 capture_output=True,
-                env={
-                    **os.environ,
-                    "GIT_CONFIG_GLOBAL": os.devnull,
-                    "GIT_CONFIG_NOSYSTEM": "1",
-                },
+                env=self._isolated_git_env(home),
             )
             self.assertTrue(marker.exists())
 
@@ -1222,9 +1232,8 @@ class GraphiteTransportTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
                 env={
-                    **os.environ,
+                    **self._isolated_git_env(home),
                     "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
-                    "GIT_CONFIG_NOSYSTEM": "1",
                 },
             )
             self.assertTrue(marker.exists())
@@ -1521,9 +1530,8 @@ class GraphiteTransportTests(unittest.TestCase):
                         check=True,
                         capture_output=True,
                         env={
-                            **os.environ,
+                            **self._isolated_git_env(home),
                             "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
-                            "GIT_CONFIG_NOSYSTEM": "1",
                         },
                     )
                     self.assertTrue(marker.exists())
@@ -1538,11 +1546,7 @@ class GraphiteTransportTests(unittest.TestCase):
                         ],
                         check=True,
                         capture_output=True,
-                        env={
-                            **os.environ,
-                            "GIT_CONFIG_GLOBAL": os.devnull,
-                            "GIT_CONFIG_NOSYSTEM": "1",
-                        },
+                        env=self._isolated_git_env(home),
                     )
 
     def test_notice_does_not_speak_for_the_repository_that_receives_the_push(
@@ -1567,12 +1571,7 @@ class GraphiteTransportTests(unittest.TestCase):
             (home / ".gitconfig").write_text(
                 f"[core]\n\thooksPath = {shared}\n", encoding="utf-8"
             )
-            plain_environment = {
-                **os.environ,
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
+            plain_environment = self._isolated_git_env(base / "setup-home")
             remote = base / "remote.git"
             for arguments in (
                 ["init", "-q", "--bare", str(remote)],
@@ -1701,6 +1700,7 @@ class GraphiteTransportTests(unittest.TestCase):
                     with tempfile.TemporaryDirectory() as scratch:
                         empty_home = Path(scratch) / "home"
                         empty_home.mkdir(mode=0o700)
+                        isolated_env = self._isolated_git_env(empty_home)
                         with self._user_environment(empty_home, "host-compatible"):
                             repo = Path(scratch) / "repo"
                             repo.mkdir(mode=0o700)
@@ -1708,6 +1708,7 @@ class GraphiteTransportTests(unittest.TestCase):
                                 ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
                                 check=True,
                                 capture_output=True,
+                                env=isolated_env,
                             )
                             marker = Path(scratch) / "ran"
                             (repo / "file.txt").write_text("text\n", encoding="utf-8")
@@ -1718,6 +1719,7 @@ class GraphiteTransportTests(unittest.TestCase):
                                 ["/usr/bin/git", "-C", str(repo), "add", "."],
                                 check=True,
                                 capture_output=True,
+                                env=isolated_env,
                             )
                             subprocess.run(
                                 [
@@ -1735,6 +1737,7 @@ class GraphiteTransportTests(unittest.TestCase):
                                 ],
                                 check=True,
                                 capture_output=True,
+                                env=isolated_env,
                             )
                             with (repo / ".git/config").open("a", encoding="utf-8") as handle:
                                 if kind == "filter":
@@ -1764,6 +1767,7 @@ class GraphiteTransportTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as scratch:
                     empty_home = Path(scratch) / "home"
                     empty_home.mkdir(mode=0o700)
+                    isolated_env = self._isolated_git_env(empty_home)
                     with self._user_environment(empty_home, "host-compatible"):
                         repo = Path(scratch) / "repo"
                         repo.mkdir(mode=0o700)
@@ -1771,6 +1775,7 @@ class GraphiteTransportTests(unittest.TestCase):
                             ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
                             check=True,
                             capture_output=True,
+                            env=isolated_env,
                         )
                         with (repo / ".git/config").open("ab") as handle:
                             handle.write(raw_snippet)
@@ -1783,6 +1788,7 @@ class GraphiteTransportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             empty_home = Path(scratch) / "home"
             empty_home.mkdir(mode=0o700)
+            isolated_env = self._isolated_git_env(empty_home)
             with self._user_environment(empty_home, "host-compatible"):
                 repo = Path(scratch) / "repo"
                 repo.mkdir(mode=0o700)
@@ -1790,12 +1796,14 @@ class GraphiteTransportTests(unittest.TestCase):
                     ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
                     check=True,
                     capture_output=True,
+                    env=isolated_env,
                 )
                 (repo / "file.txt").write_text("text\n", encoding="utf-8")
                 subprocess.run(
                     ["/usr/bin/git", "-C", str(repo), "add", "."],
                     check=True,
                     capture_output=True,
+                    env=isolated_env,
                 )
                 subprocess.run(
                     [
@@ -1813,6 +1821,7 @@ class GraphiteTransportTests(unittest.TestCase):
                     ],
                     check=True,
                     capture_output=True,
+                    env=isolated_env,
                 )
                 marker = Path(scratch) / "raw-hook-ran"
                 with (repo / ".git/config").open("a", encoding="utf-8") as handle:
@@ -1934,10 +1943,13 @@ class GraphiteTransportTests(unittest.TestCase):
             root = Path(scratch)
             repo = root / "repo"
             repo.mkdir(mode=0o700)
+            setup_home = root / "setup-home"
+            setup_home.mkdir(mode=0o700)
             subprocess.run(
                 ["/usr/bin/git", "init", "-q", "-b", "main", str(repo)],
                 check=True,
                 capture_output=True,
+                env=self._isolated_git_env(setup_home),
             )
             env = {
                 GRAPHITE.GIT_CONFIG_PROFILE_ENV: "host-compatible",

@@ -18,6 +18,28 @@ sys.path.insert(0, str(SCRIPTS))
 from git_publication import adapter, deletion, execution  # noqa: E402
 
 
+def git(path: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory() as home:
+        env = os.environ.copy()
+        env.update(
+            {
+                "HOME": home,
+                "XDG_CONFIG_HOME": str(Path(home) / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+        )
+        return subprocess.run(
+            ["/usr/bin/git", *args],
+            cwd=path,
+            env=env,
+            check=check,
+            text=True,
+            capture_output=True,
+        )
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "bounded Linux gh provider")
 class GitHubCredentialTests(unittest.TestCase):
     endpoint = "https://github.com/owner/repository.git"
@@ -56,7 +78,7 @@ class GitHubCredentialTests(unittest.TestCase):
         self.provider_patch = mock.patch.object(adapter, "GITHUB_GH_EXECUTABLE", self.helper, create=True)
         self.provider_patch.start()
         self.addCleanup(self.provider_patch.stop)
-        subprocess.run(["/usr/bin/git", "init", "-q", str(self.repo_path)], check=True)
+        git(self.root, "init", "-q", str(self.repo_path))
 
     def repository(self):
         return adapter.GitRepository(self.repo_path, config_profile="host-compatible",
@@ -396,23 +418,20 @@ class GitHubCredentialTests(unittest.TestCase):
 
     def test_public_planner_executor_bind_credential_policy_for_every_transport(self):
         remote = self.root / "remote.git"
-        def git(path, *args):
-            return subprocess.run(["/usr/bin/git", *args], cwd=path, check=True,
-                                  text=True, capture_output=True).stdout.strip()
         git(self.root, "init", "--bare", "-q", str(remote))
         git(self.repo_path, "config", "user.name", "Test")
         git(self.repo_path, "config", "user.email", "test@example.com")
         (self.repo_path / "base").write_text("base")
         git(self.repo_path, "add", "base")
         git(self.repo_path, "commit", "-qm", "base")
-        start = git(self.repo_path, "rev-parse", "HEAD")
+        start = git(self.repo_path, "rev-parse", "HEAD").stdout.strip()
         git(self.repo_path, "push", str(remote), f"{start}:refs/heads/main")
         git(remote, "symbolic-ref", "HEAD", "refs/heads/main")
         git(self.repo_path, "remote", "add", "publish", self.endpoint)
         (self.repo_path / "change").write_text("change")
         git(self.repo_path, "add", "change")
         git(self.repo_path, "commit", "-qm", "change")
-        source = git(self.repo_path, "rev-parse", "HEAD")
+        source = git(self.repo_path, "rev-parse", "HEAD").stdout.strip()
         request = {"schema_version": 2, "start_head": start, "source_sha": source,
                    "task_owned_commits": [source], "adopted_commits": [],
                    "removal_authorized_commits": [], "default_branch_policy": None,
@@ -516,7 +535,7 @@ class GitHubCredentialTests(unittest.TestCase):
             (self.repo_path / "later").write_text("later")
             git(self.repo_path, "add", "later")
             git(self.repo_path, "commit", "-qm", "later")
-            later = git(self.repo_path, "rev-parse", "HEAD")
+            later = git(self.repo_path, "rev-parse", "HEAD").stdout.strip()
             request.update(start_head=source, source_sha=later,
                            task_owned_commits=[later], allow_create=False)
             later_plan = adapter.plan_repository(self.repo_path, request)
@@ -526,7 +545,7 @@ class GitHubCredentialTests(unittest.TestCase):
             self.assertEqual(unknown["status"], "blocked")
             self.assertTrue(unknown["push_attempted"])
             self.assertEqual(unknown["reasons"][0]["code"], "POST_PUSH_STATE_UNKNOWN")
-            self.assertEqual(git(remote, "rev-parse", "refs/heads/topic"), later)
+            self.assertEqual(git(remote, "rev-parse", "refs/heads/topic").stdout.strip(), later)
         self.assertEqual(transports.count("push"), 2)
         self.assertGreater(transports.count("ls-remote"), 3)
         for document in (plan, result, refused, later_plan, unknown):
@@ -536,16 +555,13 @@ class GitHubCredentialTests(unittest.TestCase):
 
     def test_deletion_public_entrypoints_keep_the_prior_scrubbed_environment(self):
         remote = self.root / "deletion-remote.git"
-        def git(path, *args):
-            return subprocess.run(["/usr/bin/git", *args], cwd=path, check=True,
-                                  text=True, capture_output=True).stdout.strip()
         git(self.root, "init", "--bare", "-q", str(remote))
         git(self.repo_path, "config", "user.name", "Test")
         git(self.repo_path, "config", "user.email", "test@example.com")
         (self.repo_path / "fixture").write_text("fixture")
         git(self.repo_path, "add", "fixture")
         git(self.repo_path, "commit", "-qm", "fixture")
-        target = git(self.repo_path, "rev-parse", "HEAD")
+        target = git(self.repo_path, "rev-parse", "HEAD").stdout.strip()
         git(self.repo_path, "push", str(remote), f"{target}:refs/heads/topic")
         git(self.repo_path, "remote", "add", "publish", self.endpoint)
         self.config.write_text('[credential "https://github.com"]\n helper = ' + self.helper_value +
@@ -578,5 +594,5 @@ class GitHubCredentialTests(unittest.TestCase):
             self.assertEqual(result["status"], "verified")
             self.assertTrue(result["deletion_attempted"])
         self.assertEqual(calls.count("push"), 1)
-        absent = subprocess.run(["/usr/bin/git", "show-ref", "--verify", "--quiet", "refs/heads/topic"], cwd=remote)
+        absent = git(remote, "show-ref", "--verify", "--quiet", "refs/heads/topic", check=False)
         self.assertEqual(absent.returncode, 1)

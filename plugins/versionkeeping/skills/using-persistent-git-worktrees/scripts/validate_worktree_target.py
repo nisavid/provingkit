@@ -16,11 +16,6 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-try:
-    import pwd
-except ImportError:
-    pwd = None
-
 
 # Load this skill's installed projection, independent of cwd and sibling plugins.
 _host_trust_spec = importlib.util.spec_from_file_location(
@@ -44,8 +39,6 @@ recheck_host_executable = _host_trust.recheck_host_executable
 CONTROL = re.compile(r"[\x00-\x20\x7f]")
 FORBIDDEN_REF_TOKENS = ("..", "@{", "\\", "~", "^", ":", "?", "*", "[")
 GIT_TIMEOUT_SECONDS = 120
-MAX_INCLUDE_DEPTH = 10
-MAX_INCLUDE_EXPANSIONS = 256
 OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 TRUSTED_GIT_EXECUTABLE = Path("/usr/bin/git")
 TRUSTED_COMMAND_PATH = "/usr/bin:/bin"
@@ -376,17 +369,25 @@ def git_environment(
 
 
 def git_arguments(
-    clone: Path, hooks_path: Path, *arguments: str,
+    clone: Path,
+    hooks_path: Path,
+    *arguments: str,
     runtime: HostExecutable | None = None,
+    git_dir: Path | None = None,
+    with_work_tree: bool = True,
 ) -> list[str]:
-    return [
+    prefix = [
         (runtime or _bind_git_runtime(clone)).path,
         "-c",
         f"core.hooksPath={hooks_path}",
         "-C",
         str(clone),
-        *arguments,
     ]
+    if git_dir is not None:
+        prefix.append(f"--git-dir={git_dir}")
+        if with_work_tree:
+            prefix.append(f"--work-tree={clone}")
+    return [*prefix, *arguments]
 
 
 def invoke_git(
@@ -397,6 +398,8 @@ def invoke_git(
     runtime: HostExecutable | None = None,
     disable_hooks: bool = True,
     ceiling_directories: Path | None = None,
+    git_dir: Path | None = None,
+    with_work_tree: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     runtime = runtime or _bind_git_runtime(clone)
     try:
@@ -404,7 +407,14 @@ def invoke_git(
     except HostTrustError as error:
         raise InvalidTarget("trusted Git executable changed before execution") from error
     result = runner(
-        git_arguments(clone, hooks_path, *arguments, runtime=runtime),
+        git_arguments(
+            clone,
+            hooks_path,
+            *arguments,
+            runtime=runtime,
+            git_dir=git_dir,
+            with_work_tree=with_work_tree,
+        ),
         check=False,
         capture_output=True,
         env=git_environment(
@@ -449,9 +459,9 @@ def git_config_inventory(
     clone: Path,
     hooks_path: Path,
     *,
-    includes: bool,
+    git_dir: Path,
     runtime: HostExecutable | None = None,
-) -> list[tuple[str, str, str, str | None]]:
+) -> list[tuple[str, str, str | None]]:
     try:
         result = invoke_git(
             runner,
@@ -459,11 +469,11 @@ def git_config_inventory(
             hooks_path,
             "config",
             "--null",
-            "--show-origin",
             "--show-scope",
-            "--includes" if includes else "--no-includes",
+            "--includes",
             "--list",
             runtime=runtime,
+            git_dir=git_dir,
         )
     except subprocess.TimeoutExpired as error:
         raise InvalidTarget("Git configuration preflight timed out") from error
@@ -472,13 +482,13 @@ def git_config_inventory(
     if fields and fields[-1] == "":
         fields.pop()
     require(
-        len(fields) % 3 == 0,
+        len(fields) % 2 == 0,
         "Git configuration preflight returned malformed metadata",
     )
-    entries: list[tuple[str, str, str, str | None]] = []
-    for index in range(0, len(fields), 3):
-        key, value = _parse_config_entry(fields[index + 2])
-        entries.append((fields[index], fields[index + 1], key, value))
+    entries: list[tuple[str, str, str | None]] = []
+    for index in range(0, len(fields), 2):
+        key, value = _parse_config_entry(fields[index + 1])
+        entries.append((fields[index], key, value))
     return entries
 
 
@@ -488,7 +498,6 @@ def _git_config_file_entries(
     config_file: Path,
     *,
     runtime: HostExecutable | None = None,
-    error_message: str = "Git configuration include target is unreadable",
 ) -> list[tuple[str, str | None]]:
     try:
         result = invoke_git(
@@ -505,8 +514,8 @@ def _git_config_file_entries(
             ceiling_directories=hooks_path.parent,
         )
     except subprocess.TimeoutExpired as error:
-        raise InvalidTarget("Git configuration include inspection timed out") from error
-    require(result.returncode == 0, error_message)
+        raise InvalidTarget("Git configuration preflight timed out") from error
+    require(result.returncode == 0, "Git configuration preflight failed")
     fields = result.stdout.split("\0")
     if fields and fields[-1] == "":
         fields.pop()
@@ -584,15 +593,11 @@ def _read_small_regular_file(
     return data
 
 
-def _verify_regular_config_file(
-    path: Path, *, missing_ok: bool
-) -> tuple[int, int] | None:
+def _verify_regular_config_file(path: Path) -> bool:
     try:
         path.lstat()
     except FileNotFoundError:
-        if missing_ok:
-            return None
-        raise InvalidTarget("Git configuration preflight failed") from None
+        return False
     except OSError:
         raise InvalidTarget("Git configuration preflight failed") from None
     try:
@@ -625,12 +630,22 @@ def _verify_regular_config_file(
         == (target_meta.st_dev, target_meta.st_ino),
         "Git configuration file changed during inspection",
     )
-    return target_meta.st_dev, target_meta.st_ino
+    return True
 
 
 def _resolve_clone_git_dirs(clone: Path) -> tuple[Path, Path]:
     clone_abs = lexical_absolute(clone)
     dot_git = clone_abs / ".git"
+    try:
+        dot_git_lstat = dot_git.lstat()
+    except OSError:
+        raise InvalidTarget(
+            "main clone must be a Git repository top-level directory"
+        ) from None
+    require(
+        dot_git_lstat.st_uid == os.getuid(),
+        "main clone Git directory must be owned by the current user",
+    )
     try:
         dot_git_meta = dot_git.stat()
     except OSError:
@@ -650,19 +665,27 @@ def _resolve_clone_git_dirs(clone: Path) -> tuple[Path, Path]:
             stat.S_ISDIR(resolved_meta.st_mode),
             "main clone must be a Git repository top-level directory",
         )
-        git_dir = dot_git
     elif stat.S_ISREG(dot_git_meta.st_mode):
         raw_gitfile = _read_small_regular_file(dot_git, "main clone .git").decode(
             encoding, errors="surrogateescape"
         )
         stripped = raw_gitfile.rstrip("\r\n")
         require(
-            stripped.startswith("gitdir:"),
+            stripped.startswith("gitdir: "),
             "main clone must be a Git repository top-level directory",
         )
-        raw_target = stripped[len("gitdir:") :].lstrip(" \t")
+        raw_target = stripped[len("gitdir: ") :]
         resolved_git_dir = _resolve_git_dir_path(clone_abs, raw_target)
-        git_dir = resolved_git_dir
+        try:
+            resolved_lstat = resolved_git_dir.lstat()
+        except OSError:
+            raise InvalidTarget(
+                "main clone must be a Git repository top-level directory"
+            ) from None
+        require(
+            resolved_lstat.st_uid == os.getuid(),
+            "main clone Git directory must be owned by the current user",
+        )
     else:
         raise InvalidTarget(
             "main clone must be a Git repository top-level directory"
@@ -672,7 +695,6 @@ def _resolve_clone_git_dirs(clone: Path) -> tuple[Path, Path]:
     try:
         commondir_path.lstat()
     except FileNotFoundError:
-        common_git_dir = git_dir
         resolved_common_git_dir = resolved_git_dir
     except OSError:
         raise InvalidTarget("Git configuration preflight failed") from None
@@ -683,7 +705,6 @@ def _resolve_clone_git_dirs(clone: Path) -> tuple[Path, Path]:
         resolved_common_git_dir = _resolve_git_dir_path(
             resolved_git_dir, raw_commondir.rstrip("\r\n")
         )
-        common_git_dir = resolved_common_git_dir
 
     try:
         head_meta = (resolved_git_dir / "HEAD").stat()
@@ -706,295 +727,17 @@ def _resolve_clone_git_dirs(clone: Path) -> tuple[Path, Path]:
             has_refs = True
             break
     require(has_refs, "main clone must be a Git repository top-level directory")
-    return git_dir, common_git_dir
-
-
-def _origin_file_path(origin: str, clone: Path) -> Path:
-    require(origin.startswith("file:"), "Git configuration origin is unsupported")
-    raw = origin[len("file:") :]
-    require(bool(raw) and "\x00" not in raw, "Git configuration origin is unsupported")
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = clone / candidate
-    return lexical_absolute(candidate)
-
-
-def _split_posix_segments(raw: str) -> tuple[str, ...]:
-    return tuple(segment for segment in raw.split("/") if segment)
-
-
-def _expand_include_path(
-    raw_value: str | None,
-    declaring_file: Path,
-    home: str | None,
-) -> tuple[Path, tuple[str, ...]]:
-    require(
-        raw_value is not None
-        and bool(raw_value)
-        and "\x00" not in raw_value
-        and "\n" not in raw_value
-        and "\r" not in raw_value,
-        "Git configuration include target is missing or unreadable",
-    )
-    assert raw_value is not None
-    require(
-        not raw_value.endswith("/"),
-        "Git configuration include target must be a regular file",
-    )
-    require(
-        not raw_value.startswith("%("),
-        "Git configuration include target cannot be resolved",
-    )
-    if raw_value.startswith("~"):
-        username, _separator, tail = raw_value[1:].partition("/")
-        if username:
-            require(
-                pwd is not None,
-                "Git configuration include target cannot be resolved",
-            )
-            assert pwd is not None
-            try:
-                base = pwd.getpwnam(username).pw_dir
-            except KeyError:
-                raise InvalidTarget(
-                    "Git configuration include target cannot be resolved"
-                ) from None
-        else:
-            require(
-                bool(home),
-                "Git configuration include target cannot be resolved",
-            )
-            assert home is not None
-            base = home
-        require(
-            base.startswith("/"),
-            "Git configuration include target cannot be resolved",
-        )
-        return Path("/"), (*_split_posix_segments(base), *_split_posix_segments(tail))
-    if raw_value.startswith("/"):
-        return Path("/"), _split_posix_segments(raw_value)
-    return (
-        Path(declaring_file.anchor),
-        (
-            *_split_posix_segments(os.fspath(declaring_file.parent)),
-            *_split_posix_segments(raw_value),
-        ),
-    )
-
-
-def _validate_include_target(
-    raw_value: str | None,
-    declaring_file: Path,
-    clone: Path,
-    home: str | None,
-) -> tuple[Path, tuple[int, int]]:
-    current, parts = _expand_include_path(raw_value, declaring_file, home)
-    try:
-        root_meta = current.lstat()
-    except OSError:
-        raise InvalidTarget(
-            "Git configuration include target ancestry is unavailable"
-        ) from None
-    require(
-        not stat.S_ISLNK(root_meta.st_mode) and stat.S_ISDIR(root_meta.st_mode),
-        "Git configuration include target ancestry is unsafe",
-    )
-    current_uid = os.getuid()
-    clone_parent = lexical_absolute(clone.parent)
-
-    def require_safe_ancestor(
-        parent: Path,
-        parent_meta: os.stat_result,
-        child_meta: os.stat_result | None,
-        *,
-        require_owner: bool = False,
-    ) -> None:
-        writable = stat.S_IMODE(parent_meta.st_mode) & 0o022
-        if require_owner or parent.is_relative_to(clone_parent):
-            require(
-                parent_meta.st_uid == current_uid,
-                "Git configuration include target ancestry must be owned by the current user",
-            )
-            require(
-                writable == 0,
-                "Git configuration include target ancestry must not be group- or world-writable",
-            )
-        else:
-            sticky_protected = (
-                child_meta is not None
-                and bool(parent_meta.st_mode & stat.S_ISVTX)
-                and child_meta.st_uid == current_uid
-            )
-            require(
-                writable == 0 or sticky_protected,
-                "Git configuration include target ancestry must not be group- or world-writable",
-            )
-
-    ancestors: list[tuple[Path, os.stat_result]] = [(current, root_meta)]
-    leaf_meta: os.stat_result | None = None
-    for index, part in enumerate(parts):
-        if part == ".":
-            continue
-        if part == "..":
-            require(
-                len(ancestors) > 1,
-                "Git configuration include target ancestry is unsafe",
-            )
-            popped_path, popped_meta = ancestors.pop()
-            require_safe_ancestor(
-                popped_path, popped_meta, None, require_owner=True
-            )
-            current = ancestors[-1][0]
-            continue
-        next_path = current / part
-        try:
-            meta = next_path.lstat()
-        except OSError:
-            raise InvalidTarget(
-                "Git configuration include target is missing or unreadable"
-            ) from None
-        require(
-            not stat.S_ISLNK(meta.st_mode),
-            "Git configuration include target must not be a symlink",
-        )
-        if index < len(parts) - 1:
-            require(
-                stat.S_ISDIR(meta.st_mode),
-                "Git configuration include target is missing or unreadable",
-            )
-            require_safe_ancestor(ancestors[-1][0], ancestors[-1][1], meta)
-            ancestors.append((next_path, meta))
-            current = next_path
-        else:
-            current = next_path
-            leaf_meta = meta
-
-    require(
-        leaf_meta is not None,
-        "Git configuration include target must be a regular file",
-    )
-    assert leaf_meta is not None
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    try:
-        descriptor = os.open(current, flags)
-    except OSError:
-        raise InvalidTarget(
-            "Git configuration include target is missing or unreadable"
-        ) from None
-    try:
-        target_meta = os.fstat(descriptor)
-    finally:
-        os.close(descriptor)
-    require(
-        stat.S_ISREG(target_meta.st_mode),
-        "Git configuration include target must be a regular file",
-    )
-    require(
-        (leaf_meta.st_dev, leaf_meta.st_ino)
-        == (target_meta.st_dev, target_meta.st_ino),
-        "Git configuration include target changed during inspection",
-    )
-    require(
-        target_meta.st_uid == current_uid,
-        "Git configuration include target must be owned by the current user",
-    )
-    require(
-        stat.S_IMODE(target_meta.st_mode) & 0o022 == 0,
-        "Git configuration include target must not be group- or world-writable",
-    )
-    require_safe_ancestor(
-        ancestors[-1][0], ancestors[-1][1], target_meta, require_owner=True
-    )
-
-    return current, (target_meta.st_dev, target_meta.st_ino)
-
-
-def _walk_plain_includes(
-    runner: Runner,
-    clone: Path,
-    hooks_path: Path,
-    local_config_path: Path,
-    local_config_id: tuple[int, int],
-    local_entries: list[tuple[str, str | None]],
-    *,
-    runtime: HostExecutable,
-) -> tuple[set[Path], bool, set[str]]:
-    home = os.environ.get("HOME")
-    allowed_origins: set[Path] = {local_config_path}
-    parsed_cache: dict[tuple[int, int], list[tuple[str, str | None]]] = {}
-    expansions = 0
-    worktree_config_enabled = False
-    included_unsafe_classes: set[str] = set()
-
-    def visit(
-        raw_value: str | None,
-        declaring_file: Path,
-        depth: int,
-        active_stack: frozenset[tuple[int, int]],
-    ) -> None:
-        nonlocal expansions, worktree_config_enabled
-        require(
-            depth <= MAX_INCLUDE_DEPTH,
-            "Git configuration include nesting exceeds limit",
-        )
-        expansions += 1
-        require(
-            expansions <= MAX_INCLUDE_EXPANSIONS,
-            "Git configuration include expansion exceeds limit",
-        )
-        target_path, target_id = _validate_include_target(
-            raw_value, declaring_file, clone, home
-        )
-        require(
-            target_id not in active_stack,
-            "Git configuration include cycle detected",
-        )
-        allowed_origins.add(target_path)
-        entries = parsed_cache.get(target_id)
-        if entries is None:
-            entries = _git_config_file_entries(
-                runner, hooks_path, target_path, runtime=runtime
-            )
-            parsed_cache[target_id] = entries
-        next_stack = active_stack | {target_id}
-        for key, value in entries:
-            lowered = key.lower()
-            if lowered == "include.path":
-                visit(value, target_path, depth + 1, next_stack)
-            elif lowered == "extensions.worktreeconfig":
-                worktree_config_enabled = not _config_value_is_false(value)
-            else:
-                config_class = unsafe_git_config_class(key)
-                if config_class == "include*.path":
-                    raise InvalidTarget("unsafe Git configuration: include*.path")
-                if config_class is not None and config_class != "hook.*.command":
-                    included_unsafe_classes.add(config_class)
-
-    for key, value in local_entries:
-        lowered = key.lower()
-        if lowered == "include.path":
-            visit(value, local_config_path, 1, frozenset({local_config_id}))
-        elif unsafe_git_config_class(key) == "include*.path":
-            raise InvalidTarget("unsafe Git configuration: include*.path")
-        elif lowered == "extensions.worktreeconfig":
-            worktree_config_enabled = not _config_value_is_false(value)
-
-    return allowed_origins, worktree_config_enabled, included_unsafe_classes
+    return resolved_git_dir, resolved_common_git_dir
 
 
 def _extract_configured_hook_events(
-    inventory: list[tuple[str, str, str, str | None]],
+    inventory: list[tuple[str, str, str | None]],
 ) -> tuple[set[str], set[str], bool]:
     hook_command_names: set[str] = set()
     events_by_hook: dict[str, list[str]] = {}
     invalid_hooks: set[str] = set()
 
-    for scope, _origin, key, value in inventory:
+    for scope, key, value in inventory:
         if scope == "command":
             continue
         lowered = key.lower()
@@ -1026,7 +769,7 @@ def _extract_configured_hook_events(
     all_events: set[str] = set()
     all_admissible = True
     for hook_name in hook_command_names:
-        if hook_name in invalid_hooks or hook_name.lower() in DISABLED_HOOK_EVENT_SET:
+        if hook_name in invalid_hooks:
             all_admissible = False
             continue
         events = events_by_hook.get(hook_name, [])
@@ -1123,6 +866,7 @@ def _hooks_directory(
     hooks_path: Path,
     *,
     runtime: HostExecutable,
+    git_dir: Path,
 ) -> Path | None:
     # Every Git command here points `core.hooksPath` at an empty directory, so
     # the directory an ordinary Git command would use is derived instead.
@@ -1134,6 +878,7 @@ def _hooks_directory(
             "rev-parse",
             "--git-common-dir",
             runtime=runtime,
+            git_dir=git_dir,
         )
     except subprocess.TimeoutExpired:
         return None
@@ -1234,136 +979,81 @@ def establish_inert_git_policy(
     clone: Path,
     hooks_path: Path,
     *,
+    git_dirs: tuple[Path, Path],
     runtime: HostExecutable | None = None,
 ) -> list[tuple[str, str, str | None]]:
     """Refuse unsafe configuration; return the `(scope, key, value)` entries checked."""
     runtime = runtime or _bind_git_runtime(clone)
-    # Inspect the repository's config files and walk plain includes before any
-    # `git -C <clone>` command runs, so Git never follows an unvalidated
-    # include target during repository discovery.
-    git_dir, common_git_dir = _resolve_clone_git_dirs(clone)
+    git_dir, common_git_dir = git_dirs
+    # Inspect the clone's own config files before any Git command opens the
+    # repository, so Git never follows an include during repository opening.
     local_config_path = common_git_dir / "config"
-    local_config_id = _verify_regular_config_file(
-        local_config_path, missing_ok=True
-    )
-    allowed_origins: set[Path] = set()
     worktree_config_enabled = False
-    if local_config_id is not None:
+    if _verify_regular_config_file(local_config_path):
         local_entries = _git_config_file_entries(
             runner,
             hooks_path,
             local_config_path,
             runtime=runtime,
-            error_message="Git configuration preflight failed",
         )
-        direct_unsafe_classes: set[str] = set()
-        for key, _value in local_entries:
-            if key.lower() == "include.path":
-                continue
-            config_class = unsafe_git_config_class(key)
-            if config_class is not None and config_class != "hook.*.command":
-                direct_unsafe_classes.add(config_class)
-        require(
-            not direct_unsafe_classes,
-            "unsafe Git configuration: "
-            + ",".join(sorted(direct_unsafe_classes)),
-        )
-        (
-            allowed_origins,
-            worktree_config_enabled,
-            included_unsafe_classes,
-        ) = _walk_plain_includes(
-            runner,
-            clone,
-            hooks_path,
-            local_config_path,
-            local_config_id,
-            local_entries,
-            runtime=runtime,
-        )
-        require(
-            not included_unsafe_classes,
-            "unsafe Git configuration: "
-            + ",".join(sorted(included_unsafe_classes)),
-        )
+        for key, value in local_entries:
+            if unsafe_git_config_class(key) == "include*.path":
+                raise InvalidTarget("unsafe Git configuration: include*.path")
+            if key.lower() == "extensions.worktreeconfig":
+                worktree_config_enabled = not _config_value_is_false(value)
 
     if worktree_config_enabled:
         worktree_config_path = git_dir / "config.worktree"
-        worktree_config_id = _verify_regular_config_file(
-            worktree_config_path, missing_ok=True
-        )
-        if worktree_config_id is not None:
-            allowed_origins.add(worktree_config_path)
+        if _verify_regular_config_file(worktree_config_path):
             worktree_entries = _git_config_file_entries(
                 runner,
                 hooks_path,
                 worktree_config_path,
                 runtime=runtime,
-                error_message="Git configuration preflight failed",
             )
-            worktree_unsafe_classes: set[str] = set()
             for key, _value in worktree_entries:
-                if key.lower() == "include.path":
+                if unsafe_git_config_class(key) == "include*.path":
                     raise InvalidTarget(
-                        "unsafe Git configuration: worktree include.path"
+                        "unsafe Git configuration: include*.path"
                     )
-                config_class = unsafe_git_config_class(key)
-                if config_class is not None and config_class != "hook.*.command":
-                    worktree_unsafe_classes.add(config_class)
-            require(
-                not worktree_unsafe_classes,
-                "unsafe Git configuration: "
-                + ",".join(sorted(worktree_unsafe_classes)),
-            )
 
     try:
-        toplevel_result = invoke_git(
+        bare_result = invoke_git(
             runner,
             clone,
             hooks_path,
             "rev-parse",
-            "--show-toplevel",
+            "--is-bare-repository",
             runtime=runtime,
+            git_dir=git_dir,
+            with_work_tree=False,
         )
     except subprocess.TimeoutExpired as error:
         raise InvalidTarget("Git configuration preflight timed out") from error
     require(
-        toplevel_result.returncode == 0,
+        bare_result.returncode == 0,
         "main clone must be a Git repository top-level directory",
     )
-    toplevel_raw = toplevel_result.stdout.removesuffix("\n")
+    bare_value = bare_result.stdout.strip()
     require(
-        bool(toplevel_raw) and "\x00" not in toplevel_raw,
+        bare_value in {"true", "false"},
         "main clone must be a Git repository top-level directory",
     )
-    toplevel_path = Path(toplevel_raw)
     require(
-        toplevel_path.is_absolute()
-        and lexical_absolute(toplevel_path) == lexical_absolute(clone),
-        "main clone must be a Git repository top-level directory",
+        bare_value == "false",
+        "main clone must not be a bare repository",
     )
+
     inventory = git_config_inventory(
         runner,
         clone,
         hooks_path,
-        includes=True,
+        git_dir=git_dir,
         runtime=runtime,
     )
     unsafe_classes: set[str] = set()
-    for scope, origin, key, _value in inventory:
+    for scope, key, _value in inventory:
         if scope == "command":
-            continue
-        origin_path = _origin_file_path(origin, clone)
-        require(
-            origin_path in allowed_origins,
-            "Git configuration include origin was not validated",
-        )
-        lowered = key.lower()
-        if lowered == "include.path":
-            require(
-                scope == "local",
-                "unsafe Git configuration: worktree include.path",
-            )
             continue
         config_class = unsafe_git_config_class(key)
         if config_class is not None:
@@ -1386,12 +1076,17 @@ def establish_inert_git_policy(
         not unsafe_classes,
         "unsafe Git configuration: " + ",".join(sorted(unsafe_classes)),
     )
-    return [(scope, key, value) for scope, _origin, key, value in inventory]
+    return inventory
 
 
 def local_branch_oid(
-    runner: Runner, clone: Path, hooks_path: Path, branch: str,
-    *, runtime: HostExecutable | None = None,
+    runner: Runner,
+    clone: Path,
+    hooks_path: Path,
+    branch: str,
+    *,
+    git_dir: Path,
+    runtime: HostExecutable | None = None,
 ) -> str | None:
     try:
         result = invoke_git(
@@ -1403,6 +1098,7 @@ def local_branch_oid(
             "--quiet",
             f"refs/heads/{branch}",
             runtime=runtime,
+            git_dir=git_dir,
         )
     except subprocess.TimeoutExpired as error:
         raise InvalidTarget("local branch preflight timed out") from error
@@ -1419,6 +1115,7 @@ def local_branch_oid(
             "--hash",
             f"refs/heads/{branch}",
             runtime=runtime,
+            git_dir=git_dir,
         )
     except subprocess.TimeoutExpired as error:
         raise InvalidTarget("local branch identity check timed out") from error
@@ -1470,9 +1167,13 @@ def create_worktree(
     )
 
     runtime = _bind_git_runtime(clone)
+    git_dirs = _resolve_clone_git_dirs(clone)
+    git_dir = git_dirs[0]
     with tempfile.TemporaryDirectory(prefix="versionkeeping-empty-hooks-") as hooks:
         hooks_path = Path(hooks).resolve()
-        establish_inert_git_policy(runner, clone, hooks_path, runtime=runtime)
+        establish_inert_git_policy(
+            runner, clone, hooks_path, runtime=runtime, git_dirs=git_dirs
+        )
         require_same_directory(clone.parent, parent_identity, "worktree root parent")
         require_same_directory(clone, clone_identity, "main clone")
         if not worktree_root.exists():
@@ -1481,7 +1182,9 @@ def create_worktree(
             except FileExistsError:
                 pass
         root_identity = directory_identity(worktree_root, "sibling worktree root")
-        branch_before = local_branch_oid(runner, clone, hooks_path, branch, runtime=runtime)
+        branch_before = local_branch_oid(
+            runner, clone, hooks_path, branch, git_dir=git_dir, runtime=runtime
+        )
         require(
             (branch_before is not None) == existing_branch,
             "branch existence does not match --existing-branch",
@@ -1492,13 +1195,17 @@ def create_worktree(
         else:
             add_arguments.extend(["-b", branch, "--", str(target)])
 
-        hooks_directory = _hooks_directory(runner, clone, hooks_path, runtime=runtime)
+        hooks_directory = _hooks_directory(
+            runner, clone, hooks_path, runtime=runtime, git_dir=git_dir
+        )
         require_same_directory(clone.parent, parent_identity, "worktree root parent")
         require_same_directory(clone, clone_identity, "main clone")
         require_same_directory(worktree_root, root_identity, "sibling worktree root")
         # The configuration may have changed since the first check: check it
         # again immediately before the command that acts on it.
-        entries = establish_inert_git_policy(runner, clone, hooks_path, runtime=runtime)
+        entries = establish_inert_git_policy(
+            runner, clone, hooks_path, runtime=runtime, git_dirs=git_dirs
+        )
         # Hooks stay switched off. Say which ones that leaves out, by name only.
         notice = skipped_hooks_notice(
             skipped_hook_names(entries, hooks_directory)
@@ -1508,7 +1215,14 @@ def create_worktree(
         if notice is not None:
             print(notice, file=sys.stderr)
         try:
-            result = invoke_git(runner, clone, hooks_path, *add_arguments, runtime=runtime)
+            result = invoke_git(
+                runner,
+                clone,
+                hooks_path,
+                *add_arguments,
+                runtime=runtime,
+                git_dir=git_dir,
+            )
         except GitRuntimeChanged as error:
             return {
                 "schema_version": 1,
@@ -1552,9 +1266,18 @@ def create_worktree(
             # A change made while `git worktree add` ran cannot be undone, but
             # it must not be reported as a clean creation, and the commands
             # below must not run under it.
-            establish_inert_git_policy(runner, clone, hooks_path, runtime=runtime)
+            establish_inert_git_policy(
+                runner, clone, hooks_path, runtime=runtime, git_dirs=git_dirs
+            )
             listing = invoke_git(
-                runner, clone, hooks_path, "worktree", "list", "--porcelain", runtime=runtime
+                runner,
+                clone,
+                hooks_path,
+                "worktree",
+                "list",
+                "--porcelain",
+                runtime=runtime,
+                git_dir=git_dir,
             )
             status_result = invoke_git(runner, target, hooks_path, "status", "--short", runtime=runtime)
             symbolic_branch = invoke_git(

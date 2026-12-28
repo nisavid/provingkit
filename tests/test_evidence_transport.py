@@ -549,9 +549,27 @@ class EvidenceTransportTests(unittest.TestCase):
 
         candidate = self.root / "candidate-filters"
         candidate.mkdir(mode=0o700)
-        subprocess.run(["/usr/bin/git", "init", "-q", str(candidate)], check=True)
+        isolated_home = self.root / "isolated-home"
+        isolated_home.mkdir(mode=0o700)
+        isolated_env = {
+            **os.environ,
+            "HOME": str(isolated_home),
+            "XDG_CONFIG_HOME": str(isolated_home / "xdg"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
+        }
+        subprocess.run(
+            ["/usr/bin/git", "init", "-q", str(candidate)],
+            check=True,
+            env=isolated_env,
+        )
         (candidate / "file.txt").write_text("content\n", encoding="utf-8")
-        subprocess.run(["/usr/bin/git", "-C", str(candidate), "add", "."], check=True)
+        subprocess.run(
+            ["/usr/bin/git", "-C", str(candidate), "add", "."],
+            check=True,
+            env=isolated_env,
+        )
         subprocess.run(
             [
                 "/usr/bin/git",
@@ -567,6 +585,7 @@ class EvidenceTransportTests(unittest.TestCase):
                 "fixture",
             ],
             check=True,
+            env=isolated_env,
         )
         base_config = (candidate / ".git/config").read_text(encoding="utf-8")
         for snippet in (

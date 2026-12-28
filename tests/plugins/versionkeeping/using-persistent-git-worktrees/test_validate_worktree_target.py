@@ -43,6 +43,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             empty_hooks.mkdir(mode=0o700)
             base_env = {
                 "HOME": str(root),
+                "XDG_CONFIG_HOME": str(root / "xdg"),
                 "PATH": "/usr/bin:/bin",
                 "LANG": "C",
                 "LC_ALL": "C",
@@ -271,11 +272,13 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         hooks = self.root / "empty-hooks"
         hooks.mkdir()
 
+        git_dirs = module._resolve_clone_git_dirs(self.clone)
         with mock.patch.dict(os.environ, {"PATH": str(candidate_bin)}):
             module.establish_inert_git_policy(
                 module.run_command,
                 self.clone,
                 hooks,
+                git_dirs=git_dirs,
             )
 
         self.assertFalse(marker.exists())
@@ -312,13 +315,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
     def test_public_creation_in_owned_workspace_verifies_exact_branch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="worktree-consumer-", dir=REPOSITORY) as scratch:
             clone = Path(scratch) / "project"
-            clone.mkdir(mode=0o700)
-            subprocess.run(["/usr/bin/git", "init", "-q", str(clone)], check=True)
-            subprocess.run(
-                ["/usr/bin/git", "-C", str(clone), "-c", "user.name=Fixture",
-                 "-c", "user.email=fixture@example.invalid", "commit", "-q",
-                 "--allow-empty", "-m", "fixture"], check=True,
-            )
+            isolated_env = self._isolated_git_env(Path(scratch) / "home")
+            self._init_committed_clone(clone, env=isolated_env)
             result = subprocess.run(
                 [sys.executable, str(VALIDATOR), "--main-clone", str(clone),
                  "--name", "feature", "--branch", "topic/feature", "--create"],
@@ -332,6 +330,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             actual_branch = subprocess.check_output(
                 ["/usr/bin/git", "-C", str(target), "symbolic-ref", "--short", "HEAD"],
                 text=True,
+                env=isolated_env,
+                stdin=subprocess.DEVNULL,
             ).strip()
             self.assertEqual(actual_branch, "topic/feature")
             self.assertNotEqual(actual_branch, "topic/wrong-branch")
@@ -455,12 +455,13 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         self._init_minimal_git_dir(self.clone)
         receipt = module.validated_target(self.clone, "feature", "topic/feature")
         target = self.root / "project.wt" / "feature"
+        resolved_git_dir = (self.clone / ".git").resolve()
         calls = []
 
         def runner(command, **kwargs):
             calls.append((command, kwargs))
-            if "--show-toplevel" in command:
-                return subprocess.CompletedProcess(command, 0, f"{self.clone}\n", "")
+            if "--is-bare-repository" in command:
+                return subprocess.CompletedProcess(command, 0, "false\n", "")
             if "--git-common-dir" in command:
                 return subprocess.CompletedProcess(command, 0, ".git\n", "")
             if "show-ref" in command:
@@ -476,9 +477,17 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "topic/feature\n", "")
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        with mock.patch.dict(os.environ, {"GH_TOKEN": "secret"}):
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "secret"}),
+            mock.patch.object(
+                module,
+                "_resolve_clone_git_dirs",
+                wraps=module._resolve_clone_git_dirs,
+            ) as resolve_spy,
+        ):
             result = module.create_worktree(receipt, runner=runner)
         self.assertEqual(result["status"], "created")
+        self.assertEqual(resolve_spy.call_count, 1)
         commands = [command for command, _ in calls]
         add_command = next(command for command in commands if "add" in command)
         self.assertEqual(
@@ -486,6 +495,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             [
                 "-C",
                 str(self.clone),
+                f"--git-dir={resolved_git_dir}",
+                f"--work-tree={self.clone}",
                 "worktree",
                 "add",
                 "-b",
@@ -502,17 +513,75 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         self.assertEqual(len(commands), 15)
         add_index = commands.index(add_command)
         self.assertEqual(
-            commands[add_index - 4][-2:], ["rev-parse", "--git-common-dir"]
+            commands[3][3:8],
+            [
+                "-C",
+                str(self.clone),
+                f"--git-dir={resolved_git_dir}",
+                f"--work-tree={self.clone}",
+                "show-ref",
+            ],
+        )
+        self.assertEqual(
+            commands[add_index - 4][3:],
+            [
+                "-C",
+                str(self.clone),
+                f"--git-dir={resolved_git_dir}",
+                f"--work-tree={self.clone}",
+                "rev-parse",
+                "--git-common-dir",
+            ],
         )
         for first in (0, add_index - 3, add_index + 1):
             self.assertTrue(
-                "config" in commands[first] and "--no-includes" in commands[first]
+                "config" in commands[first]
+                and "--file" in commands[first]
+                and "--no-includes" in commands[first]
+            )
+            self.assertFalse(
+                any(arg.startswith(("--git-dir=", "--work-tree=")) for arg in commands[first])
             )
             self.assertEqual(
-                commands[first + 1][-2:], ["rev-parse", "--show-toplevel"]
+                commands[first + 1][3:],
+                [
+                    "-C",
+                    str(self.clone),
+                    f"--git-dir={resolved_git_dir}",
+                    "rev-parse",
+                    "--is-bare-repository",
+                ],
             )
-            self.assertTrue(
-                "config" in commands[first + 2] and "--includes" in commands[first + 2]
+            self.assertEqual(
+                commands[first + 2][3:],
+                [
+                    "-C",
+                    str(self.clone),
+                    f"--git-dir={resolved_git_dir}",
+                    f"--work-tree={self.clone}",
+                    "config",
+                    "--null",
+                    "--show-scope",
+                    "--includes",
+                    "--list",
+                ],
+            )
+        self.assertEqual(
+            commands[add_index + 4][3:],
+            [
+                "-C",
+                str(self.clone),
+                f"--git-dir={resolved_git_dir}",
+                f"--work-tree={self.clone}",
+                "worktree",
+                "list",
+                "--porcelain",
+            ],
+        )
+        for post_cmd in (commands[add_index + 5], commands[add_index + 6]):
+            self.assertEqual(post_cmd[3:5], ["-C", str(target)])
+            self.assertFalse(
+                any(arg.startswith(("--git-dir=", "--work-tree=")) for arg in post_cmd)
             )
         for _, options in calls:
             self.assertIs(options["stdin"], subprocess.DEVNULL)
@@ -544,10 +613,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             def runner(command, **kwargs):
                 calls.append(command)
                 self.assertEqual(command[0], str(selected_git))
-                if "--show-toplevel" in command:
-                    return subprocess.CompletedProcess(
-                        command, 0, f"{self.clone}\n", ""
-                    )
+                if "--is-bare-repository" in command:
+                    return subprocess.CompletedProcess(command, 0, "false\n", "")
                 if "show-ref" in command:
                     return subprocess.CompletedProcess(command, 1, "", "")
                 if "worktree" in command and "add" in command:
@@ -592,8 +659,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
         def runner(command, **kwargs):
             nonlocal mutated
-            if "--show-toplevel" in command:
-                return subprocess.CompletedProcess(command, 0, f"{self.clone}\n", "")
+            if "--is-bare-repository" in command:
+                return subprocess.CompletedProcess(command, 0, "false\n", "")
             if "show-ref" in command:
                 return subprocess.CompletedProcess(command, 1, "", "")
             if "worktree" in command and "add" in command:
@@ -620,10 +687,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 def runner(command, **kwargs):
                     if "config" in command and "--list" in command:
                         return subprocess.CompletedProcess(command, 0, "", "")
-                    if "--show-toplevel" in command:
-                        return subprocess.CompletedProcess(
-                            command, 0, f"{self.clone}\n", ""
-                        )
+                    if "--is-bare-repository" in command:
+                        return subprocess.CompletedProcess(command, 0, "false\n", "")
                     if "show-ref" in command:
                         return subprocess.CompletedProcess(command, 1, "", "")
                     if outcome == "timeout":
@@ -645,8 +710,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
         def runner(command, **kwargs):
             commands.append(command)
-            if "--show-toplevel" in command:
-                return subprocess.CompletedProcess(command, 0, f"{self.clone}\n", "")
+            if "--is-bare-repository" in command:
+                return subprocess.CompletedProcess(command, 0, "false\n", "")
             if "show-ref" in command:
                 return subprocess.CompletedProcess(command, 0, "a" * 40 + "\n", "")
             if "worktree" in command and "add" in command:
@@ -670,8 +735,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         def absent_runner(command, **kwargs):
             if "config" in command and "--list" in command:
                 return subprocess.CompletedProcess(command, 0, "", "")
-            if "--show-toplevel" in command:
-                return subprocess.CompletedProcess(command, 0, f"{self.clone}\n", "")
+            if "--is-bare-repository" in command:
+                return subprocess.CompletedProcess(command, 0, "false\n", "")
             return subprocess.CompletedProcess(command, 1, "", "")
 
         with self.assertRaises(module.InvalidTarget):
@@ -680,34 +745,10 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             )
 
     def test_real_creation_suppresses_ambient_post_checkout_hook(self) -> None:
-        subprocess.run(
-            ["git", "init", str(self.clone)], check=True, capture_output=True
-        )
-        tracked = self.clone / "tracked.txt"
-        tracked.write_text("tracked\n")
-        subprocess.run(
-            ["git", "-C", str(self.clone), "add", "tracked.txt"],
-            check=True,
-            capture_output=True,
-        )
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.clone),
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "commit",
-                "-m",
-                "test",
-            ],
-            check=True,
-            capture_output=True,
-        )
+        self._init_committed_clone(self.clone)
         marker = self.root / "hook-ran"
         hook = self.clone / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
         hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
         os.chmod(hook, 0o755)
 
@@ -724,9 +765,13 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                     base = Path(scratch).resolve()
                     base.chmod(0o700)
                     clone = base / "project"
+                    isolated_env = self._isolated_git_env(base / "home")
                     clone.mkdir(mode=0o700)
                     subprocess.run(
-                        ["git", "init", str(clone)], check=True, capture_output=True
+                        ["git", "init", str(clone)],
+                        check=True,
+                        capture_output=True,
+                        env=isolated_env,
                     )
                     marker = base / "smudge-ran"
                     helper = base / "smudge-filter"
@@ -744,6 +789,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                         ["git", "-C", str(clone), "add", ".gitattributes", "tracked.txt"],
                         check=True,
                         capture_output=True,
+                        env=isolated_env,
                     )
                     subprocess.run(
                         [
@@ -760,6 +806,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                         ],
                         check=True,
                         capture_output=True,
+                        env=isolated_env,
                     )
 
                     result = subprocess.run(
@@ -787,6 +834,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
     def test_creation_does_not_run_configured_post_checkout_hook(self) -> None:
         honors_switch, _supported = self._host_git_hook_switch_support()
         self._init_committed_clone(self.clone)
+        isolated_env = self._isolated_git_env(self.root / "isolated-home")
         marker = self.root / "named-hook-ran"
         secret = "named-hook-config-secret-605a46"
         subprocess.run(
@@ -800,6 +848,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ],
             check=True,
             capture_output=True,
+            env=isolated_env,
         )
         subprocess.run(
             [
@@ -813,6 +862,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ],
             check=True,
             capture_output=True,
+            env=isolated_env,
         )
 
         result = self.run_validator(create=True)
@@ -833,30 +883,12 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
     def test_mutation_failure_does_not_expose_config_value_from_git_stderr(
         self,
     ) -> None:
-        subprocess.run(
-            ["git", "init", str(self.clone)], check=True, capture_output=True
-        )
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.clone),
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "test",
-            ],
-            check=True,
-            capture_output=True,
-        )
+        isolated_env = self._isolated_git_env(self.root / "isolated-home")
+        self._init_committed_clone(self.clone, env=isolated_env)
         secret = "inert-config-secret-c74dbd"
         subprocess.run(
             [
-                "git",
+                "/usr/bin/git",
                 "-C",
                 str(self.clone),
                 "config",
@@ -865,6 +897,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ],
             check=True,
             capture_output=True,
+            env=isolated_env,
+            stdin=subprocess.DEVNULL,
         )
 
         result = self.run_validator(create=True)
@@ -876,15 +910,14 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr)
 
     def test_creation_blocks_merge_tool_command_without_exposing_its_value(self) -> None:
-        subprocess.run(
-            ["git", "init", str(self.clone)], check=True, capture_output=True
-        )
+        isolated_env = self._isolated_git_env(self.root / "isolated-home")
+        self._init_committed_clone(self.clone, env=isolated_env)
         marker = self.root / "merge-tool-ran"
         secret = "config-value-secret-7f70f8"
         command = f"touch '{marker}' # {secret}"
         subprocess.run(
             [
-                "git",
+                "/usr/bin/git",
                 "-C",
                 str(self.clone),
                 "config",
@@ -893,6 +926,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ],
             check=True,
             capture_output=True,
+            env=isolated_env,
+            stdin=subprocess.DEVNULL,
         )
 
         result = self.run_validator(create=True)
@@ -913,6 +948,22 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         finally:
             self.root.chmod(0o700)
 
+    @staticmethod
+    def _isolated_git_env(
+        home: Path, base: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        env = dict(os.environ if base is None else base)
+        env.update(
+            {
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home / "xdg"),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": os.devnull,
+            }
+        )
+        return env
+
     def _init_committed_clone(
         self,
         clone: Path,
@@ -920,45 +971,49 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         attributes: str | None = None,
         env: dict[str, str] | None = None,
     ) -> None:
-        clone.mkdir(mode=0o700, exist_ok=True)
-        subprocess.run(
-            ["/usr/bin/git", "init", "-q", "-b", "main", str(clone)],
-            check=True,
-            capture_output=True,
-            env=env,
-            stdin=subprocess.DEVNULL,
-        )
-        (clone / ".git").chmod(0o700)
-        (clone / ".git/config").chmod(0o600)
-        (clone / "tracked.txt").write_text("tracked\n", encoding="utf-8")
-        if attributes is not None:
-            (clone / ".gitattributes").write_text(attributes, encoding="utf-8")
-        subprocess.run(
-            ["/usr/bin/git", "-C", str(clone), "add", "."],
-            check=True,
-            capture_output=True,
-            env=env,
-            stdin=subprocess.DEVNULL,
-        )
-        subprocess.run(
-            [
-                "/usr/bin/git",
-                "-C",
-                str(clone),
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "-q",
-                "-m",
-                "fixture",
-            ],
-            check=True,
-            capture_output=True,
-            env=env,
-            stdin=subprocess.DEVNULL,
-        )
+        with tempfile.TemporaryDirectory() as isolated_home:
+            git_env = (
+                self._isolated_git_env(Path(isolated_home)) if env is None else env
+            )
+            clone.mkdir(mode=0o700, exist_ok=True)
+            subprocess.run(
+                ["/usr/bin/git", "init", "-q", "-b", "main", str(clone)],
+                check=True,
+                capture_output=True,
+                env=git_env,
+                stdin=subprocess.DEVNULL,
+            )
+            (clone / ".git").chmod(0o700)
+            (clone / ".git/config").chmod(0o600)
+            (clone / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+            if attributes is not None:
+                (clone / ".gitattributes").write_text(attributes, encoding="utf-8")
+            subprocess.run(
+                ["/usr/bin/git", "-C", str(clone), "add", "."],
+                check=True,
+                capture_output=True,
+                env=git_env,
+                stdin=subprocess.DEVNULL,
+            )
+            subprocess.run(
+                [
+                    "/usr/bin/git",
+                    "-C",
+                    str(clone),
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "fixture",
+                ],
+                check=True,
+                capture_output=True,
+                env=git_env,
+                stdin=subprocess.DEVNULL,
+            )
 
     def _run_validator_for(
         self,
@@ -995,1190 +1050,802 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             timeout=timeout,
         )
 
-    def test_plain_include_with_admitted_keys_creates_worktree(self) -> None:
-        self._init_committed_clone(self.clone)
-        nested = self.clone / ".git/nested"
-        nested.mkdir(mode=0o700)
-        leaf = nested / "leaf.cfg"
-        leaf.write_text("[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8")
-        leaf.chmod(0o600)
-        dotdot_target = self.clone / ".git/dotdot.cfg"
-        dotdot_target.write_text("[core]\n\tautocrlf = false\n", encoding="utf-8")
-        dotdot_target.chmod(0o600)
-        first = self.clone / ".git/extra.cfg"
-        first.write_text(
-            "[include]\n\tpath = nested/./leaf.cfg\n"
-            "\tpath = nested/../dotdot.cfg\n",
-            encoding="utf-8",
+    def _init_separate_gitdir_clone(
+        self,
+        clone: Path,
+        git_dir: Path,
+        gitfile_target: str,
+        env: dict[str, str],
+    ) -> None:
+        clone.mkdir(mode=0o700, exist_ok=True)
+        subprocess.run(
+            [
+                "/usr/bin/git",
+                "init",
+                "-q",
+                "-b",
+                "main",
+                f"--separate-git-dir={git_dir}",
+                str(clone),
+            ],
+            check=True,
+            capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
-        first.chmod(0o600)
-        literal_prefix_dir = self.clone / ".git/%(prefix)"
-        literal_prefix_dir.mkdir(mode=0o700)
-        literal_prefix_cfg = literal_prefix_dir / "literal.cfg"
-        literal_prefix_cfg.write_text(
-            "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
+        git_dir.chmod(0o700)
+        (git_dir / "config").chmod(0o600)
+        (clone / ".git").write_text(f"gitdir: {gitfile_target}\n", encoding="utf-8")
+        (clone / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+        subprocess.run(
+            ["/usr/bin/git", "-C", str(clone), "add", "tracked.txt"],
+            check=True,
+            capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
-        literal_prefix_cfg.chmod(0o600)
-        home = self.root / "home"
-        home.mkdir(mode=0o700)
-        home_inc = home / "user.cfg"
-        home_inc.write_text("[diff]\n\talgorithm = histogram\n", encoding="utf-8")
-        home_inc.chmod(0o600)
-        home_prefix_dir = home / "%(prefix)"
-        home_prefix_dir.mkdir(mode=0o700)
-        home_prefix_cfg = home_prefix_dir / "literal.cfg"
-        home_prefix_cfg.write_text(
-            "[diff]\n\talgorithm = histogram\n", encoding="utf-8"
+        subprocess.run(
+            [
+                "/usr/bin/git",
+                "-C",
+                str(clone),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
+            ],
+            check=True,
+            capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
-        home_prefix_cfg.chmod(0o600)
-        with (self.clone / ".git/config").open("a", encoding="utf-8") as handle:
-            handle.write(
-                "[include]\n\tpath = extra.cfg\n"
-                "\tpath = ./%(prefix)/literal.cfg\n"
-                "\tpath = ~/user.cfg\n"
-                "\tpath = ~//user.cfg\n"
-                "\tpath = ~/%(prefix)/literal.cfg\n"
-            )
 
-        env = {**os.environ, "HOME": str(home)}
-        result = self._run_validator_for(self.clone, env=env)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertEqual(payload["status"], "created")
-        self.assertTrue((self.root / "project.wt/feature").is_dir())
-
-    def test_plain_include_allows_depth_ten_and_shared_leaf_includes(self) -> None:
-        self._init_committed_clone(self.clone)
-        for level in range(10):
-            path = self.clone / ".git" / f"chain-{level}.cfg"
-            text = (
-                f"[include]\n\tpath = chain-{level + 1}.cfg\n"
-                if level < 9
-                else "[merge]\n\tconflictStyle = zdiff3\n"
-            )
-            path.write_text(text, encoding="utf-8")
-            path.chmod(0o600)
-        shared = self.clone / ".git/shared.cfg"
-        shared.write_text("[diff]\n\talgorithm = histogram\n", encoding="utf-8")
-        shared.chmod(0o600)
-        for branch_name in ("left.cfg", "right.cfg"):
-            branch_inc = self.clone / ".git" / branch_name
-            branch_inc.write_text("[include]\n\tpath = shared.cfg\n", encoding="utf-8")
-            branch_inc.chmod(0o600)
-        with (self.clone / ".git/config").open("a", encoding="utf-8") as handle:
-            handle.write(
-                "[include]\n\tpath = chain-0.cfg\n"
-                "\tpath = left.cfg\n"
-                "\tpath = right.cfg\n"
-            )
-        result = self._run_validator_for(self.clone)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(json.loads(result.stdout)["status"], "created")
-
-    def test_plain_include_with_refused_key_blocks_without_exposing_target(self) -> None:
-        cases = (
-            (
-                "smudge",
-                "[filter \"attack\"]\n\tsmudge = \"touch {marker}; cat\"\n",
-                "filter.*.(clean|smudge|process)",
-            ),
-            (
-                "hooks-path",
-                "[core]\n\thooksPath = {secret}\n",
-                "core.hooksPath",
-            ),
+    def _init_linked_worktree_of_bare(
+        self, base: Path, env: dict[str, str]
+    ) -> tuple[Path, Path]:
+        seed = base / "seed"
+        self._init_committed_clone(seed, env=env)
+        bare = base / "bare.git"
+        subprocess.run(
+            ["/usr/bin/git", "init", "-q", "--bare", "-b", "main", str(bare)],
+            check=True,
+            capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
-        for label, snippet, expected_class in cases:
-            with self.subTest(label=label):
+        bare.chmod(0o700)
+        (bare / "config").chmod(0o600)
+        subprocess.run(
+            ["/usr/bin/git", "-C", str(seed), "push", "-q", str(bare), "main:main"],
+            check=True,
+            capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+        linked = base / "linked-of-bare"
+        subprocess.run(
+            [
+                "/usr/bin/git",
+                f"--git-dir={bare}",
+                "worktree",
+                "add",
+                "-q",
+                str(linked),
+                "main",
+            ],
+            check=True,
+            capture_output=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+        linked.chmod(0o700)
+        return bare, linked
+
+    def test_repository_includes_are_refused_without_exposing_target(self) -> None:
+        scenarios = (
+            ("good-file", "plain", "regular"),
+            ("missing-file", "plain", "missing"),
+            ("valueless", "plain", "valueless"),
+            ("subsection", "plain", "subsection"),
+            ("uppercase-section", "plain", "uppercase"),
+            ("include-if", "plain", "include-if"),
+            ("beside-hooks-path", "plain", "beside-hooks-path"),
+            ("plain-fifo", "plain", "fifo"),
+            ("worktree-config-regular", "worktree-config", "regular"),
+            ("worktree-config-fifo", "worktree-config", "fifo"),
+            ("worktree-config-off-via-include-fifo", "worktree-off-via-include", "fifo"),
+            ("symlink-dot-git-relative-regular", "symlink-dot-git", "regular"),
+            ("symlink-dot-git-relative-fifo", "symlink-dot-git", "fifo"),
+            ("symlink-config-regular", "symlink-config", "regular"),
+            ("symlink-config-fifo", "symlink-config", "fifo"),
+            ("gitfile-regular", "gitfile", "regular"),
+            ("gitfile-fifo", "gitfile", "fifo"),
+            ("gitfile-symlink-dir-regular", "gitfile-symlink-dir", "regular"),
+            ("gitfile-symlink-dir-fifo", "gitfile-symlink-dir", "fifo"),
+            ("linked-worktree-common-regular", "linked-common", "regular"),
+            ("linked-worktree-common-fifo", "linked-common", "fifo"),
+            ("linked-worktree-wt-config-regular", "linked-wt-config", "regular"),
+            ("linked-worktree-wt-config-fifo", "linked-wt-config", "fifo"),
+        )
+        for label, layout, kind in scenarios:
+            with self.subTest(scenario=label):
                 with tempfile.TemporaryDirectory() as scratch:
                     base = Path(scratch).resolve()
                     base.chmod(0o700)
-                    clone = base / "project"
-                    self._init_committed_clone(
-                        clone, attributes="tracked.txt filter=attack\n"
-                    )
-                    marker = base / "ran"
-                    secret = f"include-target-secret-{label}"
-                    target_file = clone / ".git" / f"{secret}.cfg"
-                    target_file.write_text(
-                        snippet.format(marker=marker, secret=secret),
-                        encoding="utf-8",
-                    )
-                    target_file.chmod(0o600)
-                    with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                        handle.write(f"[include]\n\tpath = {target_file.name}\n")
+                    env = self._isolated_git_env(base / "home")
+                    secret_target = f"inc-target-secret-{label}"
+                    secret_value = f"inc-value-secret-{label}"
 
-                    result = self._run_validator_for(clone)
-                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    if layout == "gitfile":
+                        clone = base / "project"
+                        git_dir = base / "separate-git-dir"
+                        self._init_separate_gitdir_clone(
+                            clone, git_dir, "../separate-git-dir", env
+                        )
+                        target_dir = git_dir
+                        config_file = git_dir / "config"
+                    elif layout == "gitfile-symlink-dir":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        real_parent = base / "real-parent"
+                        real_parent.mkdir(mode=0o700)
+                        real_git_dir = real_parent / "gitdir"
+                        (clone / ".git").rename(real_git_dir)
+                        link_parent = base / "link-parent"
+                        link_parent.symlink_to(real_parent, target_is_directory=True)
+                        (clone / ".git").write_text(
+                            "gitdir: ../link-parent/gitdir\n", encoding="utf-8"
+                        )
+                        target_dir = real_git_dir
+                        config_file = real_git_dir / "config"
+                    elif layout == "symlink-dot-git":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        real_git_dir = base / "real-git-dir"
+                        (clone / ".git").rename(real_git_dir)
+                        (clone / ".git").symlink_to(
+                            real_git_dir, target_is_directory=True
+                        )
+                        target_dir = real_git_dir
+                        config_file = real_git_dir / "config"
+                    elif layout == "symlink-config":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        ext_dir = base / "external-config"
+                        ext_dir.mkdir(mode=0o700)
+                        real_config = ext_dir / "repo.gitconfig"
+                        (clone / ".git/config").rename(real_config)
+                        (clone / ".git/config").symlink_to(real_config)
+                        target_dir = clone / ".git"
+                        config_file = real_config
+                    elif layout in {"linked-common", "linked-wt-config"}:
+                        main_clone = base / "main-clone"
+                        self._init_committed_clone(main_clone, env=env)
+                        created = self._run_validator_for(
+                            main_clone,
+                            name="linked",
+                            branch="topic/linked",
+                            env=env,
+                            timeout=10,
+                        )
+                        self.assertEqual(
+                            created.returncode, 0, created.stdout + created.stderr
+                        )
+                        clone = base / "main-clone.wt" / "linked"
+                        clone.chmod(0o700)
+                        if layout == "linked-common":
+                            target_dir = main_clone / ".git"
+                            config_file = main_clone / ".git/config"
+                        else:
+                            with (main_clone / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write("[extensions]\n\tworktreeConfig = true\n")
+                            target_dir = main_clone / ".git/worktrees/linked"
+                            config_file = target_dir / "config.worktree"
+                    else:
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        target_dir = clone / ".git"
+                        if layout == "worktree-config":
+                            with (clone / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write("[extensions]\n\tworktreeConfig = true\n")
+                            config_file = target_dir / "config.worktree"
+                        elif layout == "worktree-off-via-include":
+                            off_cfg = target_dir / "off.cfg"
+                            off_cfg.write_text(
+                                "[extensions]\n\tworktreeConfig = false\n",
+                                encoding="utf-8",
+                            )
+                            off_cfg.chmod(0o600)
+                            with (clone / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write(
+                                    "[extensions]\n\tworktreeConfig = true\n"
+                                    "[include]\n\tpath = off.cfg\n"
+                                )
+                            config_file = target_dir / "config.worktree"
+                        else:
+                            config_file = target_dir / "config"
+
+                    if kind == "fifo":
+                        inc_file = target_dir / f"{secret_target}.fifo"
+                        os.mkfifo(inc_file, 0o600)
+                        directive = f"[include]\n\tpath = {inc_file.name}\n"
+                    elif kind == "missing":
+                        directive = f"[include]\n\tpath = {secret_target}.cfg\n"
+                    elif kind == "valueless":
+                        directive = "[include]\n\tpath\n"
+                    else:
+                        inc_file = target_dir / f"{secret_target}.cfg"
+                        inc_file.write_text(
+                            f"[user]\n\tname = {secret_value}\n", encoding="utf-8"
+                        )
+                        inc_file.chmod(0o600)
+                        if kind == "subsection":
+                            directive = f'[include "sub"]\n\tpath = {inc_file.name}\n'
+                        elif kind == "uppercase":
+                            directive = f"[INCLUDE]\n\tPATH = {inc_file.name}\n"
+                        elif kind == "include-if":
+                            directive = (
+                                f'[includeIf "onbranch:main"]\n\tpath = {inc_file.name}\n'
+                            )
+                        elif kind == "beside-hooks-path":
+                            directive = (
+                                f"[core]\n\thooksPath = {secret_value}\n"
+                                f"[include]\n\tpath = {inc_file.name}\n"
+                            )
+                        else:
+                            directive = f"[include]\n\tpath = {inc_file.name}\n"
+
+                    with config_file.open("a", encoding="utf-8") as handle:
+                        handle.write(directive)
+                    config_file.chmod(0o600)
+
+                    result = self._run_validator_for(
+                        clone,
+                        name="nested",
+                        branch="topic/nested",
+                        env=env,
+                        timeout=10,
+                    )
+                    self.assertEqual(
+                        result.returncode, 2, result.stdout + result.stderr
+                    )
                     payload = json.loads(result.stdout)
                     self.assertEqual(payload["status"], "blocked")
-                    self.assertIn(expected_class, payload["reason"])
-                    self.assertNotIn(secret, result.stdout + result.stderr)
-                    self.assertFalse(marker.exists())
+                    self.assertEqual(
+                        payload["reason"], "unsafe Git configuration: include*.path"
+                    )
+                    self.assertFalse(
+                        clone.with_name(f"{clone.name}.wt").exists()
+                    )
+                    combined = result.stdout + result.stderr
+                    self.assertNotIn(secret_target, combined)
+                    self.assertNotIn(secret_value, combined)
 
-    def test_plain_include_blocks_unresolved_cyclic_deep_and_unsafe_targets(
-        self,
-    ) -> None:
-        expected_reasons = {
-            "missing": "Git configuration include target is missing or unreadable",
-            "unreadable": "Git configuration include target is missing or unreadable",
-            "cycle": "Git configuration include cycle detected",
-            "too-deep": "Git configuration include nesting exceeds limit",
-            "fifo": "Git configuration include target must be a regular file",
-            "world-writable": "Git configuration include target must not be group- or world-writable",
-            "symlink-target": "Git configuration include target must not be a symlink",
-            "symlink-ancestor": "Git configuration include target must not be a symlink",
-            "symlink-dotdot": "Git configuration include target must not be a symlink",
-            "writable-parent": "Git configuration include target ancestry must not be group- or world-writable",
-            "writable-dotdot": "Git configuration include target ancestry must not be group- or world-writable",
-            "writable-ancestor-dotdot": "Git configuration include target ancestry must not be group- or world-writable",
-            "writable-external-dotdot": "Git configuration include target ancestry must not be group- or world-writable",
-            "root-dotdot": "Git configuration include target ancestry is unsafe",
-            "prefix-missing": "Git configuration include target cannot be resolved",
-            "prefix-double-slash-writable": "Git configuration include target cannot be resolved",
-            "prefix-nested": "Git configuration include target cannot be resolved",
-            "directory-target": "Git configuration include target must be a regular file",
-            "trailing-dot": "Git configuration include target is missing or unreadable",
-            "tilde-trailing-dot": "Git configuration include target is missing or unreadable",
-            "empty-value": "Git configuration include target is missing or unreadable",
-            "valueless": "Git configuration include target is missing or unreadable",
-            "subsection-include": "unsafe Git configuration: include*.path",
-        }
-        for scenario, expected_reason in expected_reasons.items():
+    def test_non_regular_or_broken_config_files_are_refused(self) -> None:
+        cases = (
+            ("config-fifo", "Git configuration file must be a regular file"),
+            (
+                "symlink-to-fifo-config",
+                "Git configuration file must be a regular file",
+            ),
+            ("broken-symlink-config", "Git configuration preflight failed"),
+            ("worktree-config-fifo", "Git configuration file must be a regular file"),
+        )
+        for scenario, expected_reason in cases:
             with self.subTest(scenario=scenario):
                 with tempfile.TemporaryDirectory() as scratch:
                     base = Path(scratch).resolve()
                     base.chmod(0o700)
+                    env = self._isolated_git_env(base / "home")
                     clone = base / "project"
-                    self._init_committed_clone(clone)
-                    secret = f"secret-{scenario}-inc"
-                    unreadable_path = None
-                    writable_dirs: list[Path] = []
-                    extra_tempdir = None
-                    try:
-                        if scenario == "missing":
-                            inc_val = f"{secret}.cfg"
-                        elif scenario == "unreadable":
-                            unreadable_path = clone / ".git" / f"{secret}.cfg"
-                            unreadable_path.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            unreadable_path.chmod(0o000)
-                            inc_val = unreadable_path.name
-                        elif scenario == "cycle":
-                            a = clone / ".git" / f"{secret}-a.cfg"
-                            b = clone / ".git" / f"{secret}-b.cfg"
-                            a.write_text(f"[include]\n\tpath = {b.name}\n", encoding="utf-8")
-                            b.write_text(f"[include]\n\tpath = {a.name}\n", encoding="utf-8")
-                            a.chmod(0o600)
-                            b.chmod(0o600)
-                            inc_val = a.name
-                        elif scenario == "too-deep":
-                            for level in range(11):
-                                path = clone / ".git" / f"{secret}-{level}.cfg"
-                                text = (
-                                    f"[include]\n\tpath = {secret}-{level + 1}.cfg\n"
-                                    if level < 10
-                                    else "[merge]\n\tconflictStyle = zdiff3\n"
-                                )
-                                path.write_text(text, encoding="utf-8")
-                                path.chmod(0o600)
-                            inc_val = f"{secret}-0.cfg"
-                        elif scenario == "fifo":
-                            fifo = clone / ".git" / f"{secret}.fifo"
-                            os.mkfifo(fifo, 0o600)
-                            inc_val = fifo.name
-                        elif scenario == "world-writable":
-                            target = clone / ".git" / f"{secret}.cfg"
-                            target.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            target.chmod(0o666)
-                            inc_val = target.name
-                        elif scenario == "symlink-target":
-                            real = clone / ".git" / f"{secret}-real.cfg"
-                            real.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            real.chmod(0o600)
-                            link = clone / ".git" / f"{secret}-link.cfg"
-                            link.symlink_to(real)
-                            inc_val = link.name
-                        elif scenario == "symlink-ancestor":
-                            real_dir = base / f"{secret}-dir"
-                            real_dir.mkdir(mode=0o700)
-                            real = real_dir / "safe.cfg"
-                            real.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            real.chmod(0o600)
-                            link_dir = clone / ".git" / f"{secret}-linkdir"
-                            link_dir.symlink_to(real_dir, target_is_directory=True)
-                            inc_val = f"{link_dir.name}/safe.cfg"
-                        elif scenario == "symlink-dotdot":
-                            real_dir = base / f"{secret}-dir"
-                            real_dir.mkdir(mode=0o700)
-                            safe = clone / ".git" / f"{secret}-safe.cfg"
-                            safe.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            safe.chmod(0o600)
-                            link_dir = clone / ".git" / f"{secret}-linkdir"
-                            link_dir.symlink_to(real_dir, target_is_directory=True)
-                            inc_val = f"{link_dir.name}/../{safe.name}"
-                        elif scenario == "writable-parent":
-                            writable_dir = base / f"{secret}-shared"
-                            writable_dir.mkdir(mode=0o700)
-                            target = writable_dir / "safe.cfg"
-                            target.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            target.chmod(0o600)
-                            writable_dir.chmod(0o777)
-                            writable_dirs.append(writable_dir)
-                            inc_val = str(target)
-                        elif scenario == "writable-dotdot":
-                            ww_dir = clone / ".git" / f"{secret}-ww"
-                            ww_dir.mkdir(mode=0o700)
-                            safe = clone / ".git" / f"{secret}-safe.cfg"
-                            safe.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            safe.chmod(0o600)
-                            ww_dir.chmod(0o777)
-                            writable_dirs.append(ww_dir)
-                            inc_val = f"{ww_dir.name}/../{safe.name}"
-                        elif scenario == "writable-ancestor-dotdot":
-                            extra_tempdir = tempfile.TemporaryDirectory()
-                            ext_root = Path(extra_tempdir.name).resolve()
-                            ext_root.chmod(0o700)
-                            ww_root = ext_root / f"{secret}-wwroot"
-                            ww_root.mkdir(mode=0o700)
-                            sub_dir = ww_root / "sub"
-                            sub_dir.mkdir(mode=0o700)
-                            victim_dir = ext_root / "victim"
-                            victim_dir.mkdir(mode=0o700)
-                            safe = victim_dir / f"{secret}.cfg"
-                            safe.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            safe.chmod(0o600)
-                            ww_root.chmod(0o777)
-                            writable_dirs.append(ww_root)
-                            inc_val = f"{sub_dir}/../../victim/{safe.name}"
-                        elif scenario == "writable-external-dotdot":
-                            extra_tempdir = tempfile.TemporaryDirectory()
-                            ext_root = Path(extra_tempdir.name).resolve()
-                            ext_root.chmod(0o700)
-                            sticky = ext_root / "sticky"
-                            sticky.mkdir(mode=0o700)
-                            ww_dir = sticky / f"{secret}-ww"
-                            ww_dir.mkdir(mode=0o700)
-                            victim_dir = sticky / "victim"
-                            victim_dir.mkdir(mode=0o700)
-                            safe = victim_dir / f"{secret}.cfg"
-                            safe.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            safe.chmod(0o600)
-                            ww_dir.chmod(0o777)
-                            sticky.chmod(0o1777)
-                            writable_dirs.extend([ww_dir, sticky])
-                            inc_val = f"{ww_dir}/../victim/{safe.name}"
-                        elif scenario == "root-dotdot":
-                            safe = clone / ".git" / f"{secret}.cfg"
-                            safe.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            safe.chmod(0o600)
-                            inc_val = f"/../{safe.relative_to('/')}"
-                        elif scenario == "prefix-missing":
-                            decoy_dir = clone / ".git/%(prefix)"
-                            decoy_dir.mkdir(mode=0o700)
-                            decoy = decoy_dir / f"{secret}.cfg"
-                            decoy.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            decoy.chmod(0o600)
-                            inc_val = f"%(prefix)/{secret}.cfg"
-                        elif scenario == "prefix-double-slash-writable":
-                            extra_tempdir = tempfile.TemporaryDirectory()
-                            ext_root = Path(extra_tempdir.name).resolve()
-                            ext_root.chmod(0o700)
-                            ww_dir = ext_root / f"{secret}-ww"
-                            ww_dir.mkdir(mode=0o700)
-                            ext_cfg = ww_dir / f"{secret}.cfg"
-                            ext_cfg.write_text("", encoding="utf-8")
-                            ext_cfg.chmod(0o666)
-                            ww_dir.chmod(0o777)
-                            writable_dirs.append(ww_dir)
-                            decoy = (
-                                clone / ".git/%(prefix)" / ext_cfg.relative_to("/")
-                            )
-                            decoy.parent.mkdir(parents=True, mode=0o700)
-                            decoy.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            decoy.chmod(0o600)
-                            inc_val = f"%(prefix)/{ext_cfg}"
-                        elif scenario == "prefix-nested":
-                            decoy_dir = clone / ".git/%(prefix)"
-                            decoy_dir.mkdir(mode=0o700)
-                            decoy = clone / ".git" / f"{secret}.cfg"
-                            decoy.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            decoy.chmod(0o600)
-                            wrapper = clone / ".git/wrapper.cfg"
-                            wrapper.write_text(
-                                f"[include]\n\tpath = %(prefix)/../{secret}.cfg\n",
-                                encoding="utf-8",
-                            )
-                            wrapper.chmod(0o600)
-                            inc_val = wrapper.name
-                        elif scenario == "directory-target":
-                            directory = clone / ".git" / f"{secret}-dir"
-                            directory.mkdir(mode=0o700)
-                            inc_val = directory.name
-                        elif scenario == "trailing-dot":
-                            real = clone / ".git" / f"{secret}.cfg"
-                            real.write_text(
-                                '[filter "probe"]\n\tsmudge = "cat"\n',
-                                encoding="utf-8",
-                            )
-                            real.chmod(0o600)
-                            inc_val = f"{real.name}/."
-                        elif scenario == "tilde-trailing-dot":
-                            home = base / "home"
-                            home.mkdir(mode=0o700)
-                            real = home / f"{secret}.cfg"
-                            real.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            real.chmod(0o600)
-                            inc_val = f"~/{real.name}/."
-                        elif scenario == "empty-value":
-                            inc_val = ""
-                        elif scenario == "valueless":
-                            inc_val = None
-                        else:
-                            safe = clone / ".git" / f"{secret}.cfg"
-                            safe.write_text(
-                                "[merge]\n\tconflictStyle = zdiff3\n",
-                                encoding="utf-8",
-                            )
-                            safe.chmod(0o600)
-                            inc_val = safe.name
-
+                    self._init_committed_clone(clone, env=env)
+                    if scenario == "config-fifo":
+                        (clone / ".git/config").unlink()
+                        os.mkfifo(clone / ".git/config", 0o600)
+                    elif scenario == "symlink-to-fifo-config":
+                        fifo = base / "config.fifo"
+                        os.mkfifo(fifo, 0o600)
+                        (clone / ".git/config").unlink()
+                        (clone / ".git/config").symlink_to(fifo)
+                    elif scenario == "broken-symlink-config":
+                        (clone / ".git/config").unlink()
+                        (clone / ".git/config").symlink_to(base / "missing.gitconfig")
+                    else:
                         with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                            if scenario == "valueless":
-                                handle.write("[include]\n\tpath\n")
-                            elif scenario == "subsection-include":
-                                handle.write(f'[include ""]\n\tpath = {inc_val}\n')
-                            else:
-                                handle.write(f"[include]\n\tpath = {inc_val}\n")
+                            handle.write("[extensions]\n\tworktreeConfig = true\n")
+                        os.mkfifo(clone / ".git/config.worktree", 0o600)
 
-                        env_home = (
-                            base / "home"
-                            if scenario == "tilde-trailing-dot"
-                            else base / "empty-home"
+                    result = self._run_validator_for(clone, env=env, timeout=10)
+                    self.assertEqual(
+                        result.returncode, 2, result.stdout + result.stderr
+                    )
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(payload["status"], "blocked")
+                    self.assertEqual(payload["reason"], expected_reason)
+                    self.assertFalse((base / "project.wt").exists())
+
+    def test_include_added_between_file_check_and_inventory_is_refused(self) -> None:
+        module = load_validator_module()
+        self._init_committed_clone(self.clone)
+        inc = self.clone / ".git/late.cfg"
+        inc.write_text("[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8")
+        inc.chmod(0o600)
+        receipt = module.validated_target(self.clone, "feature", "topic/feature")
+        injected = False
+
+        def runner(arguments, **options):
+            nonlocal injected
+            result = module.run_command(arguments, **options)
+            if not injected and "--is-bare-repository" in arguments:
+                injected = True
+                with (self.clone / ".git/config").open("a", encoding="utf-8") as handle:
+                    handle.write("[include]\n\tpath = late.cfg\n")
+            return result
+
+        with self.assertRaises(module.InvalidTarget) as raised:
+            module.create_worktree(receipt, runner=runner)
+        self.assertEqual(
+            str(raised.exception), "unsafe Git configuration: include*.path"
+        )
+        self.assertTrue(injected)
+        self.assertFalse((self.root / "project.wt/feature").exists())
+
+    def test_creates_worktree_across_supported_clone_layouts(self) -> None:
+        module = load_validator_module()
+        layouts = (
+            "worktree-config-off-with-include",
+            "worktree-config-true-then-false-with-include",
+            "symlink-dot-git",
+            "symlink-git-config",
+            "gitdir-through-symlink-dir",
+            "relative-gitdir",
+            "linked-worktree",
+            "linked-worktree-of-bare",
+            "spaces-and-colon-path",
+        )
+        for layout in layouts:
+            with self.subTest(layout=layout):
+                with tempfile.TemporaryDirectory() as scratch:
+                    base = Path(scratch).resolve()
+                    base.chmod(0o700)
+                    env = self._isolated_git_env(base / "home")
+                    if layout == "worktree-config-off-with-include":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        fifo = clone / ".git/unused.fifo"
+                        os.mkfifo(fifo, 0o600)
+                        (clone / ".git/config.worktree").write_text(
+                            f"[include]\n\tpath = {fifo.name}\n", encoding="utf-8"
                         )
-                        env_home.mkdir(mode=0o700, exist_ok=True)
-                        run_env = {
-                            **os.environ,
-                            "HOME": str(env_home),
-                            "XDG_CONFIG_HOME": str(env_home / "xdg"),
-                            "GIT_CONFIG_GLOBAL": os.devnull,
-                            "GIT_CONFIG_NOSYSTEM": "1",
-                            "GIT_CONFIG_SYSTEM": os.devnull,
-                        }
-                        result = self._run_validator_for(
-                            clone, env=run_env, timeout=10
+                    elif layout == "worktree-config-true-then-false-with-include":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write(
+                                "[extensions]\n"
+                                "\tworktreeConfig = true\n"
+                                "\tworktreeConfig = false\n"
+                            )
+                        fifo = clone / ".git/unused.fifo"
+                        os.mkfifo(fifo, 0o600)
+                        (clone / ".git/config.worktree").write_text(
+                            f"[include]\n\tpath = {fifo.name}\n", encoding="utf-8"
+                        )
+                    elif layout == "symlink-dot-git":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        real_git_dir = base / "real-git-dir"
+                        (clone / ".git").rename(real_git_dir)
+                        (clone / ".git").symlink_to(
+                            real_git_dir, target_is_directory=True
                         )
                         self.assertEqual(
-                            result.returncode, 2, result.stdout + result.stderr
+                            module._resolve_clone_git_dirs(clone),
+                            (real_git_dir.resolve(), real_git_dir.resolve()),
                         )
-                        payload = json.loads(result.stdout)
-                        self.assertEqual(payload["status"], "blocked")
-                        self.assertEqual(payload["reason"], expected_reason)
-                        self.assertNotIn(secret, result.stdout + result.stderr)
-                    finally:
-                        if unreadable_path is not None:
-                            unreadable_path.chmod(0o600)
-                        for path in writable_dirs:
-                            path.chmod(0o700)
-                        if extra_tempdir is not None:
-                            extra_tempdir.cleanup()
+                    elif layout == "symlink-git-config":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        ext_dir = base / "external-config"
+                        ext_dir.mkdir(mode=0o700)
+                        real_config = ext_dir / "repo.gitconfig"
+                        (clone / ".git/config").rename(real_config)
+                        (clone / ".git/config").symlink_to(real_config)
+                    elif layout == "gitdir-through-symlink-dir":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        real_parent = base / "real-parent"
+                        real_parent.mkdir(mode=0o700)
+                        real_git_dir = real_parent / "gitdir"
+                        (clone / ".git").rename(real_git_dir)
+                        link_parent = base / "link-parent"
+                        link_parent.symlink_to(real_parent, target_is_directory=True)
+                        (clone / ".git").write_text(
+                            "gitdir: ../link-parent/gitdir\n", encoding="utf-8"
+                        )
+                    elif layout == "relative-gitdir":
+                        clone = base / "project"
+                        self._init_separate_gitdir_clone(
+                            clone,
+                            base / "separate-git-dir",
+                            "../separate-git-dir",
+                            env,
+                        )
+                    elif layout == "linked-worktree":
+                        main_clone = base / "main-clone"
+                        self._init_committed_clone(main_clone, env=env)
+                        first = self._run_validator_for(
+                            main_clone,
+                            name="linked",
+                            branch="topic/linked",
+                            env=env,
+                            timeout=10,
+                        )
+                        self.assertEqual(
+                            first.returncode, 0, first.stdout + first.stderr
+                        )
+                        clone = base / "main-clone.wt" / "linked"
+                        clone.chmod(0o700)
+                    elif layout == "linked-worktree-of-bare":
+                        _bare, clone = self._init_linked_worktree_of_bare(base, env)
+                    else:
+                        clone = base / "repo:with space "
+                        self._init_committed_clone(clone, env=env)
 
-    def test_plain_include_blocks_fifo_before_git_reads_config_across_layouts(
-        self,
-    ) -> None:
+                    result = self._run_validator_for(
+                        clone,
+                        name="feature",
+                        branch="topic/feature",
+                        env=env,
+                        timeout=10,
+                    )
+                    self.assertEqual(
+                        result.returncode, 0, result.stdout + result.stderr
+                    )
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(payload["status"], "created")
+                    actual_branch = subprocess.check_output(
+                        [
+                            "/usr/bin/git",
+                            "-C",
+                            payload["worktree_path"],
+                            "symbolic-ref",
+                            "--short",
+                            "HEAD",
+                        ],
+                        text=True,
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                    ).strip()
+                    self.assertEqual(actual_branch, "topic/feature")
+
+    def test_creates_worktree_when_caller_cwd_is_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             base = Path(scratch).resolve()
             base.chmod(0o700)
-            empty_home = base / "home"
-            empty_home.mkdir(mode=0o700)
-            isolated_env = {
-                **os.environ,
-                "HOME": str(empty_home),
-                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
-
-            # 1. Separate git-dir (.git file with relative gitdir:)
-            sep_git_dir = base / "separate-git-dir"
-            rel_clone = base / "rel-checkout"
-            rel_clone.mkdir(mode=0o700)
-            subprocess.run(
+            isolated_env = self._isolated_git_env(base / "home")
+            clone = base / "project"
+            self._init_committed_clone(clone, env=isolated_env)
+            vanished = base / "vanished"
+            vanished.mkdir(mode=0o700)
+            launcher = (
+                "import os, sys; "
+                "os.chdir(sys.argv[1]); "
+                "os.rmdir(sys.argv[1]); "
+                "os.execv(sys.executable, [sys.executable, *sys.argv[2:]])"
+            )
+            result = subprocess.run(
                 [
-                    "/usr/bin/git",
-                    "init",
-                    "-q",
-                    "-b",
-                    "main",
-                    f"--separate-git-dir={sep_git_dir}",
-                    str(rel_clone),
+                    sys.executable,
+                    "-c",
+                    launcher,
+                    str(vanished),
+                    str(VALIDATOR),
+                    "--main-clone",
+                    str(clone),
+                    "--name",
+                    "feature",
+                    "--branch",
+                    "topic/feature",
+                    "--create",
                 ],
-                check=True,
+                check=False,
                 capture_output=True,
-                env=isolated_env,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=10,
             )
-            sep_git_dir.chmod(0o700)
-            (sep_git_dir / "config").chmod(0o600)
-            (rel_clone / ".git").write_text(
-                "gitdir: ../separate-git-dir\n", encoding="utf-8"
-            )
-            (rel_clone / "tracked.txt").write_text("tracked\n", encoding="utf-8")
-            subprocess.run(
-                ["/usr/bin/git", "-C", str(rel_clone), "add", "tracked.txt"],
-                check=True,
-                capture_output=True,
-                env=isolated_env,
-            )
-            subprocess.run(
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "created")
+            target = base / "project.wt" / "feature"
+            self.assertEqual(payload["worktree_path"], str(target))
+            self.assertTrue(target.is_dir())
+            actual_branch = subprocess.check_output(
                 [
                     "/usr/bin/git",
                     "-C",
-                    str(rel_clone),
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.invalid",
-                    "commit",
-                    "-q",
-                    "-m",
-                    "init",
+                    str(target),
+                    "symbolic-ref",
+                    "--short",
+                    "HEAD",
                 ],
+                text=True,
+                env=isolated_env,
+                stdin=subprocess.DEVNULL,
+            ).strip()
+            self.assertEqual(actual_branch, "topic/feature")
+
+    def test_gitfile_two_spaces_and_outer_bare_repo_fallback_regressions(
+        self,
+    ) -> None:
+        # Two spaces after `gitdir:` make the second space part of the target
+        # path, matching Git.
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            env = self._isolated_git_env(base / "home")
+            clone = base / "project"
+            self._init_committed_clone(clone, env=env)
+            spaced_git = clone / " real.git"
+            plain_git = clone / "real.git"
+            shutil.copytree(clone / ".git", spaced_git)
+            (clone / ".git").rename(plain_git)
+            (clone / ".git").write_text("gitdir:  real.git\n", encoding="utf-8")
+
+            # Clean ` real.git` is used even while `real.git` has a FIFO include.
+            plain_fifo = plain_git / "plain-unused.fifo"
+            os.mkfifo(plain_fifo, 0o600)
+            plain_base_cfg = (plain_git / "config").read_bytes()
+            with (plain_git / "config").open("a", encoding="utf-8") as handle:
+                handle.write(f"[include]\n\tpath = {plain_fifo.name}\n")
+
+            with self.subTest(case="two-spaces-clean-target"):
+                created = self._run_validator_for(
+                    clone,
+                    name="from-spaced",
+                    branch="topic/from-spaced",
+                    env=env,
+                    timeout=10,
+                )
+                self.assertEqual(
+                    created.returncode, 0, created.stdout + created.stderr
+                )
+                payload = json.loads(created.stdout)
+                self.assertEqual(payload["status"], "created")
+                listing = subprocess.check_output(
+                    [
+                        "/usr/bin/git",
+                        f"--git-dir={spaced_git}",
+                        "worktree",
+                        "list",
+                        "--porcelain",
+                    ],
+                    text=True,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                )
+                self.assertIn(f"worktree {payload['worktree_path']}\n", listing)
+
+            # Include in ` real.git` is refused at once even when `real.git` is clean.
+            (plain_git / "config").write_bytes(plain_base_cfg)
+            spaced_fifo = spaced_git / "spaced-secret.fifo"
+            os.mkfifo(spaced_fifo, 0o600)
+            with (spaced_git / "config").open("a", encoding="utf-8") as handle:
+                handle.write(f"[include]\n\tpath = {spaced_fifo.name}\n")
+
+            with self.subTest(case="two-spaces-fifo-include-refused"):
+                refused = self._run_validator_for(
+                    clone,
+                    name="blocked-spaced",
+                    branch="topic/blocked-spaced",
+                    env=env,
+                    timeout=10,
+                )
+                self.assertEqual(
+                    refused.returncode, 2, refused.stdout + refused.stderr
+                )
+                payload = json.loads(refused.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertEqual(
+                    payload["reason"], "unsafe Git configuration: include*.path"
+                )
+                self.assertNotIn("spaced-secret", refused.stdout + refused.stderr)
+                self.assertFalse((base / "project.wt/blocked-spaced").exists())
+
+            for bad_prefix in ("gitdir:\treal.git\n", "gitdir:real.git\n"):
+                with self.subTest(case=f"bad-prefix-{bad_prefix!r}"):
+                    (clone / ".git").write_text(bad_prefix, encoding="utf-8")
+                    bad = self._run_validator_for(
+                        clone,
+                        name="bad-prefix",
+                        branch="topic/bad-prefix",
+                        env=env,
+                        timeout=10,
+                    )
+                    self.assertEqual(bad.returncode, 2, bad.stdout + bad.stderr)
+                    payload = json.loads(bad.stdout)
+                    self.assertEqual(payload["status"], "blocked")
+                    self.assertEqual(
+                        payload["reason"],
+                        "main clone must be a Git repository top-level directory",
+                    )
+
+        # Invalid `.git/HEAD` inside a directory that is also a bare repository
+        # whose own config includes a FIFO is refused at once.
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            env = self._isolated_git_env(base / "home")
+            clone = base / "project"
+            clone.mkdir(mode=0o700)
+            subprocess.run(
+                ["/usr/bin/git", "init", "-q", "--bare", "-b", "main", str(clone)],
                 check=True,
                 capture_output=True,
-                env=isolated_env,
+                env=env,
+                stdin=subprocess.DEVNULL,
             )
-            sep_fifo = sep_git_dir / "sep-secret.fifo"
-            os.mkfifo(sep_fifo, 0o600)
-            with (sep_git_dir / "config").open("a", encoding="utf-8") as handle:
-                handle.write(f"[include]\n\tpath = {sep_fifo.name}\n")
-            with self.subTest(layout="gitfile"):
-                result = self._run_validator_for(
-                    rel_clone, env=isolated_env, timeout=10
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include target must be a regular file",
-                )
-                self.assertNotIn("sep-secret", result.stdout + result.stderr)
+            outer_fifo = clone / "outer-fifo-secret.fifo"
+            os.mkfifo(outer_fifo, 0o600)
+            with (clone / "config").open("a", encoding="utf-8") as handle:
+                handle.write(f"[include]\n\tpath = {outer_fifo.name}\n")
 
-            # 2. Linked worktree (commondir)
-            main_clone = base / "main-clone"
-            self._init_committed_clone(main_clone)
-            created = self._run_validator_for(
-                main_clone,
-                name="linked",
-                branch="topic/linked",
-                env=isolated_env,
-                timeout=10,
+            inner_git = clone / ".git"
+            inner_git.mkdir(mode=0o700)
+            (inner_git / "objects").mkdir(mode=0o700)
+            (inner_git / "refs").mkdir(mode=0o700)
+            (inner_git / "HEAD").write_text("garbage\n", encoding="utf-8")
+            (inner_git / "config").write_text(
+                "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+                encoding="utf-8",
             )
-            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
-            linked_clone = base / "main-clone.wt" / "linked"
-            linked_clone.chmod(0o700)
-            common_fifo = main_clone / ".git" / "common-secret.fifo"
-            os.mkfifo(common_fifo, 0o600)
-            base_main_cfg = (main_clone / ".git/config").read_bytes()
-            with (main_clone / ".git/config").open("a", encoding="utf-8") as handle:
-                handle.write(f"[include]\n\tpath = {common_fifo.name}\n")
-            with self.subTest(layout="linked-worktree-commondir"):
-                result = self._run_validator_for(
-                    linked_clone,
-                    name="nested",
-                    branch="topic/nested",
-                    env=isolated_env,
-                    timeout=10,
+            (inner_git / "config").chmod(0o600)
+
+            with self.subTest(case="invalid-head-with-outer-bare-fifo"):
+                result = self._run_validator_for(clone, env=env, timeout=10)
+                self.assertEqual(
+                    result.returncode, 2, result.stdout + result.stderr
                 )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 payload = json.loads(result.stdout)
                 self.assertEqual(payload["status"], "blocked")
                 self.assertEqual(
                     payload["reason"],
-                    "Git configuration include target must be a regular file",
+                    "main clone must be a Git repository top-level directory",
                 )
-                self.assertNotIn("common-secret", result.stdout + result.stderr)
+                self.assertNotIn("outer-fifo-secret", result.stdout + result.stderr)
+                self.assertFalse((base / "project.wt").exists())
 
-            # 3. config.worktree with include.path pointing to a FIFO
-            (main_clone / ".git/config").write_bytes(base_main_cfg)
-            with (main_clone / ".git/config").open("a", encoding="utf-8") as handle:
-                handle.write("[extensions]\n\tworktreeConfig = true\n")
-            linked_git_dir = main_clone / ".git/worktrees/linked"
-            wt_fifo = linked_git_dir / "wt-secret.fifo"
-            os.mkfifo(wt_fifo, 0o600)
-            wt_cfg = linked_git_dir / "config.worktree"
-            wt_cfg.write_text(f"[include]\n\tpath = {wt_fifo.name}\n", encoding="utf-8")
-            wt_cfg.chmod(0o600)
-            with self.subTest(layout="config-worktree-include-fifo"):
-                result = self._run_validator_for(
-                    linked_clone,
-                    name="nested-wt-inc",
-                    branch="topic/nested-wt-inc",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "unsafe Git configuration: worktree include.path",
-                )
-                self.assertNotIn("wt-secret", result.stdout + result.stderr)
-
-            # 4. config.worktree itself is a FIFO
-            wt_cfg.unlink()
-            os.mkfifo(wt_cfg, 0o600)
-            with self.subTest(layout="config-worktree-itself-fifo"):
-                result = self._run_validator_for(
-                    linked_clone,
-                    name="nested-wt-fifo",
-                    branch="topic/nested-wt-fifo",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration file must be a regular file",
-                )
-
-    def test_creates_worktree_when_dot_git_is_symlink_to_git_dir(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            base = Path(scratch).resolve()
-            base.chmod(0o700)
-            empty_home = base / "home"
-            empty_home.mkdir(mode=0o700)
-            isolated_env = {
-                **os.environ,
-                "HOME": str(empty_home),
-                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
-
-            clone = base / "project"
-            self._init_committed_clone(clone, env=isolated_env)
-            real_git_dir = base / "real-git-dir"
-            (clone / ".git").rename(real_git_dir)
-            real_git_dir.chmod(0o700)
-            (real_git_dir / "config").chmod(0o600)
-            (clone / ".git").symlink_to(real_git_dir, target_is_directory=True)
-            base_cfg = (real_git_dir / "config").read_bytes()
-
-            with self.subTest(case="plain"):
-                result = self._run_validator_for(
-                    clone,
-                    name="plain",
-                    branch="topic/plain",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "created")
-                actual_branch = subprocess.check_output(
-                    [
-                        "/usr/bin/git",
-                        "-C",
-                        payload["worktree_path"],
-                        "symbolic-ref",
-                        "--short",
-                        "HEAD",
-                    ],
-                    text=True,
-                    env=isolated_env,
-                    stdin=subprocess.DEVNULL,
-                ).strip()
-                self.assertEqual(actual_branch, "topic/plain")
-
-            with self.subTest(case="absolute-include"):
-                abs_inc = base / "safe.cfg"
-                abs_inc.write_text(
-                    "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
-                )
-                abs_inc.chmod(0o600)
-                (real_git_dir / "config").write_bytes(base_cfg)
-                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
-                    handle.write(f"[include]\n\tpath = {abs_inc}\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="abs-inc",
-                    branch="topic/abs-inc",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(json.loads(result.stdout)["status"], "created")
-
-            with self.subTest(case="relative-fifo-include-blocked"):
-                rel_fifo = real_git_dir / "dotgit-rel-secret.fifo"
-                os.mkfifo(rel_fifo, 0o600)
-                (real_git_dir / "config").write_bytes(base_cfg)
-                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
-                    handle.write(f"[include]\n\tpath = {rel_fifo.name}\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="rel-fifo",
-                    branch="topic/rel-fifo",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include target must not be a symlink",
-                )
-                self.assertNotIn("dotgit-rel-secret", result.stdout + result.stderr)
-
-            with self.subTest(case="absolute-fifo-include-blocked"):
-                abs_fifo = base / "dotgit-abs-secret.fifo"
-                os.mkfifo(abs_fifo, 0o600)
-                (real_git_dir / "config").write_bytes(base_cfg)
-                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
-                    handle.write(f"[include]\n\tpath = {abs_fifo}\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="abs-fifo",
-                    branch="topic/abs-fifo",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include target must be a regular file",
-                )
-                self.assertNotIn("dotgit-abs-secret", result.stdout + result.stderr)
-
-    def test_creates_worktree_when_git_config_is_symlink_to_regular_file(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            base = Path(scratch).resolve()
-            base.chmod(0o700)
-            empty_home = base / "home"
-            empty_home.mkdir(mode=0o700)
-            isolated_env = {
-                **os.environ,
-                "HOME": str(empty_home),
-                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
-
-            clone = base / "project"
-            self._init_committed_clone(clone, env=isolated_env)
-            ext_dir = base / "external-config"
-            ext_dir.mkdir(mode=0o700)
-            real_config = ext_dir / "repo.gitconfig"
-            (clone / ".git/config").rename(real_config)
-            real_config.chmod(0o600)
-            (clone / ".git/config").symlink_to(real_config)
-            base_cfg = real_config.read_bytes()
-
-            with self.subTest(case="plain"):
-                result = self._run_validator_for(
-                    clone,
-                    name="plain",
-                    branch="topic/plain",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "created")
-                actual_branch = subprocess.check_output(
-                    [
-                        "/usr/bin/git",
-                        "-C",
-                        payload["worktree_path"],
-                        "symbolic-ref",
-                        "--short",
-                        "HEAD",
-                    ],
-                    text=True,
-                    env=isolated_env,
-                    stdin=subprocess.DEVNULL,
-                ).strip()
-                self.assertEqual(actual_branch, "topic/plain")
-
-            with self.subTest(case="relative-include"):
-                rel_inc = clone / ".git/extra.cfg"
-                rel_inc.write_text(
-                    "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
-                )
-                rel_inc.chmod(0o600)
-                real_config.write_bytes(base_cfg)
-                with real_config.open("a", encoding="utf-8") as handle:
-                    handle.write("[include]\n\tpath = extra.cfg\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="rel-inc",
-                    branch="topic/rel-inc",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(json.loads(result.stdout)["status"], "created")
-
-            with self.subTest(case="self-cycle-to-symlink-target-blocked"):
-                real_config.write_bytes(base_cfg)
-                with real_config.open("a", encoding="utf-8") as handle:
-                    handle.write(f"[include]\n\tpath = {real_config}\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="self-cycle",
-                    branch="topic/self-cycle",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include cycle detected",
-                )
-
-            with self.subTest(case="fifo-include-blocked"):
-                fifo_inc = clone / ".git/cfg-sym-secret.fifo"
-                os.mkfifo(fifo_inc, 0o600)
-                real_config.write_bytes(base_cfg)
-                with real_config.open("a", encoding="utf-8") as handle:
-                    handle.write(f"[include]\n\tpath = {fifo_inc.name}\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="fifo-inc",
-                    branch="topic/fifo-inc",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include target must be a regular file",
-                )
-                self.assertNotIn("cfg-sym-secret", result.stdout + result.stderr)
-
-            with self.subTest(case="symlink-to-fifo-config-blocked"):
-                cfg_fifo = ext_dir / "config-target.fifo"
-                os.mkfifo(cfg_fifo, 0o600)
-                (clone / ".git/config").unlink()
-                (clone / ".git/config").symlink_to(cfg_fifo)
-                result = self._run_validator_for(
-                    clone,
-                    name="cfg-fifo",
-                    branch="topic/cfg-fifo",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration file must be a regular file",
-                )
-
-            with self.subTest(case="broken-symlink-config-blocked"):
-                (clone / ".git/config").unlink()
-                (clone / ".git/config").symlink_to(ext_dir / "missing.gitconfig")
-                result = self._run_validator_for(
-                    clone,
-                    name="broken-cfg",
-                    branch="topic/broken-cfg",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration preflight failed",
-                )
-
-    def test_creates_worktree_when_gitdir_file_passes_through_symlinked_directory(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            base = Path(scratch).resolve()
-            base.chmod(0o700)
-            empty_home = base / "home"
-            empty_home.mkdir(mode=0o700)
-            isolated_env = {
-                **os.environ,
-                "HOME": str(empty_home),
-                "XDG_CONFIG_HOME": str(empty_home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
-
-            clone = base / "project"
-            self._init_committed_clone(clone, env=isolated_env)
-            real_parent = base / "real-parent"
-            real_parent.mkdir(mode=0o700)
-            real_git_dir = real_parent / "gitdir"
-            (clone / ".git").rename(real_git_dir)
-            real_git_dir.chmod(0o700)
-            (real_git_dir / "config").chmod(0o600)
-            link_parent = base / "link-parent"
-            link_parent.symlink_to(real_parent, target_is_directory=True)
-            base_cfg = (real_git_dir / "config").read_bytes()
-
-            with self.subTest(case="relative-gitdir-plain"):
-                (clone / ".git").write_text(
-                    "gitdir: ../link-parent/gitdir\n", encoding="utf-8"
-                )
-                result = self._run_validator_for(
-                    clone,
-                    name="rel-plain",
-                    branch="topic/rel-plain",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "created")
-                actual_branch = subprocess.check_output(
-                    [
-                        "/usr/bin/git",
-                        "-C",
-                        payload["worktree_path"],
-                        "symbolic-ref",
-                        "--short",
-                        "HEAD",
-                    ],
-                    text=True,
-                    env=isolated_env,
-                    stdin=subprocess.DEVNULL,
-                ).strip()
-                self.assertEqual(actual_branch, "topic/rel-plain")
-
-            with self.subTest(case="absolute-gitdir-with-relative-include"):
-                (clone / ".git").write_text(
-                    f"gitdir: {link_parent}/gitdir\n", encoding="utf-8"
-                )
-                rel_inc = real_git_dir / "extra.cfg"
-                rel_inc.write_text(
-                    "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
-                )
-                rel_inc.chmod(0o600)
-                (real_git_dir / "config").write_bytes(base_cfg)
-                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
-                    handle.write("[include]\n\tpath = extra.cfg\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="abs-rel-inc",
-                    branch="topic/abs-rel-inc",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(json.loads(result.stdout)["status"], "created")
-
-            with self.subTest(case="fifo-include-blocked"):
-                fifo_inc = real_git_dir / "gitdir-sym-secret.fifo"
-                os.mkfifo(fifo_inc, 0o600)
-                (real_git_dir / "config").write_bytes(base_cfg)
-                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
-                    handle.write(f"[include]\n\tpath = {fifo_inc.name}\n")
-                result = self._run_validator_for(
-                    clone,
-                    name="fifo-inc",
-                    branch="topic/fifo-inc",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include target must be a regular file",
-                )
-                self.assertNotIn("gitdir-sym-secret", result.stdout + result.stderr)
-
-            with self.subTest(case="include-through-symlink-dir-blocked"):
-                (real_git_dir / "config").write_bytes(base_cfg)
-                with (real_git_dir / "config").open("a", encoding="utf-8") as handle:
-                    handle.write(
-                        f"[include]\n\tpath = {link_parent}/gitdir/extra.cfg\n"
-                    )
-                result = self._run_validator_for(
-                    clone,
-                    name="inc-symlink-dir",
-                    branch="topic/inc-symlink-dir",
-                    env=isolated_env,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                payload = json.loads(result.stdout)
-                self.assertEqual(payload["status"], "blocked")
-                self.assertEqual(
-                    payload["reason"],
-                    "Git configuration include target must not be a symlink",
-                )
-
-    def test_plain_include_blocks_foreign_owned_target_or_parent(self) -> None:
-        module = load_validator_module()
-        self._init_committed_clone(self.clone)
-        secret = "foreign-owner-secret-inc"
-        target_dir = self.root / f"{secret}-dir"
-        target_dir.mkdir(mode=0o700)
-        target = target_dir / f"{secret}.cfg"
-        target.write_text("[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8")
-        target.chmod(0o600)
-        with (self.clone / ".git/config").open("a", encoding="utf-8") as handle:
-            handle.write(f"[include]\n\tpath = {target}\n")
-        receipt = module.validated_target(self.clone, "feature", "topic/feature")
-        real_fstat = os.fstat
-        real_lstat = Path.lstat
-
-        def foreign_target_fstat(fd: int):
-            st = real_fstat(fd)
-            if (st.st_dev, st.st_ino) == (target.stat().st_dev, target.stat().st_ino):
-                fields = list(st)
-                fields[4] = os.getuid() + 1
-                return os.stat_result(fields)
-            return st
-
-        with mock.patch.object(module.os, "fstat", side_effect=foreign_target_fstat):
-            with self.assertRaises(module.InvalidTarget) as raised:
-                module.create_worktree(receipt)
-        self.assertNotIn(secret, str(raised.exception))
-
-        def foreign_parent_lstat(path: Path, *args, **kwargs):
-            st = real_lstat(path, *args, **kwargs)
-            if path == target_dir:
-                fields = list(st)
-                fields[4] = os.getuid() + 1
-                return os.stat_result(fields)
-            return st
-
-        with mock.patch.object(Path, "lstat", foreign_parent_lstat):
-            with self.assertRaises(module.InvalidTarget) as raised:
-                module.create_worktree(receipt)
-        self.assertNotIn(secret, str(raised.exception))
-
-        with tempfile.TemporaryDirectory() as external_scratch:
-            ext_root = Path(external_scratch).resolve()
-            ext_root.chmod(0o700)
-            for parent_label, parent_mode, subpath_parts, expected_fragment in (
-                (
-                    "nonsticky-direct",
-                    0o755,
-                    ("..", "victim"),
-                    "must be owned by the current user",
-                ),
-                (
-                    "nonsticky-nested",
-                    0o755,
-                    ("sub", "..", "..", "victim"),
-                    "must be owned by the current user",
-                ),
-                (
-                    "sticky-direct",
-                    0o1777,
-                    ("..", "victim"),
-                    "must not be group- or world-writable",
-                ),
-            ):
-                with self.subTest(parent_label=parent_label):
-                    holder = ext_root / parent_label
-                    holder.mkdir(mode=0o700)
-                    foreign_dir = holder / f"{secret}-foreign"
-                    foreign_dir.mkdir(mode=0o755)
-                    foreign_sub = foreign_dir / "sub"
-                    foreign_sub.mkdir(mode=0o755)
-                    victim_dir = holder / "victim"
-                    victim_dir.mkdir(mode=0o700)
-                    ext_target = victim_dir / f"{secret}-ext.cfg"
-                    ext_target.write_text(
-                        "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
-                    )
-                    ext_target.chmod(0o600)
-                    holder.chmod(parent_mode)
-                    try:
-                        clone_case = self.root / f"project-{parent_label}"
-                        self._init_committed_clone(clone_case)
-                        include_path = "/".join(
-                            (str(foreign_dir), *subpath_parts, ext_target.name)
-                        )
-                        with (clone_case / ".git/config").open(
-                            "a", encoding="utf-8"
-                        ) as handle:
-                            handle.write(f"[include]\n\tpath = {include_path}\n")
-                        receipt_case = module.validated_target(
-                            clone_case, "feature", "topic/feature"
-                        )
-
-                        def foreign_dotdot_lstat(
-                            path: Path,
-                            *args,
-                            target_dirs=(foreign_dir, foreign_sub),
-                            **kwargs,
-                        ):
-                            st = real_lstat(path, *args, **kwargs)
-                            if path in target_dirs:
-                                fields = list(st)
-                                fields[4] = os.getuid() + 1
-                                return os.stat_result(fields)
-                            return st
-
-                        with mock.patch.object(Path, "lstat", foreign_dotdot_lstat):
-                            with self.assertRaises(module.InvalidTarget) as raised:
-                                module.create_worktree(receipt_case)
-                        self.assertIn(expected_fragment, str(raised.exception))
-                        self.assertNotIn(secret, str(raised.exception))
-                    finally:
-                        holder.chmod(0o700)
-
-    def test_conditional_include_blocks_directly_and_inside_included_file(self) -> None:
-        for condition in ("onbranch:topic/**", "gitdir:**/worktrees/**"):
-            for nested in (False, True):
-                with self.subTest(condition=condition, nested=nested):
-                    with tempfile.TemporaryDirectory() as scratch:
-                        base = Path(scratch).resolve()
-                        base.chmod(0o700)
+    def test_bare_main_clone_is_refused(self) -> None:
+        cases = (
+            "core-bare-in-config",
+            "core-bare-in-worktree-config",
+            "linked-worktree-of-bare-with-worktree-config",
+        )
+        for scenario in cases:
+            with self.subTest(scenario=scenario):
+                with tempfile.TemporaryDirectory() as scratch:
+                    base = Path(scratch).resolve()
+                    base.chmod(0o700)
+                    env = self._isolated_git_env(base / "home")
+                    if scenario == "core-bare-in-config":
                         clone = base / "project"
-                        self._init_committed_clone(
-                            clone, attributes="tracked.txt filter=probe\n"
+                        self._init_committed_clone(clone, env=env)
+                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write("[core]\n\tbare = true\n")
+                    elif scenario == "core-bare-in-worktree-config":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write("[extensions]\n\tworktreeConfig = true\n")
+                        (clone / ".git/config.worktree").write_text(
+                            "[core]\n\tbare = true\n", encoding="utf-8"
                         )
-                        marker = base / "smudge-ran"
-                        secret = "cond-include-secret-target"
-                        cond_file = clone / ".git" / f"{secret}.cfg"
-                        cond_file.write_text(
-                            f'[filter "probe"]\n\tsmudge = "touch \'{marker}\'; cat"\n',
-                            encoding="utf-8",
+                    else:
+                        bare, clone = self._init_linked_worktree_of_bare(base, env)
+                        with (bare / "config").open("a", encoding="utf-8") as handle:
+                            handle.write("[extensions]\n\tworktreeConfig = true\n")
+
+                    result = self._run_validator_for(clone, env=env, timeout=10)
+                    self.assertEqual(
+                        result.returncode, 2, result.stdout + result.stderr
+                    )
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(payload["status"], "blocked")
+                    self.assertEqual(
+                        payload["reason"], "main clone must not be a bare repository"
+                    )
+                    self.assertFalse(
+                        clone.with_name(f"{clone.name}.wt").exists()
+                    )
+
+    def test_foreign_owned_git_entry_or_gitfile_target_is_refused(self) -> None:
+        module = load_validator_module()
+        real_lstat = Path.lstat
+        cases = ("dot-git-dir", "dot-git-symlink", "dot-git-file", "gitfile-target-dir")
+        for scenario in cases:
+            with self.subTest(scenario=scenario):
+                with tempfile.TemporaryDirectory() as scratch:
+                    base = Path(scratch).resolve()
+                    base.chmod(0o700)
+                    env = self._isolated_git_env(base / "home")
+                    clone = base / "project"
+                    if scenario == "dot-git-dir":
+                        self._init_committed_clone(clone, env=env)
+                        foreign_path = clone / ".git"
+                    elif scenario == "dot-git-symlink":
+                        self._init_committed_clone(clone, env=env)
+                        real_git_dir = base / "real-git-dir"
+                        (clone / ".git").rename(real_git_dir)
+                        (clone / ".git").symlink_to(
+                            real_git_dir, target_is_directory=True
                         )
-                        cond_file.chmod(0o600)
-                        directive = f'[includeIf "{condition}"]\n\tpath = {cond_file.name}\n'
-                        if nested:
-                            plain = clone / ".git/plain.cfg"
-                            plain.write_text(directive, encoding="utf-8")
-                            plain.chmod(0o600)
-                            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                                handle.write("[include]\n\tpath = plain.cfg\n")
-                        else:
-                            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                                handle.write(directive)
-
-                        result = self._run_validator_for(clone)
-                        self.assertEqual(
-                            result.returncode, 2, result.stdout + result.stderr
+                        foreign_path = clone / ".git"
+                    elif scenario == "dot-git-file":
+                        sep_git_dir = base / "separate-git-dir"
+                        self._init_separate_gitdir_clone(
+                            clone, sep_git_dir, "../separate-git-dir", env
                         )
-                        payload = json.loads(result.stdout)
-                        self.assertEqual(payload["status"], "blocked")
-                        self.assertNotIn(secret, result.stdout + result.stderr)
-                        self.assertFalse(marker.exists())
+                        foreign_path = clone / ".git"
+                    else:
+                        sep_git_dir = base / "separate-git-dir"
+                        self._init_separate_gitdir_clone(
+                            clone, sep_git_dir, "../separate-git-dir", env
+                        )
+                        foreign_path = sep_git_dir.resolve()
 
-    def test_per_worktree_include_blocks_before_checkout(self) -> None:
-        self._init_committed_clone(
-            self.clone, attributes="tracked.txt filter=probe\n"
-        )
-        marker = self.root / "worktree-smudge-ran"
-        secret = "worktree-include-secret"
-        harmless = self.root / f"{secret}.cfg"
-        harmless.write_text("[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8")
-        harmless.chmod(0o600)
-        evil = self.clone / ".git" / f"{secret}.cfg"
-        evil.write_text(
-            f'[filter "probe"]\n\tsmudge = "touch \'{marker}\'; cat"\n',
-            encoding="utf-8",
-        )
-        evil.chmod(0o600)
-        with (self.clone / ".git/config").open("a", encoding="utf-8") as handle:
-            handle.write("[extensions]\n\tworktreeConfig = true\n")
-        wt_config = self.clone / ".git/config.worktree"
-        wt_config.write_text(
-            f"[include]\n\tpath = ../../{secret}.cfg\n", encoding="utf-8"
-        )
-        wt_config.chmod(0o600)
+                    receipt = module.validated_target(
+                        clone, "feature", "topic/feature"
+                    )
 
-        result = self._run_validator_for(self.clone)
-        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertEqual(payload["status"], "blocked")
-        self.assertNotIn(secret, result.stdout + result.stderr)
-        self.assertFalse(marker.exists())
+                    def foreign_lstat(
+                        path: Path, *args, target_path=foreign_path, **kwargs
+                    ):
+                        st = real_lstat(path, *args, **kwargs)
+                        if path == target_path:
+                            fields = list(st)
+                            fields[4] = os.getuid() + 1
+                            return os.stat_result(fields)
+                        return st
+
+                    def fail_if_called(*args, **kwargs):
+                        raise AssertionError(
+                            "Git must not run for a foreign-owned Git directory"
+                        )
+
+                    with mock.patch.object(Path, "lstat", foreign_lstat):
+                        with self.assertRaises(module.InvalidTarget) as raised:
+                            module.create_worktree(receipt, runner=fail_if_called)
+                    self.assertEqual(
+                        str(raised.exception),
+                        "main clone Git directory must be owned by the current user",
+                    )
+                    self.assertFalse((base / "project.wt").exists())
 
     def test_creation_handles_non_ascii_and_non_utf8_config_values(self) -> None:
         cases = (
-            ("utf8-under-c-locale", b"[user]\n\tname = Jos\xc3\xa9 Garc\xc3\xada\n", False, True),
-            ("latin1-in-local-config", b"[user]\n\tname = Jos\xe9 Garc\xeda\n", False, False),
-            ("latin1-in-included-file", b"[user]\n\tname = Jos\xe9 Garc\xeda\n", True, False),
+            ("utf8-under-c-locale", b"[user]\n\tname = Jos\xc3\xa9 Garc\xc3\xada\n", True),
+            ("latin1-in-local-config", b"[user]\n\tname = Jos\xe9 Garc\xeda\n", False),
         )
-        for label, payload_bytes, via_include, c_locale in cases:
+        for label, payload_bytes, c_locale in cases:
             with self.subTest(label=label):
                 with tempfile.TemporaryDirectory() as scratch:
                     base = Path(scratch).resolve()
                     base.chmod(0o700)
                     clone = base / "project"
                     self._init_committed_clone(clone)
-                    if via_include:
-                        inc = clone / ".git/names.cfg"
-                        inc.write_bytes(payload_bytes)
-                        inc.chmod(0o600)
-                        with (clone / ".git/config").open("ab") as handle:
-                            handle.write(b"[include]\n\tpath = names.cfg\n")
-                    else:
-                        with (clone / ".git/config").open("ab") as handle:
-                            handle.write(payload_bytes)
+                    with (clone / ".git/config").open("ab") as handle:
+                        handle.write(payload_bytes)
                     run_env = dict(os.environ)
                     if c_locale:
                         run_env.update({"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0"})
@@ -2288,77 +1955,61 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         self,
     ) -> None:
         honors_switch, _supported = self._host_git_hook_switch_support()
-        for via_include in (False, True):
-            with self.subTest(via_include=via_include):
-                with tempfile.TemporaryDirectory() as scratch:
-                    base = Path(scratch).resolve()
-                    base.chmod(0o700)
-                    clone = base / "project"
-                    self._init_committed_clone(clone)
-                    empty_home = base / "home"
-                    empty_home.mkdir(mode=0o700)
-                    isolated_git_env = {
-                        **os.environ,
-                        "HOME": str(empty_home),
-                        "XDG_CONFIG_HOME": str(empty_home / "xdg"),
-                        "GIT_CONFIG_GLOBAL": os.devnull,
-                        "GIT_CONFIG_NOSYSTEM": "1",
-                        "GIT_CONFIG_SYSTEM": os.devnull,
-                    }
-                    remote = base / "remote.git"
-                    subprocess.run(
-                        ["/usr/bin/git", "init", "-q", "--bare", str(remote)],
-                        check=True,
-                        capture_output=True,
-                        env=isolated_git_env,
-                    )
-                    subprocess.run(
-                        ["/usr/bin/git", "-C", str(clone), "remote", "add", "origin", str(remote)],
-                        check=True,
-                        capture_output=True,
-                        env=isolated_git_env,
-                    )
-                    marker = base / "pre-push-ran"
-                    hook_cfg = (
-                        '[hook "check"]\n'
-                        "\tevent = pre-push\n"
-                        f'\tcommand = "echo RAN >> {shlex.quote(str(marker))}; exit 1"\n'
-                    )
-                    if via_include:
-                        inc = clone / ".git/hooks.cfg"
-                        inc.write_text(hook_cfg, encoding="utf-8")
-                        inc.chmod(0o600)
-                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                            handle.write("[include]\n\tpath = hooks.cfg\n")
-                    else:
-                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                            handle.write(hook_cfg)
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            clone = base / "project"
+            empty_home = base / "home"
+            empty_home.mkdir(mode=0o700)
+            isolated_git_env = self._isolated_git_env(empty_home)
+            self._init_committed_clone(clone, env=isolated_git_env)
+            remote = base / "remote.git"
+            subprocess.run(
+                ["/usr/bin/git", "init", "-q", "--bare", str(remote)],
+                check=True,
+                capture_output=True,
+                env=isolated_git_env,
+            )
+            subprocess.run(
+                ["/usr/bin/git", "-C", str(clone), "remote", "add", "origin", str(remote)],
+                check=True,
+                capture_output=True,
+                env=isolated_git_env,
+            )
+            marker = base / "pre-push-ran"
+            hook_cfg = (
+                '[hook "check"]\n'
+                "\tevent = pre-push\n"
+                f'\tcommand = "echo RAN >> {shlex.quote(str(marker))}; exit 1"\n'
+            )
+            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write(hook_cfg)
 
-                    before_config = (clone / ".git/config").read_bytes()
-                    result = self._run_validator_for(clone, env=isolated_git_env)
-                    if honors_switch:
-                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                        self.assertEqual(json.loads(result.stdout)["status"], "created")
-                        self.assertFalse(marker.exists())
-                        self.assertEqual((clone / ".git/config").read_bytes(), before_config)
+            before_config = (clone / ".git/config").read_bytes()
+            result = self._run_validator_for(clone, env=isolated_git_env)
+            if honors_switch:
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["status"], "created")
+                self.assertFalse(marker.exists())
+                self.assertEqual((clone / ".git/config").read_bytes(), before_config)
 
-                        worktree = base / "project.wt/feature"
-                        push = subprocess.run(
-                            ["/usr/bin/git", "-C", str(worktree), "push", "origin", "topic/feature"],
-                            check=False,
-                            capture_output=True,
-                            text=True,
-                            env=isolated_git_env,
-                        )
-                        self.assertNotEqual(push.returncode, 0)
-                        self.assertTrue(marker.exists())
-                    else:
-                        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                        payload = json.loads(result.stdout)
-                        self.assertEqual(payload["status"], "blocked")
-                        self.assertIn("hook.*.command", payload["reason"])
-                        self.assertFalse(marker.exists())
-                        self.assertEqual((clone / ".git/config").read_bytes(), before_config)
+                worktree = base / "project.wt/feature"
+                push = subprocess.run(
+                    ["/usr/bin/git", "-C", str(worktree), "push", "origin", "topic/feature"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=isolated_git_env,
+                )
+                self.assertNotEqual(push.returncode, 0)
+                self.assertTrue(marker.exists())
+            else:
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertIn("hook.*.command", payload["reason"])
+                self.assertFalse(marker.exists())
+                self.assertEqual((clone / ".git/config").read_bytes(), before_config)
 
     def test_configured_hooks_do_not_run_during_creation(self) -> None:
         module = load_validator_module()
@@ -2373,19 +2024,21 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 )
             )
         for existing in (False, True):
-            for mode in ("direct", "included", "enabled-true", "pre-add-config"):
+            for mode in ("direct", "enabled-true", "pre-add-config"):
                 with self.subTest(existing=existing, mode=mode):
                     with tempfile.TemporaryDirectory() as scratch:
                         base = Path(scratch).resolve()
                         base.chmod(0o700)
+                        isolated_env = self._isolated_git_env(base / "home")
                         clone = base / "project"
-                        self._init_committed_clone(clone)
+                        self._init_committed_clone(clone, env=isolated_env)
                         branch = "topic/existing" if existing else "topic/new"
                         if existing:
                             subprocess.run(
                                 ["/usr/bin/git", "-C", str(clone), "branch", branch],
                                 check=True,
                                 capture_output=True,
+                                env=isolated_env,
                             )
                         marker = base / "hook-ran"
                         hook_text = "".join(
@@ -2407,20 +2060,11 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                         if mode == "direct":
                             with (clone / ".git/config").open("a", encoding="utf-8") as handle:
                                 handle.write(hook_text)
-                        elif mode == "included":
-                            inc = clone / ".git/hooks.cfg"
-                            inc.write_text(hook_text, encoding="utf-8")
-                            inc.chmod(0o600)
-                            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
-                                handle.write("[include]\n\tpath = hooks.cfg\n")
                         elif mode == "enabled-true":
-                            inc = clone / ".git/hooks.cfg"
-                            inc.write_text(hook_text + event_enable_text, encoding="utf-8")
-                            inc.chmod(0o600)
                             with (clone / ".git/config").open("a", encoding="utf-8") as handle:
                                 handle.write(
-                                    "[include]\n\tpath = hooks.cfg\n"
-                                    "[extensions]\n\tworktreeConfig = true\n"
+                                    hook_text
+                                    + "[extensions]\n\tworktreeConfig = true\n"
                                     + event_enable_text
                                 )
                             wt_cfg = clone / ".git/config.worktree"
@@ -2757,96 +2401,6 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                         if writable_dir is not None:
                             writable_dir.chmod(0o700)
 
-    def test_plain_include_creates_worktree_for_linked_gitfile_and_special_paths(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            base = Path(scratch).resolve()
-            base.chmod(0o700)
-
-            # 1. Path containing colon, internal space, and trailing space
-            special_clone = base / "repo:with space "
-            self._init_committed_clone(special_clone)
-            special_inc = special_clone / ".git/extra.cfg"
-            special_inc.write_text(
-                "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
-            )
-            special_inc.chmod(0o600)
-            with (special_clone / ".git/config").open("a", encoding="utf-8") as handle:
-                handle.write("[include]\n\tpath = extra.cfg\n")
-            result = self._run_validator_for(special_clone)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(json.loads(result.stdout)["status"], "created")
-
-            # 2. Linked worktree passed as --main-clone
-            linked_clone = base / "repo:with space .wt" / "feature"
-            linked_clone.chmod(0o700)
-            linked_result = self._run_validator_for(
-                linked_clone, name="nested", branch="topic/nested"
-            )
-            self.assertEqual(
-                linked_result.returncode, 0, linked_result.stdout + linked_result.stderr
-            )
-            self.assertEqual(json.loads(linked_result.stdout)["status"], "created")
-
-            # 3. Relative-gitdir checkout (gitfile pointing at sibling .git dir)
-            sep_git_dir = base / "separate-git-dir"
-            rel_clone = base / "rel-checkout"
-            rel_clone.mkdir(mode=0o700)
-            subprocess.run(
-                [
-                    "/usr/bin/git",
-                    "init",
-                    "-q",
-                    "-b",
-                    "main",
-                    f"--separate-git-dir={sep_git_dir}",
-                    str(rel_clone),
-                ],
-                check=True,
-                capture_output=True,
-            )
-            sep_git_dir.chmod(0o700)
-            (sep_git_dir / "config").chmod(0o600)
-            (rel_clone / ".git").write_text(
-                "gitdir: ../separate-git-dir\n", encoding="utf-8"
-            )
-            (rel_clone / "tracked.txt").write_text("tracked\n", encoding="utf-8")
-            subprocess.run(
-                ["/usr/bin/git", "-C", str(rel_clone), "add", "tracked.txt"],
-                check=True,
-                capture_output=True,
-            )
-            subprocess.run(
-                [
-                    "/usr/bin/git",
-                    "-C",
-                    str(rel_clone),
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.invalid",
-                    "commit",
-                    "-q",
-                    "-m",
-                    "init",
-                ],
-                check=True,
-                capture_output=True,
-            )
-            sep_inc = sep_git_dir / "extra.cfg"
-            sep_inc.write_text(
-                "[merge]\n\tconflictStyle = zdiff3\n", encoding="utf-8"
-            )
-            sep_inc.chmod(0o600)
-            with (sep_git_dir / "config").open("a", encoding="utf-8") as handle:
-                handle.write("[include]\n\tpath = extra.cfg\n")
-            rel_result = self._run_validator_for(rel_clone)
-            self.assertEqual(
-                rel_result.returncode, 0, rel_result.stdout + rel_result.stderr
-            )
-            self.assertEqual(json.loads(rel_result.stdout)["status"], "created")
-
     def test_configured_hook_with_older_event_set_allows_supported_and_blocks_unknown(
         self,
     ) -> None:
@@ -2988,7 +2542,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             ("unknown-event-key", '[hook "post-checkout"]\n\ttimeout = 10\n'),
             ("event-key-under-event-name", '[hook "post-checkout"]\n\tevent = pre-push\n'),
         )
-        for location in ("direct", "included", "worktree"):
+        for location in ("direct", "worktree"):
             for with_command in (True, False):
                 for label, collision_cfg in scenarios:
                     if not with_command and label not in (
@@ -3019,16 +2573,6 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                                     "a", encoding="utf-8"
                                 ) as handle:
                                     handle.write(attack_cfg + collision_cfg)
-                            elif location == "included":
-                                inc = clone / ".git/hooks.cfg"
-                                inc.write_text(
-                                    attack_cfg + collision_cfg, encoding="utf-8"
-                                )
-                                inc.chmod(0o600)
-                                with (clone / ".git/config").open(
-                                    "a", encoding="utf-8"
-                                ) as handle:
-                                    handle.write("[include]\n\tpath = hooks.cfg\n")
                             else:
                                 with (clone / ".git/config").open(
                                     "a", encoding="utf-8"
@@ -3056,9 +2600,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             self.assertFalse((base / "project.wt").exists())
 
     def test_ordinary_configured_hook_with_parallel_stays_allowed(self) -> None:
-        module = load_validator_module()
         honors_switch, _supported = self._host_git_hook_switch_support()
-        for location in ("direct", "included", "worktree"):
+        for location in ("direct", "worktree"):
             for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
                 with self.subTest(location=location, parallel=parallel_line.strip()):
                     with tempfile.TemporaryDirectory() as scratch:
@@ -3080,14 +2623,6 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                                 "a", encoding="utf-8"
                             ) as handle:
                                 handle.write(hook_cfg)
-                        elif location == "included":
-                            inc = clone / ".git/hooks.cfg"
-                            inc.write_text(hook_cfg, encoding="utf-8")
-                            inc.chmod(0o600)
-                            with (clone / ".git/config").open(
-                                "a", encoding="utf-8"
-                            ) as handle:
-                                handle.write("[include]\n\tpath = hooks.cfg\n")
                         else:
                             with (clone / ".git/config").open(
                                 "a", encoding="utf-8"
