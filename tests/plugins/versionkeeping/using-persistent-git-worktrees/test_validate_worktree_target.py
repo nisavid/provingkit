@@ -952,7 +952,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
     def _isolated_git_env(
         home: Path, base: dict[str, str] | None = None
     ) -> dict[str, str]:
-        env = dict(os.environ if base is None else base)
+        source = os.environ if base is None else base
+        env = {k: v for k, v in source.items() if not k.startswith("GIT_")}
         env.update(
             {
                 "HOME": str(home),
@@ -1405,6 +1406,9 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
         layouts = (
             "worktree-config-off-with-include",
             "worktree-config-true-then-false-with-include",
+            "worktree-config-false-with-malformed-worktree-config",
+            "worktree-config-00-with-malformed-worktree-config",
+            "worktree-config-00-with-include",
             "symlink-dot-git",
             "symlink-git-config",
             "gitdir-through-symlink-dir",
@@ -1435,6 +1439,39 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                                 "[extensions]\n"
                                 "\tworktreeConfig = true\n"
                                 "\tworktreeConfig = false\n"
+                            )
+                        fifo = clone / ".git/unused.fifo"
+                        os.mkfifo(fifo, 0o600)
+                        (clone / ".git/config.worktree").write_text(
+                            f"[include]\n\tpath = {fifo.name}\n", encoding="utf-8"
+                        )
+                    elif layout in (
+                        "worktree-config-false-with-malformed-worktree-config",
+                        "worktree-config-00-with-malformed-worktree-config",
+                    ):
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        setting = (
+                            "false"
+                            if layout
+                            == "worktree-config-false-with-malformed-worktree-config"
+                            else "00"
+                        )
+                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write(
+                                f"[extensions]\n\tworktreeConfig = {setting}\n"
+                            )
+                        (clone / ".git/config.worktree").write_text(
+                            "[broken\n", encoding="utf-8"
+                        )
+                    elif layout == "worktree-config-00-with-include":
+                        clone = base / "project"
+                        self._init_committed_clone(clone, env=env)
+                        with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write(
+                                "[extensions]\n"
+                                "\tworktreeConfig = true\n"
+                                "\tworktreeConfig = 00\n"
                             )
                         fifo = clone / ".git/unused.fifo"
                         os.mkfifo(fifo, 0o600)
@@ -1529,6 +1566,54 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                     ).strip()
                     self.assertEqual(actual_branch, "topic/feature")
 
+    def test_worktree_config_invalid_boolean_and_local_include_precedence(self) -> None:
+        cases = (
+            (
+                "invalid-bool-malformed-worktree",
+                "[extensions]\n\tworktreeConfig = maybe\n",
+                "[broken\n",
+                "Git configuration preflight failed",
+            ),
+            (
+                "00-then-true-malformed-worktree",
+                "[extensions]\n\tworktreeConfig = 00\n\tworktreeConfig = true\n",
+                "[broken\n",
+                "Git configuration preflight failed",
+            ),
+            (
+                "invalid-bool-with-local-include",
+                "[extensions]\n\tworktreeConfig = maybe\n[include]\n\tpath = extra.cfg\n",
+                None,
+                "unsafe Git configuration: include*.path",
+            ),
+            (
+                "00-with-local-include",
+                "[extensions]\n\tworktreeConfig = 00\n[include]\n\tpath = extra.cfg\n",
+                None,
+                "unsafe Git configuration: include*.path",
+            ),
+        )
+        for label, local_extra, worktree_text, expected_reason in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as scratch:
+                    base = Path(scratch).resolve()
+                    base.chmod(0o700)
+                    env = self._isolated_git_env(base / "home")
+                    clone = base / "project"
+                    self._init_committed_clone(clone, env=env)
+                    with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(local_extra)
+                    if worktree_text is not None:
+                        (clone / ".git/config.worktree").write_text(
+                            worktree_text, encoding="utf-8"
+                        )
+                    result = self._run_validator_for(clone, env=env, timeout=10)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(payload["status"], "blocked")
+                    self.assertEqual(payload["reason"], expected_reason)
+                    self.assertFalse((base / "project.wt").exists())
+
     def test_creates_worktree_when_caller_cwd_is_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             base = Path(scratch).resolve()
@@ -1542,6 +1627,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 "import os, sys; "
                 "os.chdir(sys.argv[1]); "
                 "os.rmdir(sys.argv[1]); "
+                "os.environ.pop('PYTHONPATH', None); "
                 "os.execv(sys.executable, [sys.executable, *sys.argv[2:]])"
             )
             result = subprocess.run(
@@ -2695,7 +2781,7 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
     def test_ordinary_configured_hook_with_parallel_stays_allowed(self) -> None:
         honors_switch, _supported = self._host_git_hook_switch_support()
         for location in ("direct", "worktree"):
-            for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
+            for parallel_line in ("\tparallel = true\n", "\tparallel =\n"):
                 with self.subTest(location=location, parallel=parallel_line.strip()):
                     with tempfile.TemporaryDirectory() as scratch:
                         base = Path(scratch).resolve()
@@ -2743,6 +2829,133 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                             self.assertEqual(payload["status"], "blocked")
                             self.assertIn("hook.*.command", payload["reason"])
                         self.assertFalse(marker.exists())
+
+    def test_creation_blocks_valueless_hook_settings_across_loaded_scopes(
+        self,
+    ) -> None:
+        module = load_validator_module()
+        scenarios = (
+            ("team-parallel", '[hook "team"]\n\tparallel\n'),
+            ("uppercase-section-and-key", '[HOOK "TEAM"]\n\tPARALLEL\n'),
+            ("blank-hook-name-parallel", '[hook ""]\n\tparallel\n'),
+            ("event-enabled", '[hook "post-checkout"]\n\tenabled\n'),
+            ("event-jobs", '[hook "post-checkout"]\n\tjobs\n'),
+            ("mixed-case-event-enabled", '[hook "Post-Checkout"]\n\tENABLED\n'),
+            ("unknown-key", '[hook "team"]\n\tunknownkey\n'),
+            ("valueless-event-without-command", '[hook "team"]\n\tevent\n'),
+            (
+                "valued-then-valueless",
+                '[hook "team"]\n\tparallel = true\n\tparallel\n',
+            ),
+        )
+        for location in ("direct", "worktree"):
+            for with_command in (True, False):
+                for label, valueless_cfg in scenarios:
+                    if with_command and label == "valueless-event-without-command":
+                        continue
+                    with self.subTest(
+                        location=location,
+                        with_command=with_command,
+                        label=label,
+                    ):
+                        with tempfile.TemporaryDirectory() as scratch:
+                            base = Path(scratch).resolve()
+                            base.chmod(0o700)
+                            clone = base / "project"
+                            self._init_committed_clone(clone)
+                            marker = base / "hook-ran"
+                            secret = "valueless-worktree-secret-41a9"
+                            hook_cmd = (
+                                '[hook "team"]\n'
+                                "\tevent = post-checkout\n"
+                                f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                                if with_command
+                                else ""
+                            )
+                            if location == "direct":
+                                with (clone / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write(hook_cmd + valueless_cfg)
+                            else:
+                                with (clone / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write(
+                                        hook_cmd
+                                        + "[extensions]\n\tworktreeConfig = true\n"
+                                    )
+                                wt_cfg = clone / ".git/config.worktree"
+                                wt_cfg.write_text(valueless_cfg, encoding="utf-8")
+                                wt_cfg.chmod(0o600)
+
+                            receipt = module.validated_target(
+                                clone, "feature", "topic/feature"
+                            )
+                            with mock.patch.object(
+                                module, "git_honors_hook_event_switch"
+                            ) as probe:
+                                with self.assertRaises(module.InvalidTarget) as raised:
+                                    module.create_worktree(receipt)
+                            self.assertIn(
+                                "hook.*.* without value", str(raised.exception)
+                            )
+                            self.assertNotIn(secret, str(raised.exception))
+                            probe.assert_not_called()
+                            self.assertFalse(marker.exists())
+                            self.assertFalse((base / "project.wt").exists())
+
+        # CLI check: leaves no .wt directory and prints no skipped-hooks notice.
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            env = self._isolated_git_env(base / "home")
+            clone = base / "project"
+            self._init_committed_clone(clone, env=env)
+            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write('[hook "post-checkout"]\n\tenabled\n')
+            result = self._run_validator_for(clone, env=env, timeout=10)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "blocked")
+            self.assertIn("hook.*.* without value", payload["reason"])
+            self.assertEqual(result.stderr, "")
+            self.assertFalse((base / "project.wt").exists())
+
+        # User-level configuration is not loaded by the worktree creator, so a
+        # valueless hook setting there does not block creation.
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            home = base / "user-home"
+            home.mkdir(mode=0o700)
+            (home / ".gitconfig").write_text(
+                '[hook "team"]\n\tparallel\n[hook "post-checkout"]\n\tenabled\n',
+                encoding="utf-8",
+            )
+            env = self._isolated_git_env(home)
+            env["GIT_CONFIG_GLOBAL"] = str(home / ".gitconfig")
+            clone = base / "project"
+            self._init_committed_clone(clone, env=self._isolated_git_env(base / "setup"))
+            result = self._run_validator_for(clone, env=env, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "created")
+
+        # Keys written with an empty value (`key =`) keep existing behavior.
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            env = self._isolated_git_env(base / "home")
+            clone = base / "project"
+            self._init_committed_clone(clone, env=env)
+            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write(
+                    '[hook "team"]\n\tparallel =\n\tenabled =\n\tjobs =\n'
+                    '[hook "post-checkout"]\n\tenabled =\n\tjobs =\n'
+                )
+            result = self._run_validator_for(clone, env=env, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "created")
 
     def test_mixed_case_event_named_hook_and_keys_are_refused(self) -> None:
         cases = (

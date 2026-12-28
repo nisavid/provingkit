@@ -38,7 +38,7 @@ from git_publication.execution import execute_repository  # noqa: E402
 
 def git(repo, *args, env=None):
     with tempfile.TemporaryDirectory() as home:
-        merged = os.environ.copy()
+        merged = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         merged.update(
             {
                 "HOME": home,
@@ -2248,14 +2248,14 @@ class RepositoryPlanningTests(unittest.TestCase):
         home, marker = self._user_hook_home("")
         with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
             handle.write(
-                '[hook "team"]\n\tparallel = true\n'
+                '[hook "team"]\n\tparallel = true\n\tenabled =\n\tjobs =\n'
                 '[hook "pre-push"]\n\tenabled = false\n\tjobs = 4\n'
             )
         with self._notice_environment(home, "host-compatible"):
             with adapter.GitRepository(self.repo) as repo:
                 repo.run(["status", "--porcelain"])
 
-        for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
+        for parallel_line in ("\tparallel = true\n", "\tparallel =\n"):
             with self.subTest(parallel=parallel_line.strip()):
                 (self.repo / ".git/config").write_bytes(base_config)
                 marker.unlink(missing_ok=True)
@@ -2303,6 +2303,171 @@ class RepositoryPlanningTests(unittest.TestCase):
                         "GIT_CONFIG_SYSTEM": os.devnull,
                     },
                 )
+
+    def test_valueless_hook_settings_are_refused_before_probing(self):
+        base_config = (self.repo / ".git/config").read_bytes()
+        worktree_config = self.repo / ".git/config.worktree"
+        home, marker = self._user_hook_home("")
+        global_include = home / "included.gitconfig"
+        secret = "valueless-pub-secret-3c81e7"
+        team_hook = (
+            '[hook "team"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = reference-transaction\n"
+        )
+        snippets = (
+            ("team-parallel", '[hook "team"]\n\tparallel\n'),
+            ("uppercase-section-and-key", '[HOOK "TEAM"]\n\tPARALLEL\n'),
+            ("blank-hook-name-parallel", '[hook ""]\n\tparallel\n'),
+            ("event-enabled", '[hook "pre-push"]\n\tenabled\n'),
+            ("event-jobs", '[hook "pre-push"]\n\tjobs\n'),
+            ("mixed-case-event-enabled", '[hook "Pre-Push"]\n\tENABLED\n'),
+            ("unknown-key", '[hook "team"]\n\tunknownkey\n'),
+            ("valueless-event-without-command", '[hook "team"]\n\tevent\n'),
+            ("valued-then-valueless", '[hook "team"]\n\tparallel = true\n\tparallel\n'),
+        )
+        for location in ("local", "worktree", "global", "global-included"):
+            for with_global_hook in (False, True):
+                for label, snippet in snippets:
+                    if with_global_hook and label == "valueless-event-without-command":
+                        continue
+                    with self.subTest(
+                        location=location,
+                        with_global_hook=with_global_hook,
+                        label=label,
+                    ):
+                        (self.repo / ".git/config").write_bytes(base_config)
+                        worktree_config.unlink(missing_ok=True)
+                        global_include.unlink(missing_ok=True)
+                        global_text = team_hook if with_global_hook else ""
+                        if location == "local":
+                            with (self.repo / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write(snippet)
+                        elif location == "worktree":
+                            with (self.repo / ".git/config").open(
+                                "a", encoding="utf-8"
+                            ) as handle:
+                                handle.write("[extensions]\n\tworktreeConfig = true\n")
+                            worktree_config.write_text(snippet, encoding="utf-8")
+                        elif location == "global":
+                            global_text += snippet
+                        else:
+                            global_include.write_text(snippet, encoding="utf-8")
+                            global_text += f"[include]\n\tpath = {global_include}\n"
+                        (home / ".gitconfig").write_text(global_text, encoding="utf-8")
+
+                        stderr = io.StringIO()
+                        with (
+                            self._notice_environment(home, "host-compatible"),
+                            redirect_stderr(stderr),
+                        ):
+                            with adapter.GitRepository(self.repo) as repo:
+                                with mock.patch.object(
+                                    repo, "_git_honors_hook_event_switch"
+                                ) as probe:
+                                    with self.assertRaises(adapter.PolicyGate) as raised:
+                                        repo.run(["status", "--porcelain"])
+                        self.assertEqual(
+                            raised.exception.code, "UNSAFE_GIT_CONFIGURATION"
+                        )
+                        self.assertEqual(
+                            raised.exception.evidence,
+                            {"config_classes": ["hook.*.* without value"]},
+                        )
+                        probe.assert_not_called()
+                        self.assertEqual(self._notices(stderr.getvalue()), [])
+                        self.assertNotIn(
+                            secret,
+                            stderr.getvalue()
+                            + str(raised.exception)
+                            + json.dumps(raised.exception.evidence),
+                        )
+
+        # System scope is checked whenever the profile loads it.
+        (self.repo / ".git/config").write_bytes(base_config)
+        worktree_config.unlink(missing_ok=True)
+        (home / ".gitconfig").write_text("", encoding="utf-8")
+        with self._notice_environment(home, "host-compatible"):
+            with adapter.GitRepository(self.repo) as repo:
+                real_run_raw = repo._run_raw
+                fake_inventory = [
+                    ("system", "file:/etc/gitconfig", "hook.team.parallel"),
+                    ("command", "command line:", "core.hookspath"),
+                ]
+
+                def run_with_system_valueless(args, **kwargs):
+                    if "--get-regexp" in args and r"^hook\..*\..+$" in args:
+                        return subprocess.CompletedProcess(
+                            args, 0, "system\0hook.team.parallel\0", ""
+                        )
+                    return real_run_raw(args, **kwargs)
+
+                with (
+                    mock.patch.object(
+                        repo, "_config_key_inventory", return_value=fake_inventory
+                    ),
+                    mock.patch.object(
+                        repo, "_run_raw", side_effect=run_with_system_valueless
+                    ),
+                    mock.patch.object(
+                        repo, "_git_honors_hook_event_switch"
+                    ) as probe,
+                ):
+                    with self.assertRaises(adapter.PolicyGate) as raised:
+                        repo._establish_inert_policy()
+                self.assertEqual(raised.exception.code, "UNSAFE_GIT_CONFIGURATION")
+                self.assertEqual(
+                    raised.exception.evidence,
+                    {"config_classes": ["hook.*.* without value"]},
+                )
+                probe.assert_not_called()
+
+        # Empty values (`key =`) keep existing behavior.
+        (self.repo / ".git/config").write_bytes(base_config)
+        with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write(
+                '[hook "team"]\n\tparallel =\n\tenabled =\n\tjobs =\n'
+                '[hook "pre-push"]\n\tenabled =\n\tjobs =\n'
+            )
+        with self._notice_environment(home, "host-compatible"):
+            with adapter.GitRepository(self.repo) as repo:
+                repo.run(["status", "--porcelain"])
+        self.assertFalse(marker.exists())
+
+    def test_hardened_refuses_valueless_hook_settings_in_repo_and_worktree(self):
+        base_config = (self.repo / ".git/config").read_bytes()
+        worktree_config = self.repo / ".git/config.worktree"
+        for location, snippet in (
+            ("local", '[hook "team"]\n\tparallel\n'),
+            ("worktree", '[hook "pre-push"]\n\tenabled\n'),
+        ):
+            with self.subTest(location=location):
+                (self.repo / ".git/config").write_bytes(base_config)
+                worktree_config.unlink(missing_ok=True)
+                if location == "local":
+                    with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(snippet)
+                else:
+                    with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write("[extensions]\n\tworktreeConfig = true\n")
+                    worktree_config.write_text(snippet, encoding="utf-8")
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    with adapter.GitRepository(self.repo, config_profile="hardened") as repo:
+                        with mock.patch.object(
+                            repo, "_git_honors_hook_event_switch"
+                        ) as probe:
+                            with self.assertRaises(adapter.PolicyGate) as raised:
+                                repo.run(["status", "--porcelain"])
+                self.assertEqual(raised.exception.code, "UNSAFE_GIT_CONFIGURATION")
+                self.assertEqual(
+                    raised.exception.evidence,
+                    {"config_classes": ["hook.*.* without value"]},
+                )
+                probe.assert_not_called()
+                self.assertEqual(self._notices(stderr.getvalue()), [])
 
     def test_user_level_configured_hook_with_valueless_event_or_command_is_refused(
         self,
@@ -2831,6 +2996,203 @@ class RepositoryPlanningTests(unittest.TestCase):
             )
             self.assertEqual(del_exec["status"], "verified", del_exec)
             self.assertFalse(marker.exists())
+
+    def test_valueless_hook_settings_block_publication_and_deletion_plan_and_execute(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._pushurl_hasconfig_fixture(Path(td).resolve())
+            repo = fx["repo"]
+            home = fx["home"]
+            push_remote = fx["push_remote"]
+            endpoint_token = fx["endpoint_token"]
+            secret = "valueless-plan-exec-secret-7d2a4e"
+            marker = Path(td) / "hook-ran"
+            base_config = (repo / ".git/config").read_bytes()
+            worktree_config = repo / ".git/config.worktree"
+            included = home / "push-only.gitconfig"
+
+            # Build clean reviewed plans before introducing any valueless hook
+            # setting so both plan and post-plan execute paths are verified.
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+            with self._notice_environment(home, "host-compatible"):
+                ready_pub = plan_repository(repo, fx["pub_request"])
+                self.assertEqual(ready_pub["status"], "ready", ready_pub)
+                pub_bytes, pub_digest = self._reviewed_json(ready_pub)
+                ready_del = plan_remote_ref_deletion(repo, fx["del_request"])
+                self.assertEqual(ready_del["status"], "ready", ready_del)
+                del_bytes, del_digest = self._reviewed_json(ready_del)
+
+            remote_topic_before = git(
+                push_remote, "rev-parse", "refs/heads/topic"
+            )
+            locations = (
+                ("local-parallel", "local", '[hook "team"]\n\tparallel\n'),
+                ("worktree-event-enabled", "worktree", '[hook "pre-push"]\n\tenabled\n'),
+                (
+                    "global-uppercase-jobs-with-command",
+                    "global",
+                    '[hook "team"]\n'
+                    "\tevent = pre-push\n"
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    '[HOOK "PRE-PUSH"]\n\tJOBS\n',
+                ),
+                (
+                    "global-hasconfig-event-jobs",
+                    "global-hasconfig",
+                    '[hook "endpoint-push"]\n'
+                    "\tevent = pre-push\n"
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    '[hook "pre-push"]\n\tjobs\n',
+                ),
+            )
+            operations = (
+                ("plan-publication", lambda: plan_repository(repo, fx["pub_request"]), None),
+                (
+                    "execute-publication",
+                    lambda: execute_repository(repo, pub_bytes, pub_digest),
+                    "push_attempted",
+                ),
+                (
+                    "plan-deletion",
+                    lambda: plan_remote_ref_deletion(repo, fx["del_request"]),
+                    None,
+                ),
+                (
+                    "execute-deletion",
+                    lambda: execute_remote_ref_deletion(repo, del_bytes, del_digest),
+                    "deletion_attempted",
+                ),
+            )
+            for loc_label, location, snippet in locations:
+                (repo / ".git/config").write_bytes(base_config)
+                worktree_config.unlink(missing_ok=True)
+                included.unlink(missing_ok=True)
+                (home / ".gitconfig").write_text("", encoding="utf-8")
+                if location == "local":
+                    with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write(snippet)
+                elif location == "worktree":
+                    with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                        handle.write("[extensions]\n\tworktreeConfig = true\n")
+                    worktree_config.write_text(snippet, encoding="utf-8")
+                elif location == "global":
+                    (home / ".gitconfig").write_text(snippet, encoding="utf-8")
+                else:
+                    included.write_text(snippet, encoding="utf-8")
+                    (home / ".gitconfig").write_text(
+                        f'[includeIf "hasconfig:remote.*.url:{push_remote}"]\n'
+                        f"\tpath = {included}\n",
+                        encoding="utf-8",
+                    )
+
+                for op_label, action, attempted_key in operations:
+                    with self.subTest(location=loc_label, operation=op_label):
+                        stderr = io.StringIO()
+                        with (
+                            self._notice_environment(home, "host-compatible"),
+                            mock.patch.object(
+                                adapter.GitRepository, "_git_honors_hook_event_switch"
+                            ) as probe,
+                            redirect_stderr(stderr),
+                        ):
+                            result = action()
+                        self.assertEqual(result["status"], "blocked", result)
+                        if attempted_key is not None:
+                            self.assertFalse(result[attempted_key])
+                        self.assertEqual(
+                            result["reasons"],
+                            [
+                                {
+                                    "code": "UNSAFE_GIT_CONFIGURATION",
+                                    "evidence": {
+                                        "config_classes": ["hook.*.* without value"]
+                                    },
+                                }
+                            ],
+                        )
+                        probe.assert_not_called()
+                        self.assertEqual(self._notices(stderr.getvalue()), [])
+                        combined = stderr.getvalue() + json.dumps(result)
+                        self.assertNotIn(str(push_remote), combined)
+                        self.assertNotIn(endpoint_token, combined)
+                        self.assertNotIn(secret, combined)
+            self.assertEqual(
+                git(push_remote, "rev-parse", "refs/heads/topic"),
+                remote_topic_before,
+            )
+            self.assertFalse(marker.exists())
+
+    def test_skipped_hooks_notice_refreshes_before_transport_but_not_on_every_check(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._pushurl_hasconfig_fixture(Path(td).resolve())
+            repo_path = fx["repo"]
+            home = fx["home"]
+            push_remote = fx["push_remote"]
+            source_sha = fx["source_sha"]
+            marker = Path(td) / "late-pre-push-ran"
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+
+            stderr = io.StringIO()
+            with (
+                self._notice_environment(home, "host-compatible"),
+                redirect_stderr(stderr),
+            ):
+                with adapter.GitRepository(
+                    repo_path, config_profile="host-compatible"
+                ) as repo:
+                    with mock.patch.object(
+                        repo,
+                        "_repository_skipped_hook_names",
+                        wraps=repo._repository_skipped_hook_names,
+                    ) as discover:
+                        object_format = adapter._object_format(repo)
+                        repo.run(["status", "--porcelain"])
+                        repo.run(["status", "--porcelain"])
+                        self.assertEqual(discover.call_count, 1)
+
+                        self.assertEqual(
+                            adapter._probe_ref(
+                                repo,
+                                str(push_remote),
+                                "refs/heads/topic",
+                                object_format,
+                            ),
+                            fx["base_sha"],
+                        )
+                        self.assertEqual(discover.call_count, 2)
+
+                        hook = repo_path / ".git/hooks/pre-push"
+                        hook.parent.mkdir(exist_ok=True)
+                        hook.write_text(
+                            f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n",
+                            encoding="utf-8",
+                        )
+                        hook.chmod(0o700)
+
+                        # Non-transport checks do not re-scan skipped hooks.
+                        repo.run(["status", "--porcelain"])
+                        self.assertEqual(discover.call_count, 2)
+
+                        pushed = adapter._run_endpoint(
+                            repo,
+                            str(push_remote),
+                            ["push", "--no-follow-tags"],
+                            [f"{source_sha}:refs/heads/topic"],
+                        )
+                        self.assertEqual(pushed.returncode, 0)
+                        self.assertEqual(discover.call_count, 3)
+
+            self.assertFalse(marker.exists())
+            self.assertEqual(
+                self._notices(stderr.getvalue()),
+                [
+                    "notice: Git hooks switched off in this repository for "
+                    "this run and not run in it: pre-push (hook file)"
+                ],
+            )
 
 
 if __name__ == "__main__":

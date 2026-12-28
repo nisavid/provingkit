@@ -12,12 +12,14 @@
   transport checks, probes, and notices in the push-endpoint configuration
   context, check repository config files for includes before Git opens the
   clone and pin worktree-creation Git commands on the clone to the checked Git
-  directory, refuse a bare main clone, refuse hooks with valueless `event` or
-  `command` declarations, and refuse any key other than `enabled` or `jobs`
-  under a switched-off hook event's name (matched case-insensitively, including
-  `hook.<event>.parallel`, valueless keys, worktree config, and included
-  user-level or system-level files) before probing while keeping other hook
-  names with `.parallel` allowed.
+  directory, refuse a bare main clone, refuse any valueless `hook.<name>.<key>`
+  declaration across every loaded scope (whatever the key or letter case,
+  including `enabled` and `jobs` under an event's name, with or without a
+  command), and refuse any key other than `enabled` or `jobs` under a
+  switched-off hook event's name (matched case-insensitively, including
+  `hook.<event>.parallel`, worktree config, and included user-level or
+  system-level files) before probing while keeping other hook names with a
+  valued `.parallel` allowed.
 - Document that `using-persistent-git-worktrees` can create a worktree in a
   repository that guarded publication (`checkpointing-and-publishing-git-work`)
   will still refuse: worktree creation runs only local worktree commands and

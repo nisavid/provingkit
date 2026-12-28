@@ -92,6 +92,14 @@ GIT_ENV_ALLOWLIST = {
 }
 
 
+def _is_hook_setting_key(key: str) -> bool:
+    normalized = key.lower()
+    if not normalized.startswith("hook."):
+        return False
+    _name, separator, variable = normalized[len("hook.") :].rpartition(".")
+    return bool(separator and variable)
+
+
 def _unsafe_hook_event_config_class(key: str) -> str | None:
     normalized = key.lower()
     if not normalized.startswith("hook."):
@@ -996,11 +1004,36 @@ def establish_inert_git_policy(
             local_config_path,
             runtime=runtime,
         )
-        for key, value in local_entries:
+        has_worktree_config = False
+        for key, _value in local_entries:
             if unsafe_git_config_class(key) == "include*.path":
                 raise InvalidTarget("unsafe Git configuration: include*.path")
             if key.lower() == "extensions.worktreeconfig":
-                worktree_config_enabled = not _config_value_is_false(value)
+                has_worktree_config = True
+        if has_worktree_config:
+            try:
+                worktree_config_result = invoke_git(
+                    runner,
+                    hooks_path,
+                    hooks_path,
+                    "config",
+                    "--file",
+                    str(local_config_path),
+                    "--no-includes",
+                    "--type=bool",
+                    "--get",
+                    "extensions.worktreeConfig",
+                    runtime=runtime,
+                    ceiling_directories=hooks_path.parent,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise InvalidTarget("Git configuration preflight timed out") from error
+            require(
+                worktree_config_result.returncode == 0
+                and worktree_config_result.stdout.strip() in {"true", "false"},
+                "Git configuration preflight failed",
+            )
+            worktree_config_enabled = worktree_config_result.stdout.strip() == "true"
 
     if worktree_config_enabled:
         worktree_config_path = git_dir / "config.worktree"
@@ -1052,12 +1085,14 @@ def establish_inert_git_policy(
         runtime=runtime,
     )
     unsafe_classes: set[str] = set()
-    for scope, key, _value in inventory:
+    for scope, key, value in inventory:
         if scope == "command":
             continue
         config_class = unsafe_git_config_class(key)
         if config_class is not None:
             unsafe_classes.add(config_class)
+        if value is None and _is_hook_setting_key(key):
+            unsafe_classes.add("hook.*.* without value")
 
     if unsafe_classes == {"hook.*.command"}:
         hook_names, hook_events, all_admissible = _extract_configured_hook_events(

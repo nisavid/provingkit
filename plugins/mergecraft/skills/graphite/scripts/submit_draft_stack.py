@@ -640,6 +640,14 @@ def _run_raw(
     return result
 
 
+def _is_hook_setting_key(key: str) -> bool:
+    normalized = key.lower()
+    if not normalized.startswith("hook."):
+        return False
+    _name, separator, variable = normalized[len("hook.") :].rpartition(".")
+    return bool(separator and variable)
+
+
 def _unsafe_hook_event_config_class(key: str) -> str | None:
     normalized = key.lower()
     if not normalized.startswith("hook."):
@@ -1011,17 +1019,25 @@ def _require_hooks_kept_off(
     # only the per-event switch keeps it out. The checks before this one refuse
     # one in the repository's own configuration, so what is left is a hook the
     # default profile loads from user-level or system-level configuration.
+    expected_hook_keys = {
+        key
+        for scope, _origin, key in inventory
+        if scope != "command" and _is_hook_setting_key(key)
+    }
     names = {
         key[len("hook.") : -len(".command")]
-        for scope, _origin, key in inventory
-        if scope != "command"
-        and key.lower().startswith("hook.")
-        and key.lower().endswith(".command")
-        and len(key) >= len("hook.") + len(".command")
+        for key in expected_hook_keys
+        if key.lower().endswith(".command")
     }
+    declared: dict[str, list[str]] = {}
+    invalid_hooks: set[str] = set()
+    has_valueless_setting = False
+    if expected_hook_keys:
+        declared, invalid_hooks, has_valueless_setting = (
+            _configured_hook_settings(root, expected_hook_keys)
+        )
     events: set[str] = set()
     if names:
-        declared, invalid_hooks = _configured_hook_events(root)
         for name in names:
             hook_events = declared.get(name, [])
             # A hook this tool has no switch for cannot be kept switched off:
@@ -1054,6 +1070,13 @@ def _require_hooks_kept_off(
         raise GraphiteTransportError(
             "unsafe Git configuration: " + ",".join(sorted(colliding_classes))
         )
+    # Any three-part `hook.<name>.<key>` declaration with no value is refused
+    # across every loaded scope before probing, regardless of key, letter case,
+    # or Git version.
+    if has_valueless_setting:
+        raise GraphiteTransportError(
+            "unsafe Git configuration: hook.*.* without value"
+        )
     if not names:
         return
     probe_names = ("probe", "") if "" in names else ("probe",)
@@ -1073,7 +1096,9 @@ def _require_hooks_kept_off(
     _HOOK_SWITCH_VERIFIED.update(pending)
 
 
-def _configured_hook_events(root: Path) -> tuple[dict[str, list[str]], set[str]]:
+def _configured_hook_settings(
+    root: Path, expected_hook_keys: set[str]
+) -> tuple[dict[str, list[str]], set[str], bool]:
     listed = _run_raw(
         [
             "git",
@@ -1082,7 +1107,7 @@ def _configured_hook_events(root: Path) -> tuple[dict[str, list[str]], set[str]]
             "--show-scope",
             "--includes",
             "--get-regexp",
-            r"^hook\..*\.(event|command)$",
+            r"^hook\..*\..+$",
         ],
         cwd=root,
         allowed=(1,),
@@ -1095,32 +1120,38 @@ def _configured_hook_events(root: Path) -> tuple[dict[str, list[str]], set[str]]
         raise GraphiteTransportError("Git hook configuration inventory is malformed")
     events: dict[str, list[str]] = {}
     invalid_hooks: set[str] = set()
+    seen_keys: set[str] = set()
+    has_valueless_setting = False
     for index in range(0, len(fields), 2):
         if fields[index] == "command":
             continue
         raw_entry = fields[index + 1]
         newline = raw_entry.find("\n")
         key = raw_entry if newline < 0 else raw_entry[:newline]
+        if not _is_hook_setting_key(key):
+            continue
+        seen_keys.add(key)
         lowered = key.lower()
-        if lowered.endswith(".command"):
+        if newline < 0:
             # Inspect only whether a value separator was present; never store
             # or print a hook's command.
-            if newline < 0:
+            has_valueless_setting = True
+            if lowered.endswith(".command"):
                 invalid_hooks.add(key[len("hook.") : -len(".command")])
+            elif lowered.endswith(".event"):
+                invalid_hooks.add(key[len("hook.") : -len(".event")])
             continue
-        name = key[len("hook.") : -len(".event")]
-        if newline < 0:
-            # A valueless event key makes the hook invalid regardless of any
-            # other valid event lines.
-            invalid_hooks.add(name)
-        else:
+        if lowered.endswith(".event"):
+            name = key[len("hook.") : -len(".event")]
             value = raw_entry[newline + 1 :]
             if value == "":
                 # Git reads an empty value as a reset of the events so far.
                 events[name] = []
             else:
                 events.setdefault(name, []).append(value)
-    return events, invalid_hooks
+    if not expected_hook_keys.issubset(seen_keys):
+        raise GraphiteTransportError("Git hook configuration inventory is malformed")
+    return events, invalid_hooks, has_valueless_setting
 
 
 def _git_honors_hook_event_switch(pending: set[tuple[str, str]]) -> bool:

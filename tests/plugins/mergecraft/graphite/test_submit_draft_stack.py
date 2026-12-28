@@ -649,28 +649,19 @@ class GraphiteTransportTests(unittest.TestCase):
         # The default profile keeps the host's Git configuration but, like the
         # hardened profile, runs no Git hook: neither a configured hook nor a
         # hook file such as `.git/hooks/pre-push`.
-        plain_environment = os.environ.copy()
-        plain_environment.update(
-            {
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
-        )
-
-        def plain_git(*arguments: str) -> None:
-            subprocess.run(
-                ["/usr/bin/git", *arguments],
-                check=True,
-                capture_output=True,
-                env=plain_environment,
-            )
-
         with tempfile.TemporaryDirectory() as scratch:
             empty_home = Path(scratch) / "home"
             empty_home.mkdir(mode=0o700)
-            plain_environment["HOME"] = str(empty_home)
-            plain_environment["XDG_CONFIG_HOME"] = str(empty_home / "xdg")
+            plain_environment = self._isolated_git_env(empty_home)
+
+            def plain_git(*arguments: str) -> None:
+                subprocess.run(
+                    ["/usr/bin/git", *arguments],
+                    check=True,
+                    capture_output=True,
+                    env=plain_environment,
+                )
+
             repo = Path(scratch) / "repo"
             repo.mkdir(mode=0o700)
             remote = Path(scratch) / "remote.git"
@@ -716,16 +707,7 @@ class GraphiteTransportTests(unittest.TestCase):
         base = Path(scratch).resolve()
         setup_home = base / "setup-home"
         setup_home.mkdir(mode=0o700, exist_ok=True)
-        plain_environment = os.environ.copy()
-        plain_environment.update(
-            {
-                "HOME": str(setup_home),
-                "XDG_CONFIG_HOME": str(setup_home / "xdg"),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_SYSTEM": os.devnull,
-            }
-        )
+        plain_environment = self._isolated_git_env(setup_home)
         repo = base / "repo"
         repo.mkdir(mode=0o700)
         subprocess.run(
@@ -775,7 +757,7 @@ class GraphiteTransportTests(unittest.TestCase):
     @staticmethod
     def _isolated_git_env(home: Path) -> dict[str, str]:
         return {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "HOME": str(home),
             "XDG_CONFIG_HOME": str(home / "xdg"),
             "GIT_CONFIG_GLOBAL": os.devnull,
@@ -1485,13 +1467,13 @@ class GraphiteTransportTests(unittest.TestCase):
             base_config = (repo / ".git/config").read_bytes()
             with (repo / ".git/config").open("a", encoding="utf-8") as handle:
                 handle.write(
-                    '[hook "team"]\n\tparallel\n'
+                    '[hook "team"]\n\tparallel = true\n\tenabled =\n\tjobs =\n'
                     '[hook "pre-push"]\n\tenabled = false\n\tjobs = 4\n'
                 )
             with self._user_environment(home, "host-compatible"):
                 GRAPHITE._run(["git", "status", "--porcelain"], cwd=repo)
 
-            for parallel_line in ("\tparallel = true\n", "\tparallel\n"):
+            for parallel_line in ("\tparallel = true\n", "\tparallel =\n"):
                 with self.subTest(parallel=parallel_line.strip()):
                     (repo / ".git/config").write_bytes(base_config)
                     marker.unlink(missing_ok=True)
@@ -1548,6 +1530,194 @@ class GraphiteTransportTests(unittest.TestCase):
                         capture_output=True,
                         env=self._isolated_git_env(home),
                     )
+
+    def test_valueless_hook_settings_are_refused_before_probing_and_before_gt(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, marker = self._hook_switch_fixture(scratch, "")
+            base_config = (repo / ".git/config").read_bytes()
+            worktree_config = repo / ".git/config.worktree"
+            global_include = home / "included.gitconfig"
+            secret = "valueless-graphite-secret-9b3e51"
+            team_hook = (
+                '[hook "team"]\n'
+                f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                "\tevent = reference-transaction\n"
+            )
+            snippets = (
+                ("team-parallel", '[hook "team"]\n\tparallel\n'),
+                ("uppercase-section-and-key", '[HOOK "TEAM"]\n\tPARALLEL\n'),
+                ("blank-hook-name-parallel", '[hook ""]\n\tparallel\n'),
+                ("event-enabled", '[hook "pre-push"]\n\tenabled\n'),
+                ("event-jobs", '[hook "pre-push"]\n\tjobs\n'),
+                ("mixed-case-event-enabled", '[hook "Pre-Push"]\n\tENABLED\n'),
+                ("unknown-key", '[hook "team"]\n\tunknownkey\n'),
+                ("valueless-event-without-command", '[hook "team"]\n\tevent\n'),
+                (
+                    "valued-then-valueless",
+                    '[hook "team"]\n\tparallel = true\n\tparallel\n',
+                ),
+            )
+            real_run = GRAPHITE.subprocess.run
+            gt_marker = Path(scratch) / "gt-started"
+
+            def spy_run(arguments, **options):
+                if arguments and Path(arguments[0]).name == "gt":
+                    gt_marker.write_text("started", encoding="utf-8")
+                    return subprocess.CompletedProcess(arguments, 0, "", "")
+                return real_run(arguments, **options)
+
+            for location in ("local", "worktree", "global", "global-included"):
+                for with_global_hook in (False, True):
+                    for label, snippet in snippets:
+                        if (
+                            with_global_hook
+                            and label == "valueless-event-without-command"
+                        ):
+                            continue
+                        with self.subTest(
+                            location=location,
+                            with_global_hook=with_global_hook,
+                            label=label,
+                        ):
+                            (repo / ".git/config").write_bytes(base_config)
+                            worktree_config.unlink(missing_ok=True)
+                            global_include.unlink(missing_ok=True)
+                            global_text = team_hook if with_global_hook else ""
+                            if location == "local":
+                                with (repo / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write(snippet)
+                            elif location == "worktree":
+                                with (repo / ".git/config").open(
+                                    "a", encoding="utf-8"
+                                ) as handle:
+                                    handle.write(
+                                        "[extensions]\n\tworktreeConfig = true\n"
+                                    )
+                                worktree_config.write_text(snippet, encoding="utf-8")
+                            elif location == "global":
+                                global_text += snippet
+                            else:
+                                global_include.write_text(snippet, encoding="utf-8")
+                                global_text += f"[include]\n\tpath = {global_include}\n"
+                            (home / ".gitconfig").write_text(
+                                global_text, encoding="utf-8"
+                            )
+
+                            with (
+                                self._user_environment(home, "host-compatible"),
+                                mock.patch.object(
+                                    GRAPHITE, "_git_honors_hook_event_switch"
+                                ) as probe,
+                                mock.patch.object(
+                                    GRAPHITE.subprocess, "run", side_effect=spy_run
+                                ),
+                            ):
+                                with self.assertRaisesRegex(
+                                    GRAPHITE.GraphiteTransportError,
+                                    r"unsafe Git configuration: hook\.\*\.\* without value",
+                                ) as raised:
+                                    GRAPHITE._run(
+                                        [
+                                            "gt",
+                                            "submit",
+                                            "--no-stack",
+                                            "--draft",
+                                            "--no-edit",
+                                            "--no-ai",
+                                            "--no-interactive",
+                                        ],
+                                        cwd=repo,
+                                    )
+                                self.assertNotIn(secret, str(raised.exception))
+                                self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                            probe.assert_not_called()
+
+            # System scope is checked whenever the profile loads it.
+            (repo / ".git/config").write_bytes(base_config)
+            worktree_config.unlink(missing_ok=True)
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+            fake_inventory = [
+                ("system", "file:/etc/gitconfig", "hook.team.parallel"),
+                ("command", "command line:", "core.hookspath"),
+            ]
+
+            real_run_raw = GRAPHITE._run_raw
+
+            def run_with_system_valueless(args, **kwargs):
+                if "--get-regexp" in args and r"^hook\..*\..+$" in args:
+                    return subprocess.CompletedProcess(
+                        args, 0, "system\0hook.team.parallel\0", ""
+                    )
+                return real_run_raw(args, **kwargs)
+
+            with (
+                self._user_environment(home, "host-compatible"),
+                mock.patch.object(
+                    GRAPHITE, "_config_key_inventory", return_value=fake_inventory
+                ),
+                mock.patch.object(
+                    GRAPHITE, "_run_raw", side_effect=run_with_system_valueless
+                ),
+                mock.patch.object(GRAPHITE, "_git_honors_hook_event_switch") as probe,
+            ):
+                with self.assertRaisesRegex(
+                    GRAPHITE.GraphiteTransportError,
+                    r"unsafe Git configuration: hook\.\*\.\* without value",
+                ):
+                    GRAPHITE._establish_inert_git_policy(repo)
+            probe.assert_not_called()
+
+            # Empty values (`key =`) keep existing behavior.
+            (repo / ".git/config").write_bytes(base_config)
+            with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write(
+                    '[hook "team"]\n\tparallel =\n\tenabled =\n\tjobs =\n'
+                    '[hook "pre-push"]\n\tenabled =\n\tjobs =\n'
+                )
+            with self._user_environment(home, "host-compatible"):
+                GRAPHITE._run(["git", "status", "--porcelain"], cwd=repo)
+
+            self.assertFalse(gt_marker.exists())
+            self.assertFalse(marker.exists())
+
+    def test_hardened_refuses_valueless_hook_settings_in_repo_and_worktree(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, home, _marker = self._hook_switch_fixture(scratch, "")
+            base_config = (repo / ".git/config").read_bytes()
+            worktree_config = repo / ".git/config.worktree"
+            for location, snippet in (
+                ("local", '[hook "team"]\n\tparallel\n'),
+                ("worktree", '[hook "pre-push"]\n\tenabled\n'),
+            ):
+                with self.subTest(location=location):
+                    (repo / ".git/config").write_bytes(base_config)
+                    worktree_config.unlink(missing_ok=True)
+                    if location == "local":
+                        with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write(snippet)
+                    else:
+                        with (repo / ".git/config").open("a", encoding="utf-8") as handle:
+                            handle.write("[extensions]\n\tworktreeConfig = true\n")
+                        worktree_config.write_text(snippet, encoding="utf-8")
+                    with (
+                        self._user_environment(home, "hardened"),
+                        mock.patch.object(
+                            GRAPHITE, "_git_honors_hook_event_switch"
+                        ) as probe,
+                    ):
+                        with self.assertRaisesRegex(
+                            GRAPHITE.GraphiteTransportError,
+                            r"unsafe Git configuration: hook\.\*\.\* without value",
+                        ):
+                            GRAPHITE._run(["git", "status", "--porcelain"], cwd=repo)
+                        self.assertIsNone(GRAPHITE.skipped_hooks_notice(repo))
+                    probe.assert_not_called()
 
     def test_notice_does_not_speak_for_the_repository_that_receives_the_push(
         self,

@@ -78,10 +78,12 @@ restack or unchanged resubmission does not reacquire relations or settings.
    hook defined in Git configuration, so a repository that depends on a
    `pre-push` hook, such as a hook manager, does not get it from this tool. In
    a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
-   large files, and this tool does not run it. Publish such a repository with
-   an ordinary `git push` instead of this tool; if this tool has already pushed
-   the branch, use `git lfs push --all <remote> <branch>`. An ordinary push runs
-   the repository's hooks.
+   large files, and this tool does not run it. Upload the LFS objects first
+   with `git lfs push --all <remote> <branch>` for each stack branch before
+   running `submit_draft_stack.py` (or afterward if this tool has already
+   pushed the branch and the remote accepted it). Other hook-dependent checks
+   must be run separately by the operator; an ordinary `git push` runs local
+   hooks but does not submit Graphite PRs or produce the repair handoff.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
@@ -95,8 +97,11 @@ restack or unchanged resubmission does not reacquire relations or settings.
    files it includes, sets any key other than `enabled` or `jobs` under a
    switched-off event's name (matched case-insensitively, such as
    `hook.<event>.parallel`, including valueless declarations), because Git can
-   treat that name as a hook friendly-name and ignore the per-event switch;
-   other hook names with `.parallel` stay allowed.
+   treat that name as a hook friendly-name and ignore the per-event switch, or
+   declares any three-part `hook.<name>.<key>` with no value (whatever the key
+   or letter case, including `enabled` and `jobs` under an event's name, with
+   or without a command); other hook names with `.parallel` stay allowed only
+   when the key has a value.
    These settings reach the commands the tool starts in this repository. They
    do not reach the repository that receives a push, which runs its own Git
    process: a hosting service runs its server-side hooks as it does for any

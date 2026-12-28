@@ -5,13 +5,14 @@
 - Tighten Git configuration and hook handling in `graphite`: point every Git and
   Graphite command at an empty hooks directory, switch hooks off per event with
   scratch-probe verification, report skipped hooks on standard error only after
-  the first passing configuration check, refuse hooks with valueless `event` or
-  `command` declarations, refuse any key other than `enabled` or `jobs` under a
+  the first passing configuration check, refuse any valueless
+  `hook.<name>.<key>` declaration across every loaded scope (whatever the key
+  or letter case, including `enabled` and `jobs` under an event's name, with or
+  without a command), refuse any key other than `enabled` or `jobs` under a
   switched-off hook event's name (matched case-insensitively, including
-  `hook.<event>.parallel`, valueless keys, worktree config, and included
-  global/system files) before probing while keeping other hook names with
-  `.parallel` allowed, and handle valueless keys when digesting effective
-  configuration.
+  `hook.<event>.parallel`, worktree config, and included global/system files)
+  before probing while keeping other hook names with a valued `.parallel`
+  allowed, and handle valueless keys when digesting effective configuration.
 
 ## 0.1.0-alpha.8
 

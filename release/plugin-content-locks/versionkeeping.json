@@ -35,7 +35,7 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/references/publication-execution.md": {
-      "sha256": "2232e705f5830080d8f56bfeea21d789407a6a3763ee5763f1982d88b11386d7",
+      "sha256": "8b8f837d275535a0479fc44565e34ef00b0ece967dae151c6d72af3109544cde",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/references/terminal-cleanup.md": {
@@ -59,7 +59,7 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/adapter.py": {
-      "sha256": "39effeb96a1acbcaf2e944a8edde224cf2cf1c3dae6591f168468cb6da62e61b",
+      "sha256": "9015436ee5f71fd33570af6e5314863c5026d68d71add85436b57974998f4dcc",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/core.py": {
@@ -103,7 +103,7 @@
       "mode": 420
     },
     "skills/using-persistent-git-worktrees/SKILL.md": {
-      "sha256": "bdea155d177ce20ab43fe632f1e271d575fcc8f36419fed558d3648308724641",
+      "sha256": "0b40e897f8eeb67e59bd6c38fd11aca917ac89b03871ea1cd43bd122185a1eb7",
       "mode": 420
     },
     "skills/using-persistent-git-worktrees/agents/openai.yaml": {
@@ -115,7 +115,7 @@
       "mode": 420
     },
     "skills/using-persistent-git-worktrees/scripts/validate_worktree_target.py": {
-      "sha256": "97e325611709ddcc55446f74ef947b1b9ba3a74142db2f4e14bbf42a1770293b",
+      "sha256": "091195f445a5dac3f5c4cc0927c9a59dfa2263806928f9c98cb5c30408bdeb69",
       "mode": 420
     },
     "topology.json": {

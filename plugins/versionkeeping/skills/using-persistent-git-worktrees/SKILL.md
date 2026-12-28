@@ -65,8 +65,12 @@ creator does not switch off, or when a hook is named like a switched-off event
 under a switched-off event's name (matched case-insensitively, such as
 `hook.<event>.parallel`, including valueless declarations) across repository and
 worktree configuration before probing because Git can treat that name as a hook
-friendly-name and ignore the per-event switch, while keeping other hook names
-with `.parallel` allowed; refuses every include (`include.*` and `includeIf.*`)
+friendly-name and ignore the per-event switch, and rejects any three-part
+`hook.<name>.<key>` declaration with no value across repository and worktree
+configuration (whatever the key or letter case, including `enabled` and `jobs`
+under an event's name, with or without a command) before probing, while keeping
+other hook names with `.parallel` allowed only when the key has a value; refuses
+every include (`include.*` and `includeIf.*`)
 in the repository's configuration before Git opens the clone; rejects filters,
 signing programs, helpers, `core.hooksPath`, and other executable configuration
 without exposing config values; uses a credential-minimized environment; closes
@@ -79,10 +83,13 @@ A worktree can be created in a repository that guarded publication
 creator runs only local worktree commands with verified hook suppression, so it
 admits switched-off repository configured hooks (`hook.*.command`). Guarded
 publication drives remote transport and credentials and rejects repository
-configured hooks in both profiles before producing a ready plan. If the work
-will later publish through guarded publication, those repository hook settings
-need an authorized change before planning; the worktree and local work remain
-intact.
+configured hooks in both profiles before producing a ready plan. To publish
+from such a worktree while keeping the hook, use an ordinary `git push` with
+the hook on: name the remote, the exact commit, and the full branch ref, then
+check the remote ref. That is a supported route, not a way around a gate, and
+it needs the same authority and reviews. If the work will instead publish
+through guarded publication, those repository hook settings need an authorized
+change and a fresh plan; the worktree and local work remain intact.
 
 When a hook is installed for an event the creator switches off, the creator
 prints one `notice:` line on standard error that names each hook left out:

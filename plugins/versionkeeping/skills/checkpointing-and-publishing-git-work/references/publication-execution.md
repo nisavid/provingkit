@@ -282,12 +282,11 @@ isolated scratch probe). The empty directory keeps hook files out.
 The switch keeps out a hook defined in Git configuration. The tools stop with
 `GIT_COMMAND_CONFIGURATION_NOT_APPLIED` when Git does not report the empty
 directory among the configuration it read for a command. This includes
-`pre-push` hooks: a repository that depends on one, such as a hook manager,
-does not get it from these tools. In a repository that uses Git LFS, the Git LFS
-`pre-push` hook uploads the large files, and these tools do not run it. Publish
-such a repository with an ordinary `git push` instead of these tools; if a tool
-has already pushed the branch, use `git lfs push --all <remote> <branch>`. An
-ordinary push runs the repository's hooks.
+`pre-push` hooks. Publish a repository that depends on one, such as a safety
+check, a hook manager, or the Git LFS upload, with an ordinary `git push`
+instead of these tools. If a tool has already pushed a Git LFS branch, use
+`git lfs push --all <remote> <branch>`. An ordinary push runs the repository's
+hooks.
 
 The default profile loads user-level and system-level Git configuration, and a
 hook defined there has only the switch to keep it out. When one is defined, the
@@ -303,8 +302,10 @@ profile) user-level or system-level configuration and files they include, sets
 any key other than `enabled` or `jobs` under a switched-off event's name
 (matched case-insensitively, such as `hook.<event>.parallel`, including
 valueless declarations), because Git can treat that name as a hook
-friendly-name and ignore the per-event switch; other hook names with
-`.parallel` stay allowed.
+friendly-name and ignore the per-event switch, or declares any three-part
+`hook.<name>.<key>` with no value (whatever the key or letter case, including
+`enabled` and `jobs` under an event's name, with or without a command). Other
+hook names with `.parallel` stay allowed only when the key has a value.
 Transport commands (`ls-remote`, `fetch`, and `push`) run these configuration
 checks and probes in the same ephemeral push-endpoint configuration context as
 the transport command itself, so conditional user-level or system-level
@@ -315,8 +316,11 @@ guarded publication still refuses. Worktree creation runs only local commands
 with verified hook suppression and admits switched-off repository configured
 hooks, whereas guarded publication drives remote transport and credentials and
 rejects repository configured hooks in both profiles before producing a ready
-plan. Publishing from such a worktree through guarded publication requires an
-authorized change to those repository hook settings and a fresh plan.
+plan. To publish from such a worktree while keeping the hook, use an ordinary
+`git push` with the hook on: name the remote, the exact commit, and the full
+branch ref, then check the remote ref. That is a supported route, not a way
+around a gate, and it needs the same authority and reviews. Guarded publication
+needs an authorized change to those hook settings and a fresh plan.
 
 These settings reach the Git commands the tools start in this repository, for
 local commands and for the sending side of transport. They do not reach the
