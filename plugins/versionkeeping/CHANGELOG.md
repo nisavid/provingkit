@@ -25,6 +25,15 @@
   publication drives remote transport and credentials and rejects repository
   configured hooks in both profiles before planning.
 
+## 0.1.0-alpha.8
+
+- Synchronize the source and Claude adapter versions with Provingkit
+  `0.1.0-alpha.8`.
+
+## 0.1.0-alpha.7
+
+- Use the Alpha 7 version for the Agent Plugins and Claude projections.
+
 ## Historical source changes (mistakenly labeled 1.0.0)
 
 Initial dual-harness release, 2026-07-20:

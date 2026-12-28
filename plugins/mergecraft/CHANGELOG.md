@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.8
+
 - Add `configuring-repositories` for GitHub repository creation, assessment,
   contextual defaults, authorized focused changes, and project-specific CI
   hardening, with native-tool application and explicit evidence boundaries.
@@ -21,6 +23,10 @@
   global/system files) before probing while keeping other hook names with
   `.parallel` allowed, and handle valueless keys when digesting effective
   configuration.
+
+## 0.1.0-alpha.7
+
+- Use the Alpha 7 version for the Agent Plugins and Claude projections.
 
 ## Historical source changes (mistakenly labeled 1.0.0)
 

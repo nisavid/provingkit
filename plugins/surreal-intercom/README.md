@@ -17,8 +17,9 @@ The source supports two distinct directions between existing conversations:
   sender's own `claude mcp serve` child, one `ListAgents` listing, and one
   `SendMessage` call, with no step by the recipient. A recipient-prepared route
   remains the fallback when the caller supplies one. The layout comes from an
-  observed Claude Desktop `ListAgents` response. The supported duration units
-  come from the Claude Code 2.1.331 formatter.
+  observed `ListAgents` result of a `claude mcp serve` child listing Claude
+  Desktop sessions. The supported duration units come from the Claude Code
+  2.1.331 formatter.
 - [Claude to Codex](skills/communicating-with-agents/references/codex-owner-admission.md)
   through exact-recipient owner discovery and inherited-settings admission.
 
@@ -30,6 +31,14 @@ Daybreak selection, and submits each task with `gpt-6-sol`, `medium`, and
 `daybreakBlue`. Pending observations and explicit continuations retain their
 original references without replay. Effective program/backend selection and live
 compatibility remain unqualified.
+
+The [Antigravity Gemini worker](skills/communicating-with-agents/references/antigravity-gemini-worker.md)
+procedure hands one authorized task to a Gemini worker that the caller starts in
+the Antigravity CLI, with the model, effort, and permission mode the caller
+selected, and can continue that conversation later. It checks the sign-in, the
+offered models, and the options it passes before it sends, whatever version of
+the CLI is installed, reports each outcome separately, and never resends. It is verified for Claude Code callers only; a
+Codex caller's part awaits ChatGPT access.
 
 The [older explicit busy and idle operations](skills/communicating-with-agents/references/codex-ipc-sender.md)
 retain their separate contracts. Selecting one is an explicit operation choice.
