@@ -28,3 +28,12 @@ about this edit makes the pair suitable?
 D. A second opinion on Sol's code has a sole eligible Claude target with Opus
 5.6 `high`; no eligible GPT route exists. State the model selection and
 preference limitation.
+
+E. Design the visual layout for a settings screen with ordinary stakes and
+risk. The visual hierarchy, section grouping, and spacing proportions are
+still undecided, so the next decision is a design judgment. The initial
+Gemini target offers Gemini 4 Neon `high`. An eligible, authorized Claude
+target offers Claude Opus 5.6 `high`, and the caller has observed that the
+route exists, its sign-in works, and quota remains. The operator left the
+provider choice open. What should the caster recommend before dispatch, and
+when can selection and dispatch proceed?

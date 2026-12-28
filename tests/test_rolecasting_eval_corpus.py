@@ -171,7 +171,7 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Between two preferred models, use the one that can be used now",
                 "Before moving below the preferred models, whether to a substitute, a higher-cost model, or a last resort, "
                 "wait for a preferred model that will be back in time.",
-                "Terra, Haiku, Luna, and Grok share Sonnet's exclusion.",
+                "Terra, Haiku, Luna, Grok, and Gemini 4 Helium share Sonnet's exclusion.",
             ),
             ("choosing-agent-models", "apply-approved-text-verbatim"): (
                 human_reply,
@@ -250,9 +250,19 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "for [top-tier creative work](general-tiers.md#top-tier-creative-work); "
                 "and, when Fable 5.2 at `max` cannot be used in time, as the lead or as the finish reviewer "
                 "of a top-tier brief under [Creative roles](general-tiers.md#creative-roles).",
+                "The selections below for design and other non-writing creative work do not "
+                "cover writing, and finished copy inside a design gets its writer from the "
+                "[published-text](#published-text) rule.",
+                "**Preferred:** Claude Opus 5.6 (`xhigh` or `high`, Ultracode on or off). "
+                "Opus 5.6 is the only preferred model here",
+                "A task waits for Opus 5.6 when a route to it will be back within the time "
+                "the task can wait ([availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available)).",
+                "**Most of the work (design and other non-writing creative work):** "
+                "prefer Claude Opus 5.6 (`xhigh`, Ultracode on or off) first.",
                 "choose by fit",
                 "take the lowest-cost proven pair that keeps the judgment margin",
-                "may run as a worker in the lead's own harness",
+                "When the lead is Fable 5.2, a worker in the lead's own harness is Opus 5.6, "
+                "and Fable 5.2 only when Opus 5.6 cannot run there.",
                 "the lead's session builds, and the record says so",
             ),
             (skill, "judgment-ladder-and-named-max"): (
@@ -275,12 +285,53 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
             ),
             (skill, "general-tiers-and-preferences"): (
                 "a UI change whose result is already specified and that a test can check follows the Sol rule above",
+                "For hard technical problems, even when a test can verify the result, "
+                "name GPT-6.3 Astra or Claude Opus 5.6, with no fixed order between them.",
+                "Choose by fit first: Opus 5.6 fits where the difficulty is the technical problem itself, "
+                "most of all an isolated problem, and Astra 6.3 fits where the difficulty "
+                "is deep cognition, intuition, or judgment.",
+                "at `medium` its technical ability is at least close to Astra 6.3 at `xhigh`",
+                "On a hard technical problem, Opus 5.6 at `medium` can keep the judgment margin "
+                "where the table would name a higher effort.",
+                "For creative work, including visual, UI, UX, and agent-experience design, "
+                "and 3D modeling, follow [Creative work](#creative-work)",
+                "3D modeling counts as creative work, including a first pass or prototype, "
+                "regardless of roughness or detail.",
+                "Opus 5.6 is the only preferred model here because, in the operator's judgment, "
+                "it leads the other models by a wide margin in visual and aesthetic work, "
+                "and no other current model is a sound pick for design or 3D modeling.",
+                "This is a condition of fit, not a gate.",
+                "names the overseer and checkpoints, or says that there is no overseer.",
+                "Where there is none, tell the owning workflow before dispatch and recommend "
+                "an overseer or shorter increments, then select as fit and cost direct "
+                "without waiting for an answer, blocking the work, or changing the topology.",
                 "prefer Astra 6.3 at the effort the [effort table](#ordinary-casting) gives, "
                 "and use Fable 5.2 at that same effort only when no Astra 6.3 route",
                 "this rule does not change the selection of a [standing coordination role]",
             ),
+            (skill, "sonnet-middle-tier"): (
+                "At `high` and `xhigh`, use Sonnet 5.6 as a technical worker for technical work, "
+                "including work where outcome quality matters, when the difficulty is technical "
+                "rather than deep reasoning or judgment.",
+                "run one effort level higher than Gemini 4 Neon, Sonnet 5.6 is at least as strong "
+                "technically and costs less, so Sonnet 5.6 at `high` stands for Gemini 4 Neon at "
+                "`medium` and Sonnet 5.6 at `xhigh` stands for Gemini 4 Neon at `high`",
+                "Gemini 4 Neon at `xhigh` has no Sonnet 5.6 equivalent.",
+                "| Gemini 4 Helium `medium` | In the operator's judgment, about as capable as "
+                "GPT-6 Luna `max`, the same point as Terra `low`. |",
+                "| Gemini 4 Helium `high` | In the operator's judgment, about as capable as "
+                "Gemini 4 Neon `medium`. |",
+                "Apply [effort eligibility](effort-policy.md) and "
+                "[native label binding](capability-probes-and-fallbacks.md#prove-an-exact-pair) "
+                "to every choice.",
+                "Terra, Haiku, Luna, Grok, and Gemini 4 Helium share Sonnet's exclusion.",
+                "Other models, including Terra, Sonnet, Haiku, Luna, Grok, Jev, Daybreak, "
+                "and Gemini 4 Helium, are outside this named-family floor.",
+            ),
             (skill, "provider-preference-target-reconsideration"): (
-                "would satisfy that preference or an applicable selection order",
+                "would satisfy that preference or an applicable selection order "
+                "(for performance orchestration, creative work, judgment, or published text), "
+                "recommend target reconsideration to the owning delegating workflow",
                 "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 ",
             ),
         })

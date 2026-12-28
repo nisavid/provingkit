@@ -17,10 +17,35 @@
   operator approval itself when no writer is chosen, handing off when that
   writer is another model.
 
-- End the Claude preference for UI, UX, and visual design, routing most
-  creative work to Gemini 4 Neon or GPT-6.3 Astra, with Claude Fable 5.2
-  `max` leading top-tier creative work and Astra 6.3 doing most of the work,
-  including Impeccable roles.
+- Prefer Claude Opus 5.6 below the top tier for design, 3D modeling, and
+  Impeccable roles, and Gemini 4 Neon or GPT-6.3 Astra for creative writing.
+  In top-tier creative work, Fable 5.2 `max` leads; most of it goes first to
+  Opus 5.6 `xhigh` outside writing and Astra 6.3 for writing.
+
+- Cast hard technical problems to GPT-6.3 Astra or Claude Opus 5.6 by fit, then
+  lowest cost, with no fixed order. For technical work, state the operator's
+  Opus 5.6 ratings; `medium` can keep the judgment margin on hard problems
+  where the table names a higher effort, while `max` stays gated.
+
+- Keep Claude Sonnet 5.6 at `low` and `medium` for shallow-cognition work, and
+  use `high` and `xhigh` for technical work. In the operator's judgment,
+  Sonnet 5.6 is at least as strong technically and costs less when run one
+  effort higher than Gemini 4 Neon, with no equivalent for Neon `xhigh`.
+
+- Add Gemini 4 Helium (`medium` and `high`) as a middle-tier candidate on
+  Antigravity Gemini routes. It creates no preference, writes no published
+  text, and is outside the named-family `medium` floor and the OpenAI and
+  Anthropic `max` restriction.
+
+- Add a condition of fit, not a gate, for long Claude Opus 5.6 and Sonnet 5.6
+  tasks: the owning workflow names an overseer who checks progress at
+  increments. Record the overseer and checkpoints, or note no overseer and
+  recommend one or shorter increments before dispatch without waiting or
+  blocking.
+
+- Remove Terra's low-poly 3D modeling and animation lane so all 3D modeling,
+  first passes included, follows the creative-work rule while keeping Terra's
+  other lanes unchanged.
 
 - Prefer GPT-6.3 Astra one effort level higher for unforeseen judgment and
   other covered Fable 5.2 selections below `max`, without raising selections
