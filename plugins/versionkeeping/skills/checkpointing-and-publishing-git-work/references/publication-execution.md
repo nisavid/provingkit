@@ -274,9 +274,11 @@ timeout before push actuation is a deterministic gate. A timeout after push
 actuation begins has an unknown remote outcome. Neither is retried
 automatically.
 
-In both configuration profiles, every planner and executor Git subprocess also
-points `core.hooksPath` at that empty directory and switches Git hooks off per
-event (`hook.<event>.enabled=false`). The empty directory keeps hook files out.
+In both configuration profiles, every planner and executor Git subprocess on the
+repository points `core.hooksPath` at that empty directory (aside from the
+default-profile `rev-parse --git-path hooks` lookup) and switches Git hooks off
+per event (`hook.<event>.enabled=false`, aside from the control run in the
+isolated scratch probe). The empty directory keeps hook files out.
 The switch keeps out a hook defined in Git configuration. The tools stop with
 `GIT_COMMAND_CONFIGURATION_NOT_APPLIED` when Git does not report the empty
 directory among the configuration it read for a command. This includes
@@ -334,8 +336,9 @@ defined in Git configuration (including hooks revealed only by the transport
 endpoint configuration) for any event the tools switch off, whether or not the
 run reaches that event. The notice is built from file names, file
 modes, configuration key names, and the event and enabled values of configured
-hooks. It never runs a hook and never reads or prints a hook file or a hook
-command. The JSON document on standard output does not change. Relay the notice
+hooks. Building the notice never runs a hook, never opens a hook file, and never
+prints a hook file or a hook command.
+The JSON document on standard output does not change. Relay the notice
 to the user. The hardened profile does not load user-level or system-level Git
 configuration, so it does not list a hook defined only there.
 

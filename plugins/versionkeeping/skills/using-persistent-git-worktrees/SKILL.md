@@ -55,8 +55,10 @@ the parent, clone, root, and target immediately around `git worktree add`; runs
 its Git commands on the clone against the resolved Git directory it checked;
 disables ambient Git hooks and terminal prompts; disables implicit signing;
 switches configured hooks off per event (`hook.<event>.enabled=false`) on every
-Git command it runs so it never runs a configured hook, blocking on a configured
-hook when the installed Git is not shown to honor the switch, when a hook has a
+Git command it runs on the repository (aside from the control run in the
+isolated scratch probe) so it never runs a configured hook, blocking on a
+configured hook when the installed Git is not shown to honor the switch, when a
+hook has no event, when a hook has a
 valueless `event` or `command` declaration, when a hook targets an event the
 creator does not switch off, or when a hook is named like a switched-off event
 (matched case-insensitively); rejects any key other than `enabled` or `jobs`

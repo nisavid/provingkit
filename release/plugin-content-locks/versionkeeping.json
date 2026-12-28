@@ -35,7 +35,7 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/references/publication-execution.md": {
-      "sha256": "16d859ba6aaaeca474bd99ec078da2c53e9dca5f99f717ee0df5a8d8e4a7fd64",
+      "sha256": "2232e705f5830080d8f56bfeea21d789407a6a3763ee5763f1982d88b11386d7",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/references/terminal-cleanup.md": {
@@ -103,7 +103,7 @@
       "mode": 420
     },
     "skills/using-persistent-git-worktrees/SKILL.md": {
-      "sha256": "8540b842fad6c7a79f93d92c414f356829c1edf9d8e48f7b3eebf260ba66c94e",
+      "sha256": "bdea155d177ce20ab43fe632f1e271d575fcc8f36419fed558d3648308724641",
       "mode": 420
     },
     "skills/using-persistent-git-worktrees/agents/openai.yaml": {

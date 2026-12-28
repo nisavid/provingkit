@@ -70,9 +70,11 @@ restack or unchanged resubmission does not reacquire relations or settings.
    plan. Git operations use the host-compatible configuration profile by
    default, keeping the host's global/system config, credential providers, and
    normal command path available. Both profiles point `core.hooksPath` at an
-   empty directory and switch Git hooks off per event
-   (`hook.<event>.enabled=false`) for every Git and Graphite command the tool
-   runs. The empty directory keeps hook files out, and the switch keeps out a
+   empty directory (aside from the default-profile `rev-parse --git-path hooks`
+   lookup) and switch Git hooks off per event (`hook.<event>.enabled=false`,
+   aside from the control run in the isolated scratch probe) for every Git and
+   Graphite command the tool runs.
+   The empty directory keeps hook files out, and the switch keeps out a
    hook defined in Git configuration, so a repository that depends on a
    `pre-push` hook, such as a hook manager, does not get it from this tool. In
    a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
@@ -109,8 +111,9 @@ restack or unchanged resubmission does not reacquire relations or settings.
    and every hook defined in Git configuration, for any event the tool switches
    off, whether or not the run reaches that event. The notice is built from
    file names, file modes, configuration key names, and the event and enabled
-   values of configured hooks. It never runs a hook and never reads or prints
-   a hook file or a hook command. Relay the notice to the user. The hardened
+   values of configured hooks. Building the notice never runs a hook, never
+   opens a hook file, and never prints a hook file or a hook command.
+   Relay the notice to the user. The hardened
    profile does not load global/system config, so it does not list a hook
    defined only there. `repair` runs no Git or Graphite command and prints no
    notice. Set
