@@ -29,14 +29,17 @@
 - Read `hook.<name>.enabled` and `hook.<event>.enabled` with Git's boolean
   rules when listing skipped hooks, leaving out configured hooks that the
   configuration already switches off while always naming executable hook files
-  even when their event is switched off. In `publication-execution.md`, tell
-  the caller to check before executing when the plan's notice names a
-  `pre-push` hook or says that the hooks could not be listed, and if the push
-  depends on that hook, to use an ordinary `git push` for a publication plan
-  or an ordinary lease-guarded deletion push and absence check (under the same
-  merge verification and authorizations) for a deletion plan. Tell the caller
-  to report that notice if it first appears during execution, with the pushed
-  commit and ref for a publication or the deleted ref and the commit it
+  even when their event is switched off. In `publication-execution.md`, when
+  the plan's notice names a `pre-push` hook or says that the hooks could not be
+  listed, tell the caller to find out before executing whether a skipped
+  `pre-push` hook is a check that the publication or deletion depends on. If
+  the publication depends on that check, the caller does not execute the plan
+  and uses an ordinary `git push` instead. If the deletion depends on that
+  hook's check, the caller does not execute the plan as it stands, runs the
+  check by hand, and executes the plan only after the check passes. If the
+  check cannot be run by hand, the caller stops and asks the operator. Tell the
+  caller to report that notice if it first appears during execution, with the
+  pushed commit and ref for a publication or the deleted ref and the commit it
   pointed to for a deletion. State that an ordinary push runs hooks unless Git
   configuration switches a hook or its event off; in that case, the caller
   does by hand, before the push, what the hook would have done.

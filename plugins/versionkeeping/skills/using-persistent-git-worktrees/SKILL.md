@@ -85,11 +85,12 @@ admits switched-off repository configured hooks (`hook.*.command`). Guarded
 publication drives remote transport and credentials and rejects repository
 configured hooks in both profiles before producing a ready plan. To publish
 from such a worktree while keeping the hook, use an ordinary `git push` with
-the hook on: name the remote, the exact commit, and the full branch ref, then
-check the remote ref. That is a supported route, not a way around a gate, and
-it needs the same authority and reviews. If the work will instead publish
-through guarded publication, those repository hook settings need an authorized
-change and a fresh plan; the worktree and local work remain intact.
+the hook on: pass `--no-follow-tags` so that it sends no tags; name the remote,
+the exact commit, and the full branch ref; then check the remote ref. That is a
+supported route, not a way around a gate, and it needs the same authority and
+reviews. If the work will instead publish through guarded publication, those
+repository hook settings need an authorized change and a fresh plan; the
+worktree and local work remain intact.
 
 When a hook is installed for an event the creator switches off, the creator
 prints one `notice:` line on standard error that names each hook left out:

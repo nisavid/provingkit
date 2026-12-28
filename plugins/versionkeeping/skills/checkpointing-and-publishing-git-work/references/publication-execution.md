@@ -318,10 +318,11 @@ with verified hook suppression and admits switched-off repository configured
 hooks, whereas guarded publication drives remote transport and credentials and
 rejects repository configured hooks in both profiles before producing a ready
 plan. To publish from such a worktree while keeping the hook, use an ordinary
-`git push` with the hook on: name the remote, the exact commit, and the full
-branch ref, then check the remote ref. That is a supported route, not a way
-around a gate, and it needs the same authority and reviews. Guarded publication
-needs an authorized change to those hook settings and a fresh plan.
+`git push` with the hook on: pass `--no-follow-tags` so that it sends no tags;
+name the remote, the exact commit, and the full branch ref; then check the
+remote ref. That is a supported route, not a way around a gate, and it needs
+the same authority and reviews. Guarded publication needs an authorized change
+to those hook settings and a fresh plan.
 
 These settings reach the Git commands the tools start in this repository, for
 local commands and for the sending side of transport. They do not reach the
@@ -352,18 +353,17 @@ not change. Relay the notice to the user.
 
 When the plan's notice names a `pre-push` hook or says that the hooks could not
 be listed, find out before executing whether a skipped `pre-push` hook is a
-check that the push depends on. If it is, do not execute the plan. For a
-publication plan, publish instead with an ordinary `git push` in the form given
-above. It needs the same authority and reviews. For a deletion plan, delete the
-ref instead with an ordinary push that carries the lease:
-`git push --force-with-lease=<full-ref>:<expected-target-sha> <remote> :<full-ref>`.
-Then check that the remote ref is absent. The verified merge outcome and
-explicit repository and operator authorizations still apply. Either ordinary
-push runs the hook unless Git configuration switches the hook or its event off.
-In that case, run the check by hand before the push. If that notice first
-appears during execution, report it at once: for a publication, with the commit
-and the ref that were pushed; for a deletion, with the ref that was deleted and
-the commit it pointed to.
+check that the publication or deletion depends on. If the publication depends
+on that check, do not execute the plan. Publish instead with an ordinary
+`git push` in the form given above. It needs the same authority and reviews.
+That push runs the hook unless Git configuration switches the hook or its event
+off. In that case, run the check by hand before the push. If the deletion
+depends on that hook's check, do not execute the plan as it stands. Run the
+check by hand, and execute the plan only after the check passes. If the check
+cannot be run by hand, stop and ask the operator. If that notice first appears
+during execution, report it at once: for a publication, with the commit and the
+ref that were pushed; for a deletion, with the ref that was deleted and the
+commit it pointed to.
 
 The planner and executor check the repository's Git configuration again before
 each Git command they run on the repository or against a remote, instead of
