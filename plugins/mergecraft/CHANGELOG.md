@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Tighten Git configuration and hook handling in `graphite`: point every Git and
+  Graphite command at an empty hooks directory, switch hooks off per event with
+  scratch-probe verification, report skipped hooks on standard error only after
+  the first passing configuration check, refuse hooks with valueless `event` or
+  `command` declarations, refuse any key other than `enabled` or `jobs` under a
+  switched-off hook event's name (matched case-insensitively, including
+  `hook.<event>.parallel`, valueless keys, worktree config, and included
+  global/system files) before probing while keeping other hook names with
+  `.parallel` allowed, and handle valueless keys when digesting effective
+  configuration.
+
 ## 0.1.0-alpha.8
 
 - Add `configuring-repositories` for GitHub repository creation, assessment,
@@ -13,16 +24,6 @@
   unreviewed head, `@coderabbitai full review` only to clear a stale
   changes-requested review that no open thread supports, and count a Greptile
   approval as the hosted review when CodeRabbit has not reviewed the head.
-- Tighten Git configuration and hook handling in `graphite`: point every Git and
-  Graphite command at an empty hooks directory, switch hooks off per event with
-  scratch-probe verification, report skipped hooks on standard error only after
-  the first passing configuration check, refuse hooks with valueless `event` or
-  `command` declarations, refuse any key other than `enabled` or `jobs` under a
-  switched-off hook event's name (matched case-insensitively, including
-  `hook.<event>.parallel`, valueless keys, worktree config, and included
-  global/system files) before probing while keeping other hook names with
-  `.parallel` allowed, and handle valueless keys when digesting effective
-  configuration.
 
 ## 0.1.0-alpha.7
 
