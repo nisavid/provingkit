@@ -57,6 +57,7 @@ class RepositorySnapshot:
     target: TargetState
     start_is_ancestor: bool
     config_profile: str = "host-compatible"
+    skipped_pre_push_hooks: Tuple[str, ...] = ()
 
 
 def _reason(code: str, **evidence: Any) -> dict:
@@ -115,6 +116,7 @@ def _base_result(request: PublicationRequest, snapshot: RepositorySnapshot) -> d
         "target_only_shas": list(target_only_shas),
         "fast_forward": bool(present and snapshot.target.is_ancestor),
         "rewrite_required": rewrite,
+        "skipped_pre_push_hooks": list(snapshot.skipped_pre_push_hooks),
         "push": None,
         "postchecks": [],
     }

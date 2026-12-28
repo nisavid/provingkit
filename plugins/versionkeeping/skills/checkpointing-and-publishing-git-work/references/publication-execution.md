@@ -77,8 +77,8 @@ human request does not need to be elicited again for each covered push. A
 `ready` plan and its digest prove no operator authority themselves.
 
 The executor then requires the current destination remote, full ref, endpoint
-fingerprint, default-branch ref, config digest, expected lease, and immutable
-source SHA to match.
+fingerprint, default-branch ref, config digest, expected lease, skipped
+`pre-push` hooks, and immutable source SHA to match.
 It resolves the current push URL without printing it and binds an ephemeral
 config-env remote alias to the captured endpoint string. A normal configured
 remote name is discovery metadata, not a publication actuator.
@@ -348,22 +348,34 @@ user-level or system-level Git configuration, so it does not list a hook
 defined only there. The notice is built from file names, file modes,
 configuration key names, and the event and enabled values of configured hooks.
 Building the notice never runs a hook, never opens a hook file, and never
-prints a hook file or a hook command. The JSON document on standard output does
-not change. Relay the notice to the user.
+prints a hook file or a hook command. Each plan document records the skipped
+`pre-push` hooks in its top-level `skipped_pre_push_hooks` list using the same
+names as the notice, or `null` when planning stops before listing them. Hooks
+for other events appear in the notice only. Neither the notice nor the plan
+ever includes a hook file or a hook command. Planning stops when the hooks
+cannot be listed. Relay the notice to the user.
 
-When the plan's notice names a `pre-push` hook or says that the hooks could not
-be listed, find out before executing whether a skipped `pre-push` hook is a
-check that the publication or deletion depends on. If the publication depends
-on that check, do not execute the plan. Publish instead with an ordinary
-`git push` in the form given above. It needs the same authority and reviews.
-That push runs the hook unless Git configuration switches the hook or its event
-off. In that case, run the check by hand before the push. If the deletion
-depends on that hook's check, do not execute the plan as it stands. Run the
-check by hand, and execute the plan only after the check passes. If the check
-cannot be run by hand, stop and ask the operator. If that notice first appears
-during execution, report it at once: for a publication, with the commit and the
-ref that were pushed; for a deletion, with the ref that was deleted and the
-commit it pointed to.
+Both executors require `skipped_pre_push_hooks` and refuse a plan from before
+this field. Just before changing the remote, the executor lists the skipped
+`pre-push` hooks again and compares them with the plan. If the list differs or
+cannot be made, the executor stops before the push or deletion; make and review
+a new plan. The executor still cannot see a listed hook whose content or
+command changes after planning, or a hook added after that check.
+
+When a plan lists a `pre-push` hook in `skipped_pre_push_hooks` and names it in
+the notice, find out before executing whether that hook is a check that the
+publication or deletion depends on. If the publication depends on that check,
+do not execute the plan. Publish instead with an ordinary `git push` in the
+form given above. It needs the same authority and reviews. That push runs the
+hook unless Git configuration switches the hook or its event off. In that case,
+run the check by hand before the push. If the deletion depends on that hook's
+check, do not execute the plan as it stands. Run the check by hand, and execute
+the plan only after the check passes. If the check cannot be run by hand, stop
+and ask the operator. If the push or deletion went through and the notice names
+a `pre-push` hook that the plan does not list, or says that the hooks could not
+be listed, report it at once: for a publication, with the commit and the ref
+that were pushed; for a deletion, with the ref that was deleted and the commit
+it pointed to.
 
 The planner and executor check the repository's Git configuration again before
 each Git command they run on the repository or against a remote, instead of

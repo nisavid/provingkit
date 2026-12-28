@@ -5407,6 +5407,8 @@ with tempfile.TemporaryDirectory() as raw_directory:
         "    print('git@github.com:fork/app.git')\n"
         "elif command[:3] == ['rev-parse', '--path-format=absolute', '--git-common-dir']:\n"
         "    print(repository)\n"
+        "elif command == ['rev-parse', '--git-path', 'hooks']:\n"
+        "    print(repository / '.git/hooks')\n"
         "elif command[:2] == ['rev-parse', '--show-toplevel']:\n"
         "    print(repository)\n"
         "elif command[:1] == ['rev-parse'] and 'refs/heads/topic' in command[1]:\n"

@@ -98,6 +98,12 @@ DISABLED_HOOK_EVENTS = (
 )
 DISABLED_HOOK_EVENT_SET = frozenset(DISABLED_HOOK_EVENTS)
 HOOK_EVENT_CONFIG_KEYS = frozenset(("enabled", "jobs"))
+PRE_PUSH_HOOK_CHECK_CODES = frozenset(
+    {
+        "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
+        "SKIPPED_HOOKS_UNLISTABLE",
+    }
+)
 MACOS_CREDENTIAL_HELPER = "git-credential-osxkeychain"
 MACOS_CODESIGN = Path("/usr/bin/codesign")
 MACOS_CREDENTIAL_REQUIREMENT = (
@@ -1121,7 +1127,11 @@ def parse_request(raw: Any) -> PublicationRequest:
 
 
 def _parse_git_maybe_bool(value: str | None) -> bool | None:
-    """Return True, False, or None when Git ignores `value` as a boolean."""
+    """Return True, False, or None when Git ignores `value` as a boolean.
+
+    In-range `0b` numbers always return True: whether Git parses `0b` depends
+    on its C library, so treating them as on can only over-report a hook.
+    """
     if value is None:
         return True
     if not value.isascii():
@@ -1142,7 +1152,65 @@ def _parse_git_maybe_bool(value: str | None) -> bool | None:
     base = {"0x": 16, "0b": 2}.get(digits[:2], 8 if digits[0] == "0" else 10)
     scale = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[unit]
     number = (-1 if sign == "-" else 1) * int(digits, base) * scale
-    return (number != 0) if -(1 << 31) <= number < (1 << 31) else None
+    if not -(1 << 31) <= number < (1 << 31):
+        return None
+    return True if base == 2 else (number != 0)
+
+
+def _os_error_reason(error: OSError) -> str:
+    if error.strerror:
+        return error.strerror
+    if error.errno is not None:
+        return os.strerror(error.errno)
+    return type(error).__name__
+
+
+def _is_valid_skipped_pre_push_hooks(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and all(isinstance(item, str) and bool(item) for item in value)
+        and len(value) == len(set(value))
+    )
+
+
+def _format_skipped_pre_push_hooks_drift_message(
+    added: Sequence[str], removed: Sequence[str]
+) -> str:
+    parts: list[str] = []
+    if added:
+        parts.append("added: " + "; ".join(added))
+    if removed:
+        parts.append("removed: " + "; ".join(removed))
+    if parts:
+        return (
+            "skipped pre-push hooks changed since planning ("
+            + "; ".join(parts)
+            + "); create a new plan"
+        )
+    return "skipped pre-push hooks order changed since planning; create a new plan"
+
+
+def _wrap_skipped_hooks_listing_error(error: Exception) -> PolicyGate:
+    if isinstance(error, PolicyGate):
+        if error.code == "SKIPPED_HOOKS_UNLISTABLE":
+            return error
+        return PolicyGate(
+            "SKIPPED_HOOKS_UNLISTABLE",
+            reason_code=error.code,
+            message=f"cannot list skipped Git hooks: {error.code}",
+        )
+    if isinstance(error, OSError):
+        reason = _os_error_reason(error)
+        return PolicyGate(
+            "SKIPPED_HOOKS_UNLISTABLE",
+            reason=reason,
+            message=f"cannot list skipped Git hooks: {reason}",
+        )
+    return PolicyGate(
+        "SKIPPED_HOOKS_UNLISTABLE",
+        reason=type(error).__name__,
+        message=f"cannot list skipped Git hooks: {type(error).__name__}",
+    )
 
 
 def _skipped_hook_names(
@@ -1183,6 +1251,25 @@ def _skipped_hook_names(
         for name, is_off in switched_off.items()
         if is_off and name in DISABLED_HOOK_EVENTS
     }
+    hooks_dir: Path | None = None
+    if hooks_directory is not None:
+        try:
+            directory_stat = os.stat(hooks_directory)
+        except (FileNotFoundError, NotADirectoryError):
+            hooks_dir = None
+        except OSError as error:
+            reason = _os_error_reason(error)
+            raise PolicyGate(
+                "SKIPPED_HOOKS_UNLISTABLE",
+                reason=reason,
+                message=(
+                    "cannot list skipped Git hooks: hooks directory could "
+                    f"not be checked ({reason})"
+                ),
+            ) from error
+        else:
+            if stat.S_ISDIR(directory_stat.st_mode):
+                hooks_dir = hooks_directory
     names: list[str] = []
     for event in DISABLED_HOOK_EVENTS:
         for name, scope in scopes.items():
@@ -1200,17 +1287,29 @@ def _skipped_hook_names(
             names.append(
                 f"{event} (configured hook {json.dumps(name)}, {label} configuration)"
             )
-        if hooks_directory is None:
+        if hooks_dir is None:
             continue
         # This tool always keeps hook files out through `core.hooksPath`, and
         # some Git versions still run the file when its event is switched off,
         # so an executable hook file is named either way.
-        candidate = hooks_directory / event
+        candidate = hooks_dir / event
         try:
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                names.append(f"{event} (hook file)")
-        except OSError:
+            file_stat = os.stat(candidate)
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except OSError as error:
+            reason = _os_error_reason(error)
+            raise PolicyGate(
+                "SKIPPED_HOOKS_UNLISTABLE",
+                event=event,
+                reason=reason,
+                message=(
+                    f"cannot list skipped Git hooks: {event} hook file could "
+                    f"not be checked ({reason})"
+                ),
+            ) from error
+        if stat.S_ISREG(file_stat.st_mode) and os.access(candidate, os.X_OK):
+            names.append(f"{event} (hook file)")
     return names
 
 
@@ -1725,8 +1824,15 @@ class GitRepository:
             )
         return completed
 
-    def run_transport(self, args: Sequence[str], endpoint: str, *,
-                      check: bool = True, env_overrides: Optional[Dict[str, str]] = None):
+    def run_transport(
+        self,
+        args: Sequence[str],
+        endpoint: str,
+        *,
+        check: bool = True,
+        env_overrides: Optional[Dict[str, str]] = None,
+        expected_pre_push_hooks: Optional[Sequence[str]] = None,
+    ):
         _validate_transport_endpoint(endpoint, self.path, config_profile=self.config_profile)
         if env_overrides != {"VERSIONKEEPING_PUBLICATION_ENDPOINT": endpoint}:
             raise PolicyGate("GIT_CONFIG_ENVIRONMENT_OVERRIDE_REJECTED")
@@ -1748,15 +1854,22 @@ class GitRepository:
                 break
         if index == len(args) or args[index] not in {"ls-remote", "fetch", "push"}:
             raise PolicyGate("GIT_CREDENTIAL_TRANSPORT_REQUIRED")
+        policy_env_overrides = (
+            {"VERSIONKEEPING_PUBLICATION_POLICY_ENDPOINT": endpoint}
+            if policy_config_args
+            else None
+        )
         self._establish_inert_policy(
             config_args=policy_config_args,
-            env_overrides=(
-                {"VERSIONKEEPING_PUBLICATION_POLICY_ENDPOINT": endpoint}
-                if policy_config_args
-                else None
-            ),
+            env_overrides=policy_env_overrides,
             refresh_skipped_hooks=True,
         )
+        if expected_pre_push_hooks is not None:
+            self._require_skipped_pre_push_hooks_unchanged(
+                expected_pre_push_hooks,
+                config_args=policy_config_args,
+                env_overrides=policy_env_overrides,
+            )
         return self._run_raw(args, check=check, env_overrides=env_overrides,
                              credential_endpoint=endpoint)
 
@@ -2167,10 +2280,12 @@ class GitRepository:
                 "--get-regexp",
                 r"^hook\..*\.(event|enabled)$",
             ],
-            allowed=(1,),
+            check=False,
             env_overrides=env_overrides,
             raw_newlines=True,
         )
+        if listed.returncode not in (0, 1):
+            raise PolicyGate("GIT_CONFIGURATION_UNAVAILABLE")
         fields = listed.stdout.split("\0")
         if fields and fields[-1] == "":
             fields.pop()
@@ -2185,18 +2300,103 @@ class GitRepository:
         # derives the repository's own. The default profile asks Git with the
         # override left out, which also honors a user-level setting.
         hardened = self.config_profile == "hardened"
-        located = self._run_raw(
+        located_result = self._run_raw(
             ["rev-parse", "--git-common-dir"]
             if hardened
             else [*config_args, "rev-parse", "--git-path", "hooks"],
+            check=False,
             env_overrides=None if hardened else env_overrides,
             raw_newlines=True,
             ordinary_hooks_directory=not hardened,
-        ).stdout.removesuffix("\n")
+        )
+        if located_result.returncode != 0:
+            raise PolicyGate("GIT_HOOKS_DIRECTORY_UNAVAILABLE")
+        located = located_result.stdout.removesuffix("\n")
         if not located or "\0" in located:
             raise PolicyGate("GIT_HOOKS_DIRECTORY_UNAVAILABLE")
         directory = self.path / located / "hooks" if hardened else self.path / located
         return _skipped_hook_names(entries, directory)
+
+    @staticmethod
+    def _endpoint_policy_context(
+        endpoint: str,
+    ) -> tuple[list[str], dict[str, str]]:
+        alias = f"versionkeeping-publication-{secrets.token_hex(16)}"
+        env_name = "VERSIONKEEPING_PUBLICATION_POLICY_ENDPOINT"
+        return (
+            [f"--config-env=remote.{alias}.url={env_name}"],
+            {env_name: endpoint},
+        )
+
+    def _collect_skipped_pre_push_hooks(
+        self,
+        *,
+        config_args: Sequence[str] = (),
+        env_overrides: Optional[Dict[str, str]] = None,
+    ) -> list[str]:
+        """List skipped `pre-push` hooks freshly across base and endpoint configs."""
+        try:
+            plain_names = self._repository_skipped_hook_names()
+            endpoint_names = (
+                self._repository_skipped_hook_names(
+                    config_args=config_args,
+                    env_overrides=env_overrides,
+                )
+                if config_args
+                else []
+            )
+        except (PolicyGate, RuntimeError, OSError) as error:
+            self._skipped_hooks_list_failed = True
+            raise _wrap_skipped_hooks_listing_error(error) from error
+        merged: list[str] = []
+        for source in (plain_names, endpoint_names):
+            for name in source:
+                if name not in self._skipped_hooks_seen:
+                    self._skipped_hooks_seen.append(name)
+                if name not in merged:
+                    merged.append(name)
+        return [
+            name
+            for name in sorted(
+                merged,
+                key=lambda item: (item.endswith("(hook file)"), merged.index(item)),
+            )
+            if name.partition(" ")[0] == "pre-push"
+        ]
+
+    def skipped_pre_push_hooks(self, endpoint: str) -> list[str]:
+        """List every skipped `pre-push` hook visible with or without `endpoint`."""
+        policy_config_args, policy_env_overrides = self._endpoint_policy_context(
+            endpoint
+        )
+        return self._collect_skipped_pre_push_hooks(
+            config_args=policy_config_args,
+            env_overrides=policy_env_overrides,
+        )
+
+    def _require_skipped_pre_push_hooks_unchanged(
+        self,
+        expected: Sequence[str],
+        *,
+        config_args: Sequence[str] = (),
+        env_overrides: Optional[Dict[str, str]] = None,
+    ) -> None:
+        observed = self._collect_skipped_pre_push_hooks(
+            config_args=config_args,
+            env_overrides=env_overrides,
+        )
+        expected_list = list(expected)
+        added = [hook for hook in observed if hook not in expected_list]
+        removed = [hook for hook in expected_list if hook not in observed]
+        if added or removed or observed != expected_list:
+            raise PolicyGate(
+                "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
+                added=added,
+                removed=removed,
+                message=_format_skipped_pre_push_hooks_drift_message(
+                    added, removed
+                ),
+            )
 
     @staticmethod
     def _format_skipped_hooks_notice(names: list[str] | None) -> str | None:
@@ -2347,6 +2547,7 @@ def _blocked(request: PublicationRequest, gate: PolicyGate) -> dict:
         "target_only_shas": [],
         "fast_forward": False,
         "rewrite_required": False,
+        "skipped_pre_push_hooks": None,
         "push": None,
         "postchecks": [],
     }
@@ -2760,9 +2961,16 @@ def _run_endpoint(
     suffix: Sequence[str] = (),
     *,
     check: bool = False,
+    expected_pre_push_hooks: Optional[Sequence[str]] = None,
 ) -> subprocess.CompletedProcess:
     alias = f"versionkeeping-publication-{secrets.token_hex(16)}"
     env_name = "VERSIONKEEPING_PUBLICATION_ENDPOINT"
+    kwargs: dict[str, Any] = {
+        "check": check,
+        "env_overrides": {env_name: endpoint},
+    }
+    if expected_pre_push_hooks is not None:
+        kwargs["expected_pre_push_hooks"] = expected_pre_push_hooks
     return repo.run_transport(
         [
             "-c",
@@ -2776,8 +2984,7 @@ def _run_endpoint(
             *suffix,
         ],
         endpoint,
-        check=check,
-        env_overrides={env_name: endpoint},
+        **kwargs,
     )
 
 
@@ -3081,6 +3288,7 @@ def _snapshot(
                 start_advertised=start_advertised,
                 creation_base=creation_base,
             )
+        skipped_pre_push_hooks = tuple(repo.skipped_pre_push_hooks(endpoint))
         return RepositorySnapshot(
             remote=remote,
             ref=ref,
@@ -3090,6 +3298,7 @@ def _snapshot(
             target=target,
             start_is_ancestor=start_is_ancestor,
             config_profile=repo.config_profile,
+            skipped_pre_push_hooks=skipped_pre_push_hooks,
         )
     except PolicyGate as gate:
         gate.retain_context(context)

@@ -12,6 +12,7 @@ from typing import Any, IO
 from .adapter import (
     GitRepository,
     MalformedRequest,
+    PRE_PUSH_HOOK_CHECK_CODES,
     PolicyGate,
     SHA_RE,
     _config_digest,
@@ -19,6 +20,7 @@ from .adapter import (
     _ensure_commits,
     _bind_request_object_format,
     _guard_repository,
+    _is_valid_skipped_pre_push_hooks,
     _object_format,
     _probe_default_branch,
     _probe_ref,
@@ -42,6 +44,7 @@ PLAN_KEYS = {
     "target_only_shas",
     "fast_forward",
     "rewrite_required",
+    "skipped_pre_push_hooks",
     "push",
     "postchecks",
 }
@@ -110,7 +113,12 @@ def _require(condition: bool, message: str) -> None:
 
 def validate_ready_plan(raw: Any) -> tuple[dict, Any]:
     """Validate and return a ready plan plus its normalized request."""
-    _require(isinstance(raw, dict) and set(raw) == PLAN_KEYS, "plan fields differ")
+    _require(isinstance(raw, dict), "plan fields differ")
+    _require(
+        "skipped_pre_push_hooks" in raw,
+        "plan is missing skipped_pre_push_hooks; create a new plan",
+    )
+    _require(set(raw) == PLAN_KEYS, "plan fields differ")
     _require(
         type(raw["schema_version"]) is int and raw["schema_version"] == 1,
         "plan schema_version must be integer 1",
@@ -183,6 +191,10 @@ def validate_ready_plan(raw: Any) -> tuple[dict, Any]:
         )
     _require(type(raw["fast_forward"]) is bool, "fast_forward must be boolean")
     _require(type(raw["rewrite_required"]) is bool, "rewrite_required must be boolean")
+    _require(
+        _is_valid_skipped_pre_push_hooks(raw["skipped_pre_push_hooks"]),
+        "skipped_pre_push_hooks must be a list of distinct strings",
+    )
 
     push = raw["push"]
     _require(
@@ -377,6 +389,7 @@ def execute_repository(
                     push["lease"],
                 ],
                 [push["refspec"]],
+                expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
             )
             if result.returncode != 0:
                 raise PolicyGate("PUSH_FAILED", returncode=result.returncode)
@@ -398,6 +411,8 @@ def execute_repository(
                 "postchecks": plan["postchecks"],
             }
         except PolicyGate as gate:
+            if gate.code in PRE_PUSH_HOOK_CHECK_CODES:
+                return _blocked(plan, gate, push_attempted=False)
             if push_attempted and gate.code != "POST_PUSH_REF_MISMATCH":
                 return _post_push_unknown(plan, request, gate.code)
             return _blocked(plan, gate, push_attempted=push_attempted)

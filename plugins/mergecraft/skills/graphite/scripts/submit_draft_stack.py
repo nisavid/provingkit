@@ -185,6 +185,7 @@ _EMPTY_HOOKS: tempfile.TemporaryDirectory[str] | None = None
 _HOOK_SWITCH_VERIFIED: set[tuple[str, str]] = set()
 _SKIPPED_HOOKS_REPORTING = False
 _SKIPPED_HOOKS_REPORTED = False
+_EXPECTED_SUBMIT_PRE_PUSH_HOOKS: list[str] | None = None
 
 
 @contextmanager
@@ -201,8 +202,23 @@ def _report_skipped_hooks_once() -> Iterator[None]:
         _SKIPPED_HOOKS_REPORTED = previous_reported
 
 
+@contextmanager
+def _expected_submit_pre_push_hooks(expected: list[str]) -> Iterator[None]:
+    global _EXPECTED_SUBMIT_PRE_PUSH_HOOKS
+    previous = _EXPECTED_SUBMIT_PRE_PUSH_HOOKS
+    _EXPECTED_SUBMIT_PRE_PUSH_HOOKS = list(expected)
+    try:
+        yield
+    finally:
+        _EXPECTED_SUBMIT_PRE_PUSH_HOOKS = previous
+
+
 class GraphiteTransportError(PublicationError):
     """The requested Graphite transport cannot be bound safely."""
+
+
+class _PreSubmitHookCheckFailed(GraphiteTransportError):
+    """Stopped before `gt submit` because pre-push hooks drifted or could not be listed."""
 
 
 def _canonical(value: Any) -> bytes:
@@ -1228,11 +1244,27 @@ def _run(
     executable = Path(arguments[0]).name if arguments else ""
     if executable in {"git", "gt"}:
         _establish_inert_git_policy(cwd)
+        if _EXPECTED_SUBMIT_PRE_PUSH_HOOKS is not None and arguments[:2] == [
+            "gt",
+            "submit",
+        ]:
+            try:
+                observed = _skipped_pre_push_hooks(cwd)
+                _require_skipped_pre_push_hooks_unchanged(
+                    _EXPECTED_SUBMIT_PRE_PUSH_HOOKS,
+                    observed,
+                )
+            except GraphiteTransportError as error:
+                raise _PreSubmitHookCheckFailed(str(error)) from error
     return _run_raw(arguments, cwd=cwd, timeout=timeout)
 
 
 def _parse_git_maybe_bool(value: str | None) -> bool | None:
-    """Return True, False, or None when Git ignores `value` as a boolean."""
+    """Return True, False, or None when Git ignores `value` as a boolean.
+
+    In-range `0b` numbers always return True: whether Git parses `0b` depends
+    on its C library, so treating them as on can only over-report a hook.
+    """
     if value is None:
         return True
     if not value.isascii():
@@ -1253,7 +1285,57 @@ def _parse_git_maybe_bool(value: str | None) -> bool | None:
     base = {"0x": 16, "0b": 2}.get(digits[:2], 8 if digits[0] == "0" else 10)
     scale = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[unit]
     number = (-1 if sign == "-" else 1) * int(digits, base) * scale
-    return (number != 0) if -(1 << 31) <= number < (1 << 31) else None
+    if not -(1 << 31) <= number < (1 << 31):
+        return None
+    return True if base == 2 else (number != 0)
+
+
+def _os_error_reason(error: OSError) -> str:
+    if error.strerror:
+        return error.strerror
+    if error.errno is not None:
+        return os.strerror(error.errno)
+    return type(error).__name__
+
+
+def _validate_skipped_pre_push_hooks(value: Any) -> None:
+    if (
+        not isinstance(value, list)
+        or not all(isinstance(item, str) and bool(item) for item in value)
+        or len(value) != len(set(value))
+    ):
+        raise GraphiteTransportError(
+            "plan skipped_pre_push_hooks must be a list of distinct strings; "
+            "create a new plan"
+        )
+
+
+def _format_skipped_pre_push_hooks_drift_message(
+    added: list[str], removed: list[str]
+) -> str:
+    parts: list[str] = []
+    if added:
+        parts.append("added: " + "; ".join(added))
+    if removed:
+        parts.append("removed: " + "; ".join(removed))
+    if parts:
+        return (
+            "skipped pre-push hooks changed since planning ("
+            + "; ".join(parts)
+            + "); create a new plan"
+        )
+    return "skipped pre-push hooks order changed since planning; create a new plan"
+
+
+def _require_skipped_pre_push_hooks_unchanged(
+    expected: list[str], observed: list[str]
+) -> None:
+    added = [hook for hook in observed if hook not in expected]
+    removed = [hook for hook in expected if hook not in observed]
+    if added or removed or observed != expected:
+        raise GraphiteTransportError(
+            _format_skipped_pre_push_hooks_drift_message(added, removed)
+        )
 
 
 def _skipped_hook_names(
@@ -1294,6 +1376,21 @@ def _skipped_hook_names(
         for name, is_off in switched_off.items()
         if is_off and name in DISABLED_HOOK_EVENTS
     }
+    hooks_dir: Path | None = None
+    if hooks_directory is not None:
+        try:
+            directory_stat = os.stat(hooks_directory)
+        except (FileNotFoundError, NotADirectoryError):
+            hooks_dir = None
+        except OSError as error:
+            reason = _os_error_reason(error)
+            raise GraphiteTransportError(
+                "cannot list skipped Git hooks: hooks directory could not be "
+                f"checked ({reason})"
+            ) from error
+        else:
+            if stat.S_ISDIR(directory_stat.st_mode):
+                hooks_dir = hooks_directory
     names: list[str] = []
     for event in DISABLED_HOOK_EVENTS:
         for name, scope in scopes.items():
@@ -1311,18 +1408,38 @@ def _skipped_hook_names(
             names.append(
                 f"{event} (configured hook {json.dumps(name)}, {label} configuration)"
             )
-        if hooks_directory is None:
+        if hooks_dir is None:
             continue
         # This tool always keeps hook files out through `core.hooksPath`, and
         # some Git versions still run the file when its event is switched off,
         # so an executable hook file is named either way.
-        candidate = hooks_directory / event
+        candidate = hooks_dir / event
         try:
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                names.append(f"{event} (hook file)")
-        except OSError:
+            file_stat = os.stat(candidate)
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except OSError as error:
+            reason = _os_error_reason(error)
+            raise GraphiteTransportError(
+                f"cannot list skipped Git hooks: {event} hook file could not "
+                f"be checked ({reason})"
+            ) from error
+        if stat.S_ISREG(file_stat.st_mode) and os.access(candidate, os.X_OK):
+            names.append(f"{event} (hook file)")
     return names
+
+
+def _skipped_pre_push_hooks(root: Path) -> list[str]:
+    try:
+        names = _repository_skipped_hook_names(root)
+    except GraphiteTransportError as error:
+        detail = str(error)
+        if detail.startswith("cannot list skipped Git hooks:"):
+            raise
+        raise GraphiteTransportError(
+            f"cannot list skipped Git hooks: {detail}"
+        ) from error
+    return [name for name in names if name.partition(" ")[0] == "pre-push"]
 
 
 def _repository_skipped_hook_names(root: Path) -> list[str]:
@@ -2133,6 +2250,7 @@ def build_plan(request: dict[str, Any]) -> dict[str, Any]:
     )
     mutation_inventory["repository_binding"] = repository_binding
     preimages = [_live_preimage(entry, request["repository"]) for entry in candidates]
+    skipped_pre_push_hooks = _skipped_pre_push_hooks(root)
     unsigned = {
         "schema_version": SCHEMA_VERSION,
         "request": request,
@@ -2140,12 +2258,17 @@ def build_plan(request: dict[str, Any]) -> dict[str, Any]:
         "mutation_inventory": mutation_inventory,
         "snapshot": snapshot,
         "preimages": preimages,
+        "skipped_pre_push_hooks": skipped_pre_push_hooks,
     }
     return {**unsigned, "content_sha256": _sha_bytes(_canonical(unsigned))}
 
 
 def _load_plan(path: Path) -> dict[str, Any]:
     plan = _strict_json(path)
+    if "skipped_pre_push_hooks" not in plan:
+        raise GraphiteTransportError(
+            "plan is missing skipped_pre_push_hooks; create a new plan"
+        )
     _exact_keys(
         plan,
         {
@@ -2155,6 +2278,7 @@ def _load_plan(path: Path) -> dict[str, Any]:
             "mutation_inventory",
             "snapshot",
             "preimages",
+            "skipped_pre_push_hooks",
             "content_sha256",
         },
         "plan",
@@ -2166,6 +2290,7 @@ def _load_plan(path: Path) -> dict[str, Any]:
     del unsigned["content_sha256"]
     if not isinstance(supplied, str) or supplied != _sha_bytes(_canonical(unsigned)):
         raise GraphiteTransportError("plan content digest does not match")
+    _validate_skipped_pre_push_hooks(plan["skipped_pre_push_hooks"])
     return plan
 
 
@@ -2425,6 +2550,11 @@ def _handoff_entry(
 
 
 def execute(plan: dict[str, Any], output_path: Path) -> dict[str, Any]:
+    if not isinstance(plan, dict) or "skipped_pre_push_hooks" not in plan:
+        raise GraphiteTransportError(
+            "plan is missing skipped_pre_push_hooks; create a new plan"
+        )
+    _validate_skipped_pre_push_hooks(plan["skipped_pre_push_hooks"])
     receipt_root = prepare_receipt_store()
     root = Path(plan["request"]["repository_root"])
     lock_entries = sorted(
@@ -2450,24 +2580,31 @@ def execute(plan: dict[str, Any], output_path: Path) -> dict[str, Any]:
             )
         rebuilt = build_plan(plan["request"])
         if rebuilt != plan:
+            _require_skipped_pre_push_hooks_unchanged(
+                plan["skipped_pre_push_hooks"],
+                rebuilt["skipped_pre_push_hooks"],
+            )
             raise GraphiteTransportError(
                 "live state or candidate inputs drifted from plan"
             )
         command_error: str | None = None
         try:
-            _run(
-                [
-                    "gt",
-                    "submit",
-                    "--no-stack",
-                    "--draft",
-                    "--no-edit",
-                    "--no-ai",
-                    "--no-interactive",
-                ],
-                cwd=root,
-                timeout=MUTATION_TIMEOUT_SECONDS,
-            )
+            with _expected_submit_pre_push_hooks(plan["skipped_pre_push_hooks"]):
+                _run(
+                    [
+                        "gt",
+                        "submit",
+                        "--no-stack",
+                        "--draft",
+                        "--no-edit",
+                        "--no-ai",
+                        "--no-interactive",
+                    ],
+                    cwd=root,
+                    timeout=MUTATION_TIMEOUT_SECONDS,
+                )
+        except _PreSubmitHookCheckFailed:
+            raise
         except GraphiteTransportError as error:
             command_error = str(error)
         handoffs: list[dict[str, Any]] = []

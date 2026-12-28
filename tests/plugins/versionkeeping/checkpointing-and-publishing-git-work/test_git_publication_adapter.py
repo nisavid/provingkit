@@ -1869,7 +1869,18 @@ class RepositoryPlanningTests(unittest.TestCase):
                     result = self.plan(raw_request(self.start, source))
                 self.assertEqual(result["status"], "ready", result)
                 self.assertEqual(self._notices(stderr.getvalue()), [notice])
-                # The plan document itself does not change with the hooks.
+                self.assertEqual(without_hooks.get("skipped_pre_push_hooks"), [])
+                expected_pre_push = (
+                    [
+                        'pre-push (configured hook "large files", global configuration)',
+                        "pre-push (hook file)",
+                    ]
+                    if profile == "host-compatible" and configured
+                    else ["pre-push (hook file)"]
+                )
+                self.assertEqual(
+                    result.get("skipped_pre_push_hooks"), expected_pre_push
+                )
                 self.assertEqual(set(result), set(without_hooks))
                 self.assertNotIn(secret, stderr.getvalue() + json.dumps(result))
         self.assertFalse(marker.exists())
@@ -1968,20 +1979,27 @@ class RepositoryPlanningTests(unittest.TestCase):
 
         false_values = (
             "", "false", "FALSE", "False", "no", "NO", "off", "OFF",
-            "0", "00", "000", "+0", "-0", "0x0", "0X00", "0b0", "0B0",
-            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k", "0b00k",
+            "0", "00", "000", "+0", "-0", "0x0", "0X00",
+            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k",
             " 0", "\t0", "\n0", "\v0", "\f0", "\r0", " 00k",
         )
         true_values = (
             None, "true", "TRUE", "True", "yes", "YES", "on", "ON",
-            "1", "01", "010", "0x1", "0b1", "-1", "+1", "2", "1k", " 1",
+            "1", "01", "010", "0x1", "0b0", "0B0", "+0b0", "-0b0", " 0b0",
+            "0b00k", "0b1", "0B1", "+0b1", "-0b1", " 0b1", "0b1k",
+            "-0b10000000000000000000000000000000",
+            "0b1111111111111111111111111111111",
+            "-1", "+1", "2", "1k", " 1",
             "2147483647", "-2147483648", "2097151k", "-2097152k", "1g", "-2g",
             "2047m", "-2048m", "0x7fffffff", "-0x80000000", "017777777777",
             "-020000000000",
         )
         ignored_values = (
             "maybe", "f", "n", "t", "y", "0.0", "0 ", "0\n", "0 k", "0kb",
-            "08", "09", "0x", "0b", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            "08", "09", "0x", "0b", "0b2", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            "0b10000000000000000000000000000000",
+            "-0b10000000000000000000000000000001",
+            "0b10g",
             " false", "false ", "2147483648", "-2147483649", "2097152k",
             "-2097153k", "2048m", "-2049m", "2g", "-3g", "99999999999999999999",
             "1" + "0" * 5000, "\u0660", "0\u212a", "\u00a00", "ye\u017f",
@@ -2024,10 +2042,24 @@ class RepositoryPlanningTests(unittest.TestCase):
                         after_true,
                     )
 
+        for value in ("0b0", "0B0", "-0b0", " 0b00k"):
+            with self.subTest(event_alone=value):
+                self.assertEqual(
+                    adapter._skipped_hook_names(
+                        [*base, ("local", "hook.pre-push.enabled", value)],
+                        None,
+                    ),
+                    named,
+                )
+
         for first, second, expected in (
             ("false", "maybe", []),
             ("00", "2147483648", []),
             ("true", "maybe", named),
+            ("false", "0b1", named),
+            ("true", "0b0", named),
+            ("false", "0b0", named),
+            ("true", "0b00k", named),
         ):
             with self.subTest(event_switch=(first, second)):
                 self.assertEqual(
@@ -3390,6 +3422,132 @@ class RepositoryPlanningTests(unittest.TestCase):
                     "this run and not run in it: pre-push (hook file)"
                 ],
             )
+
+    def test_hasconfig_pre_push_hooks_visible_only_with_or_without_endpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._pushurl_hasconfig_fixture(Path(td).resolve())
+            repo = fx["repo"]
+            home = fx["home"]
+            push_remote = fx["push_remote"]
+            endpoint_token = fx["endpoint_token"]
+            marker = Path(td) / "hasconfig-hook-ran"
+            secret = "hasconfig-plan-secret-4e1a9d"
+
+            # Hook file visible ONLY without the push endpoint configuration:
+            # `.git/hooks/pre-push` is active for ordinary commands, while a
+            # push-endpoint conditional include points `core.hooksPath` to
+            # `/dev/null`. The plan notice names it, and `skipped_pre_push_hooks`
+            # must include it too.
+            hooks_dir = repo / ".git/hooks"
+            hooks_dir.mkdir(exist_ok=True)
+            hook_file = hooks_dir / "pre-push"
+            hook_file.write_text(
+                f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+                encoding="utf-8",
+            )
+            hook_file.chmod(0o700)
+            dev_null_include = home / "dev-null-hooks.gitconfig"
+            dev_null_include.write_text("[core]\n\thooksPath = /dev/null\n", encoding="utf-8")
+            (home / ".gitconfig").write_text(
+                f'[includeIf "hasconfig:remote.*.url:{push_remote}"]\n'
+                f"\tpath = {dev_null_include}\n",
+                encoding="utf-8",
+            )
+            with self._notice_environment(home, "host-compatible"):
+                pub_plan = plan_repository(repo, fx["pub_request"])
+                del_plan = plan_remote_ref_deletion(repo, fx["del_request"])
+            self.assertEqual(pub_plan["status"], "ready", pub_plan)
+            self.assertEqual(del_plan["status"], "ready", del_plan)
+            self.assertEqual(
+                pub_plan.get("skipped_pre_push_hooks"), ["pre-push (hook file)"]
+            )
+            self.assertEqual(
+                del_plan.get("skipped_pre_push_hooks"), ["pre-push (hook file)"]
+            )
+            self.assertNotIn(secret, json.dumps(pub_plan) + json.dumps(del_plan))
+            self.assertNotIn(endpoint_token, json.dumps(pub_plan) + json.dumps(del_plan))
+
+            # Removing the non-endpoint-only hook stops both executors.
+            hook_file.unlink()
+            pub_bytes, pub_digest = self._reviewed_json(pub_plan)
+            del_bytes, del_digest = self._reviewed_json(del_plan)
+            with self._notice_environment(home, "host-compatible"):
+                pub_exec = execute_repository(repo, pub_bytes, pub_digest)
+                del_exec = execute_remote_ref_deletion(repo, del_bytes, del_digest)
+            self.assertEqual(pub_exec["status"], "blocked", pub_exec)
+            self.assertFalse(pub_exec["push_attempted"])
+            self.assertIn("pre-push (hook file)", json.dumps(pub_exec["reasons"]))
+            self.assertEqual(del_exec["status"], "blocked", del_exec)
+            self.assertFalse(del_exec["deletion_attempted"])
+            self.assertIn("pre-push (hook file)", json.dumps(del_exec["reasons"]))
+
+            # Hook file visible ONLY with the push endpoint configuration.
+            push_only_hooks = home / "push-only-hooks"
+            push_only_hooks.mkdir(mode=0o700)
+            (push_only_hooks / "pre-push").write_text(
+                f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+                encoding="utf-8",
+            )
+            (push_only_hooks / "pre-push").chmod(0o700)
+            push_hooks_include = home / "push-hooks.gitconfig"
+            push_hooks_include.write_text(
+                f"[core]\n\thooksPath = {push_only_hooks}\n", encoding="utf-8"
+            )
+            (home / ".gitconfig").write_text(
+                f'[includeIf "hasconfig:remote.*.url:{push_remote}"]\n'
+                f"\tpath = {push_hooks_include}\n",
+                encoding="utf-8",
+            )
+            with self._notice_environment(home, "host-compatible"):
+                pub_plan2 = plan_repository(repo, fx["pub_request"])
+                del_plan2 = plan_remote_ref_deletion(repo, fx["del_request"])
+            self.assertEqual(pub_plan2["status"], "ready", pub_plan2)
+            self.assertEqual(del_plan2["status"], "ready", del_plan2)
+            self.assertEqual(
+                pub_plan2.get("skipped_pre_push_hooks"), ["pre-push (hook file)"]
+            )
+            self.assertEqual(
+                del_plan2.get("skipped_pre_push_hooks"), ["pre-push (hook file)"]
+            )
+
+            # Configured hooks visible only with or only without push endpoint.
+            with adapter.GitRepository(repo, config_profile="host-compatible") as handle:
+                honors_switch = switches_off_configured_hooks(handle.git_executable)
+            if honors_switch:
+                push_cfg_include = home / "push-cfg.gitconfig"
+                push_cfg_include.write_text(
+                    '[hook "only-with-endpoint"]\n'
+                    "\tevent = pre-push\n"
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    '[hook "only-without-endpoint"]\n'
+                    "\tenabled = false\n",
+                    encoding="utf-8",
+                )
+                (home / ".gitconfig").write_text(
+                    '[hook "only-without-endpoint"]\n'
+                    "\tevent = pre-push\n"
+                    f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                    f'[includeIf "hasconfig:remote.*.url:{push_remote}"]\n'
+                    f"\tpath = {push_cfg_include}\n",
+                    encoding="utf-8",
+                )
+                expected_hooks = [
+                    'pre-push (configured hook "only-without-endpoint", global configuration)',
+                    'pre-push (configured hook "only-with-endpoint", global configuration)',
+                ]
+                with self._notice_environment(home, "host-compatible"):
+                    pub_plan3 = plan_repository(repo, fx["pub_request"])
+                    del_plan3 = plan_remote_ref_deletion(repo, fx["del_request"])
+                self.assertEqual(pub_plan3["status"], "ready", pub_plan3)
+                self.assertEqual(del_plan3["status"], "ready", del_plan3)
+                self.assertEqual(
+                    pub_plan3.get("skipped_pre_push_hooks"), expected_hooks
+                )
+                self.assertEqual(
+                    del_plan3.get("skipped_pre_push_hooks"), expected_hooks
+                )
+                self.assertNotIn(secret, json.dumps(pub_plan3) + json.dumps(del_plan3))
+            self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

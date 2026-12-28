@@ -2487,20 +2487,27 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
 
         false_values = (
             "", "false", "FALSE", "False", "no", "NO", "off", "OFF",
-            "0", "00", "000", "+0", "-0", "0x0", "0X00", "0b0", "0B0",
-            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k", "0b00k",
+            "0", "00", "000", "+0", "-0", "0x0", "0X00",
+            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k",
             " 0", "\t0", "\n0", "\v0", "\f0", "\r0", " 00k",
         )
         true_values = (
             None, "true", "TRUE", "True", "yes", "YES", "on", "ON",
-            "1", "01", "010", "0x1", "0b1", "-1", "+1", "2", "1k", " 1",
+            "1", "01", "010", "0x1", "0b0", "0B0", "+0b0", "-0b0", " 0b0",
+            "0b00k", "0b1", "0B1", "+0b1", "-0b1", " 0b1", "0b1k",
+            "-0b10000000000000000000000000000000",
+            "0b1111111111111111111111111111111",
+            "-1", "+1", "2", "1k", " 1",
             "2147483647", "-2147483648", "2097151k", "-2097152k", "1g", "-2g",
             "2047m", "-2048m", "0x7fffffff", "-0x80000000", "017777777777",
             "-020000000000",
         )
         ignored_values = (
             "maybe", "f", "n", "t", "y", "0.0", "0 ", "0\n", "0 k", "0kb",
-            "08", "09", "0x", "0b", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            "08", "09", "0x", "0b", "0b2", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            "0b10000000000000000000000000000000",
+            "-0b10000000000000000000000000000001",
+            "0b10g",
             " false", "false ", "2147483648", "-2147483649", "2097152k",
             "-2097153k", "2048m", "-2049m", "2g", "-3g", "99999999999999999999",
             "1" + "0" * 5000, "\u0660", "0\u212a", "\u00a00", "ye\u017f",
@@ -2543,10 +2550,24 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                         after_true,
                     )
 
+        for value in ("0b0", "0B0", "-0b0", " 0b00k"):
+            with self.subTest(event_alone=value):
+                self.assertEqual(
+                    module.skipped_hook_names(
+                        [*base, ("local", "hook.pre-push.enabled", value)],
+                        None,
+                    ),
+                    named,
+                )
+
         for first, second, expected in (
             ("false", "maybe", []),
             ("00", "2147483648", []),
             ("true", "maybe", named),
+            ("false", "0b1", named),
+            ("true", "0b0", named),
+            ("false", "0b0", named),
+            ("true", "0b00k", named),
         ):
             with self.subTest(event_switch=(first, second)):
                 self.assertEqual(

@@ -6,12 +6,13 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import chdir, nullcontext, redirect_stderr, redirect_stdout
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -909,20 +910,27 @@ class GraphiteTransportTests(unittest.TestCase):
 
         false_values = (
             "", "false", "FALSE", "False", "no", "NO", "off", "OFF",
-            "0", "00", "000", "+0", "-0", "0x0", "0X00", "0b0", "0B0",
-            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k", "0b00k",
+            "0", "00", "000", "+0", "-0", "0x0", "0X00",
+            "0k", "0K", "0m", "0M", "0g", "0G", "00k", "0x0k", "-0k",
             " 0", "\t0", "\n0", "\v0", "\f0", "\r0", " 00k",
         )
         true_values = (
             None, "true", "TRUE", "True", "yes", "YES", "on", "ON",
-            "1", "01", "010", "0x1", "0b1", "-1", "+1", "2", "1k", " 1",
+            "1", "01", "010", "0x1", "0b0", "0B0", "+0b0", "-0b0", " 0b0",
+            "0b00k", "0b1", "0B1", "+0b1", "-0b1", " 0b1", "0b1k",
+            "-0b10000000000000000000000000000000",
+            "0b1111111111111111111111111111111",
+            "-1", "+1", "2", "1k", " 1",
             "2147483647", "-2147483648", "2097151k", "-2097152k", "1g", "-2g",
             "2047m", "-2048m", "0x7fffffff", "-0x80000000", "017777777777",
             "-020000000000",
         )
         ignored_values = (
             "maybe", "f", "n", "t", "y", "0.0", "0 ", "0\n", "0 k", "0kb",
-            "08", "09", "0x", "0b", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            "08", "09", "0x", "0b", "0b2", "0xk", "0bk", "0o0", "+", "+-0", "0_0",
+            "0b10000000000000000000000000000000",
+            "-0b10000000000000000000000000000001",
+            "0b10g",
             " false", "false ", "2147483648", "-2147483649", "2097152k",
             "-2097153k", "2048m", "-2049m", "2g", "-3g", "99999999999999999999",
             "1" + "0" * 5000, "\u0660", "0\u212a", "\u00a00", "ye\u017f",
@@ -965,10 +973,24 @@ class GraphiteTransportTests(unittest.TestCase):
                         after_true,
                     )
 
+        for value in ("0b0", "0B0", "-0b0", " 0b00k"):
+            with self.subTest(event_alone=value):
+                self.assertEqual(
+                    GRAPHITE._skipped_hook_names(
+                        [*base, ("local", "hook.pre-push.enabled", value)],
+                        None,
+                    ),
+                    named,
+                )
+
         for first, second, expected in (
             ("false", "maybe", []),
             ("00", "2147483648", []),
             ("true", "maybe", named),
+            ("false", "0b1", named),
+            ("true", "0b0", named),
+            ("false", "0b0", named),
+            ("true", "0b00k", named),
         ):
             with self.subTest(event_switch=(first, second)):
                 self.assertEqual(
@@ -2764,6 +2786,7 @@ class GraphiteTransportTests(unittest.TestCase):
                 "gt_trunk_sha256": "e" * 64,
             },
             "preimages": [None],
+            "skipped_pre_push_hooks": [],
         }
         return {
             **unsigned,
@@ -2771,6 +2794,8 @@ class GraphiteTransportTests(unittest.TestCase):
         }
 
     def test_build_plan_binds_exact_local_refs_and_separates_candidates(self) -> None:
+        self.initialize_git_repository()
+
         def completed(value: str) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess([], 0, value, "")
 
@@ -2810,6 +2835,7 @@ class GraphiteTransportTests(unittest.TestCase):
 
         self.assertEqual(plan["request"], self.request())
         self.assertEqual(plan["candidates"], [self.candidate])
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), [])
         self.assertEqual(
             plan["mutation_inventory"]["repository_binding"],
             {"binding": "bound"},
@@ -2855,6 +2881,7 @@ class GraphiteTransportTests(unittest.TestCase):
             self.build_plan_with_metadata(metadata)
 
     def test_plan_accepts_the_exact_metadata_chain(self) -> None:
+        self.initialize_git_repository()
         metadata = self.graphite_metadata(
             [
                 ("main", None, self.base_oid, "TRUNK"),
@@ -2864,6 +2891,7 @@ class GraphiteTransportTests(unittest.TestCase):
 
         plan = self.build_plan_with_metadata(metadata)
 
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), [])
         self.assertEqual(
             plan["mutation_inventory"]["branches"],
             [
@@ -3971,6 +3999,610 @@ sys.stdout.buffer.write(sys.stdin.buffer.read())
                     cwd=self.root,
                     operation="audit",
                 )
+
+
+class GraphitePrePushHookPlanTests(unittest.TestCase):
+    """Real planner and executor checks with real Git and stand-in gt/GitHub."""
+
+    def setUp(self) -> None:
+        self.addCleanup(GRAPHITE._HOOK_SWITCH_VERIFIED.clear)
+        GRAPHITE._HOOK_SWITCH_VERIFIED.clear()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name).resolve()
+        self.setup_home = self.base / "setup-home"
+        self.setup_home.mkdir(mode=0o700)
+        self.home = self.base / "home"
+        self.home.mkdir(mode=0o700)
+        (self.home / ".gitconfig").write_text("", encoding="utf-8")
+        self.state_home = self.base / "state"
+        self.state_home.mkdir(mode=0o700)
+        self.repo = self.base / "repo"
+        self.repo.mkdir(mode=0o700)
+
+        iso_env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "HOME": str(self.setup_home),
+            "XDG_CONFIG_HOME": str(self.setup_home / "xdg"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
+        }
+
+        def plain_git(*args: str) -> str:
+            return subprocess.run(
+                ["/usr/bin/git", *args],
+                cwd=self.repo,
+                env=iso_env,
+                text=True,
+                capture_output=True,
+                check=True,
+            ).stdout.strip()
+
+        plain_git("init", "-q", "-b", "main")
+        (self.repo / "candidate.txt").write_text("1\n2\n3\n", encoding="utf-8")
+        plain_git("add", "candidate.txt")
+        plain_git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        )
+        self.base_oid = plain_git("rev-parse", "HEAD")
+        plain_git("checkout", "-q", "-b", "feature")
+        (self.repo / "candidate.txt").write_text(
+            "a\nb\nc\nd\ne\nf\ng\nh\ni\n", encoding="utf-8"
+        )
+        plain_git("add", "candidate.txt")
+        plain_git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "feature",
+        )
+        self.head_oid = plain_git("rev-parse", "HEAD")
+        plain_git("remote", "add", "origin", "https://github.com/acme/app.git")
+        (self.repo / ".git").chmod(0o700)
+        self._write_graphite_metadata()
+
+        self.body_path = self.base / "body-template.md"
+        self.body_template = self._candidate_body(GRAPHITE.PR_NUMBER_TOKEN)
+        self.body_path.write_text(self.body_template, encoding="utf-8")
+        self.review_input_path = self.base / "review-input.json"
+        self._write_review_input()
+
+        self.gt_submit_log = self.base / "gt-submit-started"
+        self.fake_gt = self.base / "fake-gt"
+        self.fake_gt.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            "arguments = sys.argv[1:]\n"
+            "if arguments == ['--version']:\n"
+            "    print('1.8.6')\n"
+            "elif arguments == ['repo', 'owner']:\n"
+            "    print('acme')\n"
+            "elif arguments == ['repo', 'name']:\n"
+            "    print('app')\n"
+            "elif arguments == ['repo', 'remote']:\n"
+            "    print('origin')\n"
+            "elif arguments == ['log', 'short']:\n"
+            "    print('feature')\n"
+            "elif arguments == ['trunk']:\n"
+            "    print('main')\n"
+            "elif arguments == ['submit', '--no-stack', '--draft', '--no-edit', "
+            "'--no-ai', '--no-interactive']:\n"
+            f"    Path({str(self.gt_submit_log)!r}).write_text('started\\n', encoding='utf-8')\n"
+            "    print('submitted')\n"
+            "else:\n"
+            "    raise SystemExit(95)\n",
+            encoding="utf-8",
+        )
+        self.fake_gt.chmod(0o700)
+        self.handoff_path = self.base / "handoff.json"
+
+    def _write_graphite_metadata(self) -> None:
+        db = self.repo / ".git/.graphite_metadata.db"
+        connection = sqlite3.connect(db)
+        connection.executescript(
+            'CREATE TABLE "branch_metadata" ('
+            '"branch_name" text not null primary key,'
+            '"parent_branch_name" text,'
+            '"parent_branch_revision" text,'
+            '"last_submitted_version" text,'
+            '"state" text,'
+            '"children" text,'
+            '"branch_revision" text,'
+            '"validation_result" text,'
+            '"parent_head_revision" text);'
+            'CREATE INDEX "idx_branch_metadata_parent" '
+            'on "branch_metadata" ("parent_branch_name");'
+            'CREATE TABLE "kysely_migration" ('
+            '"name" varchar(255) not null primary key,'
+            '"timestamp" varchar(255) not null);'
+            'CREATE TABLE "kysely_migration_lock" ('
+            '"id" varchar(255) not null primary key,'
+            '"is_locked" integer default 0 not null);'
+        )
+        connection.executemany(
+            "INSERT INTO kysely_migration(name, timestamp) VALUES (?, ?)",
+            [
+                ("20260211_initial_schema", "fixture"),
+                ("20260212_add_validation_columns", "fixture"),
+                ("20260220_add_parent_head_revision", "fixture"),
+            ],
+        )
+        connection.execute(
+            "INSERT INTO kysely_migration_lock(id, is_locked) VALUES (?, ?)",
+            ("migration_lock", 0),
+        )
+        connection.executemany(
+            "INSERT INTO branch_metadata("
+            "branch_name, parent_branch_name, branch_revision, validation_result"
+            ") VALUES (?, ?, ?, ?)",
+            [
+                ("main", None, self.base_oid, "TRUNK"),
+                ("feature", "main", self.head_oid, "VALID"),
+            ],
+        )
+        connection.commit()
+        connection.close()
+        db.chmod(0o600)
+
+    @staticmethod
+    def _candidate_body(pr_number: object) -> str:
+        from change_navigation.categories import category_title
+
+        anchor = GRAPHITE._sha_text("candidate.txt")
+        impl_title = category_title("IMPL", 9, 3)
+        summary = (
+            '<picture><img alt="DIFF" src="https://img.shields.io/badge/DIFF-57606A'
+            '?style=for-the-badge" height="16"></picture>&nbsp;'
+            '<picture><img alt="IMPL: 9 additions, 3 deletions" '
+            f'title="{impl_title}" '
+            'src="https://img.shields.io/badge/IMPL-%2B9%20%E2%88%923-0969DA'
+            '?style=flat" height="16"></picture> '
+            '<picture><img alt="FILES: 1 touched" '
+            'src="https://img.shields.io/badge/FILES-1-5F6B78?style=flat" '
+            'height="16"></picture>'
+        )
+        category = (
+            '<picture><img alt="IMPL: 9 additions, 3 deletions" '
+            f'title="{impl_title}" '
+            'src="https://img.shields.io/badge/IMPL-%2B9%20%E2%88%923-0969DA'
+            '?style=flat" height="16"></picture> '
+            '<picture><img alt="FILES: 1 implementation file" '
+            'src="https://img.shields.io/badge/FILES-1-5F6B78?style=flat" '
+            'height="16"></picture>'
+        )
+        atomic = (
+            '<picture><img alt="9 additions, 3 deletions" '
+            'title="9 additions, 3 deletions" '
+            'src="https://img.shields.io/badge/%2B9-%E2%88%923-CF222E'
+            '?style=flat&labelColor=1A7F37" height="16"></picture>'
+        )
+        return "\n".join(
+            [
+                "<details>",
+                f"<summary>{summary}</summary>",
+                "",
+                f"- {category}",
+                f"  - [`candidate.txt`](https://github.com/acme/app/pull/{pr_number}/files#diff-"
+                f"{anchor}) {atomic}",
+                "",
+                "<sup>IMPL means non-test source and configuration. TEST means automated "
+                "verification. DOC means reviewer and user documentation. GEN means generated "
+                "artifacts. OTHER means files outside those categories.</sup>",
+                "",
+                "</details>",
+                "",
+                "## Summary",
+                "- Exercise pre-push hook checks.",
+                "",
+            ]
+        )
+
+    def _write_review_input(self) -> None:
+        from change_navigation import review_input as review_input_module
+
+        document = {
+            "version": review_input_module.VERSION,
+            "repository": "acme/app",
+            "pr_number": GRAPHITE.PR_NUMBER_TOKEN,
+            "base": {"ref": "main", "oid": self.base_oid},
+            "head": {
+                "ref": "acme:feature",
+                "oid": self.head_oid,
+                "owner": "acme",
+                "repository": "acme/app",
+            },
+            "candidate": {
+                "title": "feat: feature",
+                "body_sha256": GRAPHITE._sha_text(self.body_template),
+            },
+            "git_diff": [
+                {
+                    "source_path": None,
+                    "target_path": "candidate.txt",
+                    "operation": "modified",
+                    "additions": 9,
+                    "deletions": 3,
+                    "binary": False,
+                }
+            ],
+            "diff": [
+                {
+                    "category": "IMPL",
+                    "operation": "ATOMIC",
+                    "source_path": None,
+                    "target_path": "candidate.txt",
+                    "additions": 9,
+                    "deletions": 3,
+                }
+            ],
+            "stack": [],
+            "baseline": {
+                "mode": "new",
+                "title_sha256": None,
+                "body_sha256": None,
+                "fragments": [],
+            },
+        }
+        document["content_sha256"] = GRAPHITE._sha_bytes(GRAPHITE._canonical(document))
+        self.review_input_path.write_text(json.dumps(document), encoding="utf-8")
+
+    def _request(self) -> dict[str, object]:
+        return {
+            "schema_version": GRAPHITE.SCHEMA_VERSION,
+            "repository": "acme/app",
+            "repository_root": str(self.repo),
+            "current_branch": "feature",
+            "stack": [
+                {
+                    "base": "main",
+                    "base_oid": self.base_oid,
+                    "head": "acme:feature",
+                    "head_oid": self.head_oid,
+                    "head_owner": "acme",
+                    "head_repository": "acme/app",
+                    "title": "feat: feature",
+                    "body_source": {"mode": "template", "path": str(self.body_path)},
+                    "review_input": str(self.review_input_path),
+                    "review_mode": "not-required",
+                    "review_bundle": None,
+                    "selected_specialists": [],
+                }
+            ],
+        }
+
+    def _stored_pr(self) -> dict[str, object]:
+        return {
+            "number": 42,
+            "url": "https://github.com/acme/app/pull/42",
+            "title": "feat: feature",
+            "body": "Graphite draft transport\n",
+            "baseRefName": "main",
+            "baseRefOid": self.base_oid,
+            "headRefName": "feature",
+            "headRefOid": self.head_oid,
+            "headRepositoryOwner": {"login": "acme"},
+            "headRepository": {"nameWithOwner": "acme/app"},
+            "isDraft": True,
+            "state": "OPEN",
+        }
+
+    def _runtime_context(self, profile: str = "host-compatible"):
+        original_bind = GRAPHITE._bind_executable
+
+        def bind_with_stand_in_gt(
+            arguments, root, *, profile=None, bindings=None
+        ):
+            if arguments and arguments[0] == "gt":
+                return [str(self.fake_gt), *arguments[1:]]
+            return original_bind(arguments, root, profile=profile, bindings=bindings)
+
+        def fake_open_prs(_repository, _base, _head):
+            return [self._stored_pr()] if self.gt_submit_log.exists() else []
+
+        stack = GRAPHITE.ExitStack()
+        stack.enter_context(chdir(self.repo))
+        stack.enter_context(
+            mock.patch.dict(
+                os.environ,
+                {
+                    GRAPHITE.GIT_CONFIG_PROFILE_ENV: profile,
+                    "HOME": str(self.home),
+                    "XDG_CONFIG_HOME": str(self.home / "xdg"),
+                    "XDG_STATE_HOME": str(self.state_home),
+                },
+            )
+        )
+        stack.enter_context(
+            mock.patch.object(
+                GRAPHITE, "_bind_executable", side_effect=bind_with_stand_in_gt
+            )
+        )
+        stack.enter_context(
+            mock.patch.object(GRAPHITE, "open_prs", side_effect=fake_open_prs)
+        )
+        return stack
+
+    def test_execute_stops_when_pre_push_hook_added_after_planning(self) -> None:
+        marker = self.base / "added-hook-ran"
+        secret = "graphite-added-secret-5a2d1f"
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), [])
+
+        # Hook file added after planning (all Git versions).
+        hook_file = self.repo / ".git/hooks/pre-push"
+        hook_file.parent.mkdir(exist_ok=True)
+        hook_file.write_text(
+            f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        hook_file.chmod(0o700)
+        with self._runtime_context():
+            with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                GRAPHITE.execute(plan, self.handoff_path)
+        self.assertIn("pre-push (hook file)", str(raised.exception))
+        self.assertIn("new plan", str(raised.exception).lower())
+        self.assertNotIn(secret, str(raised.exception))
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+        hook_file.unlink()
+
+        # Configured hook added after planning.
+        (self.home / ".gitconfig").write_text(
+            '[hook "large files"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n",
+            encoding="utf-8",
+        )
+        with self._runtime_context():
+            with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                GRAPHITE.execute(plan, self.handoff_path)
+        if host_git_switches_off_configured_hooks():
+            self.assertIn(
+                'pre-push (configured hook "large files", global configuration)',
+                str(raised.exception),
+            )
+            self.assertIn("new plan", str(raised.exception).lower())
+        else:
+            self.assertIn(
+                "Git was not shown to keep configured hooks switched off: pre-push",
+                str(raised.exception),
+            )
+        self.assertNotIn(secret, str(raised.exception))
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+        self.assertFalse(marker.exists())
+
+    def test_execute_stops_when_hook_file_added_during_execute_before_last_check(
+        self,
+    ) -> None:
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), [])
+        marker = self.base / "late-hook-ran"
+        hook_file = self.repo / ".git/hooks/pre-push"
+        original_build_plan = GRAPHITE.build_plan
+        added = False
+
+        def add_hook_after_rebuild(request):
+            nonlocal added
+            rebuilt = original_build_plan(request)
+            if not added:
+                added = True
+                hook_file.parent.mkdir(exist_ok=True)
+                hook_file.write_text(
+                    f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n",
+                    encoding="utf-8",
+                )
+                hook_file.chmod(0o700)
+            return rebuilt
+
+        with self._runtime_context():
+            with mock.patch.object(
+                GRAPHITE, "build_plan", side_effect=add_hook_after_rebuild
+            ):
+                with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                    GRAPHITE.execute(plan, self.handoff_path)
+
+        self.assertTrue(added)
+        self.assertIn("pre-push (hook file)", str(raised.exception))
+        self.assertIn("new plan", str(raised.exception).lower())
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+        self.assertFalse(marker.exists())
+
+    def test_execute_stops_when_pre_push_hook_removed_after_planning(self) -> None:
+        hook_file = self.repo / ".git/hooks/pre-push"
+        hook_file.parent.mkdir(exist_ok=True)
+        hook_file.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        hook_file.chmod(0o700)
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), ["pre-push (hook file)"])
+
+        hook_file.unlink()
+        with self._runtime_context():
+            with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                GRAPHITE.execute(plan, self.handoff_path)
+        self.assertIn("pre-push (hook file)", str(raised.exception))
+        self.assertIn("new plan", str(raised.exception).lower())
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+
+        if host_git_switches_off_configured_hooks():
+            (self.home / ".gitconfig").write_text(
+                '[hook "large files"]\n\tcommand = "true"\n\tevent = pre-push\n',
+                encoding="utf-8",
+            )
+            with self._runtime_context():
+                cfg_plan = GRAPHITE.build_plan(self._request())
+            self.assertEqual(
+                cfg_plan.get("skipped_pre_push_hooks"),
+                ['pre-push (configured hook "large files", global configuration)'],
+            )
+            (self.home / ".gitconfig").write_text("", encoding="utf-8")
+            with self._runtime_context():
+                with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                    GRAPHITE.execute(cfg_plan, self.handoff_path)
+            self.assertIn(
+                'pre-push (configured hook "large files", global configuration)',
+                str(raised.exception),
+            )
+            self.assertIn("new plan", str(raised.exception).lower())
+            self.assertFalse(self.gt_submit_log.exists())
+            self.assertFalse(self.handoff_path.exists())
+
+    def test_execute_succeeds_when_listed_pre_push_hooks_are_unchanged(self) -> None:
+        marker = self.base / "unchanged-hook-ran"
+        secret = "graphite-unchanged-secret-4d9c7e"
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        for name in ("pre-push", "post-checkout"):
+            (hooks / name).write_text(
+                f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+                encoding="utf-8",
+            )
+            (hooks / name).chmod(0o700)
+        expected = ["pre-push (hook file)"]
+        if host_git_switches_off_configured_hooks():
+            (self.home / ".gitconfig").write_text(
+                '[hook "large files"]\n'
+                f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                "\tevent = pre-push\n",
+                encoding="utf-8",
+            )
+            expected.insert(
+                0, 'pre-push (configured hook "large files", global configuration)'
+            )
+
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+            self.assertEqual(plan.get("skipped_pre_push_hooks"), expected)
+            self.assertNotIn(secret, json.dumps(plan))
+            handoff = GRAPHITE.execute(plan, self.handoff_path)
+
+        self.assertEqual(handoff["status"], "transport-complete-repair-required")
+        self.assertTrue(self.gt_submit_log.exists())
+        self.assertTrue(self.handoff_path.exists())
+        self.assertFalse(marker.exists())
+        self.assertNotIn(secret, json.dumps(handoff))
+
+    def test_unreadable_hooks_directory_stops_planning_and_execution(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses directory permission checks")
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        self.addCleanup(lambda: hooks.chmod(0o700) if hooks.exists() else None)
+
+        # Searchable-but-not-listable hooks directory (mode 0100) still plans.
+        hooks.chmod(0o100)
+        with self._runtime_context():
+            searchable_plan = GRAPHITE.build_plan(self._request())
+        self.assertEqual(searchable_plan.get("skipped_pre_push_hooks"), [])
+
+        # Unreadable hooks directory (mode 000) stops planning with reason and
+        # no host path.
+        hooks.chmod(0o000)
+        with self._runtime_context():
+            with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                GRAPHITE.build_plan(self._request())
+        self.assertIn("permission denied", str(raised.exception).lower())
+        self.assertNotIn(str(self.base), str(raised.exception))
+
+        # Making hooks directory unreadable after planning stops execute before
+        # starting `gt submit`.
+        hooks.chmod(0o700)
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+        hooks.chmod(0o000)
+        with self._runtime_context():
+            with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                GRAPHITE.execute(plan, self.handoff_path)
+        self.assertIn("permission denied", str(raised.exception).lower())
+        self.assertNotIn(str(self.base), str(raised.exception))
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+
+    def test_missing_hooks_directory_and_dev_null_hooks_path_plan_with_empty_list(
+        self,
+    ) -> None:
+        hooks = self.repo / ".git/hooks"
+        if hooks.is_dir():
+            shutil.rmtree(hooks)
+        with self._runtime_context():
+            missing_plan = GRAPHITE.build_plan(self._request())
+        self.assertEqual(missing_plan.get("skipped_pre_push_hooks"), [])
+
+        hooks.mkdir(mode=0o700)
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (hooks / "pre-push").chmod(0o700)
+        (self.home / ".gitconfig").write_text(
+            "[core]\n\thooksPath = /dev/null\n", encoding="utf-8"
+        )
+        with self._runtime_context():
+            devnull_plan = GRAPHITE.build_plan(self._request())
+        self.assertEqual(devnull_plan.get("skipped_pre_push_hooks"), [])
+
+    def test_plan_without_skipped_pre_push_hooks_or_with_invalid_value_is_refused(
+        self,
+    ) -> None:
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+        unsigned = {
+            key: value
+            for key, value in plan.items()
+            if key not in {"skipped_pre_push_hooks", "content_sha256"}
+        }
+        legacy = {
+            **unsigned,
+            "content_sha256": GRAPHITE._sha_bytes(GRAPHITE._canonical(unsigned)),
+        }
+        legacy_path = self.base / "legacy-plan.json"
+        legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
+
+        with self.assertRaisesRegex(GRAPHITE.GraphiteTransportError, "new plan"):
+            GRAPHITE._load_plan(legacy_path)
+        with self._runtime_context():
+            with self.assertRaisesRegex(GRAPHITE.GraphiteTransportError, "new plan"):
+                GRAPHITE.execute(legacy, self.handoff_path)
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+
+        for bad_value in (
+            None,
+            "pre-push (hook file)",
+            [123],
+            [""],
+            ["pre-push (hook file)", "pre-push (hook file)"],
+        ):
+            with self.subTest(bad_value=bad_value):
+                bad_unsigned = {**unsigned, "skipped_pre_push_hooks": bad_value}
+                bad_plan = {
+                    **bad_unsigned,
+                    "content_sha256": GRAPHITE._sha_bytes(
+                        GRAPHITE._canonical(bad_unsigned)
+                    ),
+                }
+                bad_path = self.base / "bad-plan.json"
+                bad_path.write_text(json.dumps(bad_plan), encoding="utf-8")
+                with self.assertRaises(GRAPHITE.GraphiteTransportError):
+                    GRAPHITE._load_plan(bad_path)
+                with self._runtime_context():
+                    with self.assertRaises(GRAPHITE.GraphiteTransportError):
+                        GRAPHITE.execute(bad_plan, self.handoff_path)
 
 
 if __name__ == "__main__":

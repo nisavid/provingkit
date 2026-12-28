@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,16 +20,20 @@ SKILL_DIR = (
 )
 SCRIPTS = SKILL_DIR / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import git_publication.adapter as publication_adapter  # noqa: E402
+import git_publication.deletion as deletion_module  # noqa: E402
 from git_publication.adapter import MalformedRequest  # noqa: E402
 from git_publication.deletion import (  # noqa: E402
     MalformedDeletionPlan,
     ReviewedDeletionPlanDigestMismatch,
     execute_remote_ref_deletion,
     plan_remote_ref_deletion,
+    validate_ready_deletion_plan,
 )
 from git_publication.execution import validate_ready_plan  # noqa: E402
+from test_git_publication_adapter import switches_off_configured_hooks  # noqa: E402
 
 
 def git(repo: Path, *args: str) -> str:
@@ -165,30 +171,347 @@ class RemoteRefDeletionTests(unittest.TestCase):
             "and not run in it: pre-push (hook file)"
         )
 
-        for label, run in (
-            (
-                "planner",
-                lambda: plan_remote_ref_deletion(
-                    self.repo, deletion_request(self.target)
-                ),
-            ),
-            ("executor", lambda: execute(self.repo, self.plan)),
-        ):
-            with self.subTest(tool=label):
-                stderr = io.StringIO()
-                with mock.patch.object(sys, "stderr", stderr):
-                    result = run()
-                self.assertIn(result["status"], {"ready", "verified"}, result)
-                self.assertEqual(
-                    [
-                        line
-                        for line in stderr.getvalue().splitlines()
-                        if line.startswith("notice: ")
-                    ],
-                    [notice],
-                )
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stderr", stderr):
+            planned = plan_remote_ref_deletion(
+                self.repo, deletion_request(self.target)
+            )
+        self.assertEqual(planned["status"], "ready", planned)
+        self.assertEqual(
+            planned.get("skipped_pre_push_hooks"), ["pre-push (hook file)"]
+        )
+        self.assertEqual(
+            [
+                line
+                for line in stderr.getvalue().splitlines()
+                if line.startswith("notice: ")
+            ],
+            [notice],
+        )
+
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stderr", stderr):
+            result = execute(self.repo, planned)
+        self.assertEqual(result["status"], "verified", result)
+        self.assertEqual(
+            [
+                line
+                for line in stderr.getvalue().splitlines()
+                if line.startswith("notice: ")
+            ],
+            [notice],
+        )
         self.assertFalse(marker.exists())
         self.assertFalse(ref_exists(self.remote, "refs/heads/topic"))
+
+    def _host_compatible_env(self, home: Path):
+        return mock.patch.dict(
+            os.environ,
+            {
+                publication_adapter.GIT_CONFIG_PROFILE_ENV: "host-compatible",
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home / "xdg"),
+            },
+        )
+
+    def test_deletion_stops_when_pre_push_hook_added_after_planning(self) -> None:
+        home = self.root / "home-added"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text("", encoding="utf-8")
+        marker = self.root / "del-added-ran"
+        secret = "del-added-secret-91a2c3"
+        with self._host_compatible_env(home):
+            plan = plan_remote_ref_deletion(self.repo, deletion_request(self.target))
+        self.assertEqual(plan["status"], "ready", plan)
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), [])
+
+        # Hook file added after planning.
+        hook_file = self.repo / ".git/hooks/pre-push"
+        hook_file.parent.mkdir(exist_ok=True)
+        hook_file.write_text(
+            f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        hook_file.chmod(0o700)
+        with self._host_compatible_env(home):
+            file_result = execute(self.repo, plan)
+        self.assertEqual(file_result["status"], "blocked", file_result)
+        self.assertFalse(file_result["deletion_attempted"])
+        self.assertEqual(
+            file_result["reasons"][0]["code"],
+            "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
+        )
+        file_message = file_result["reasons"][0]["evidence"].get("message", "")
+        self.assertIn("pre-push (hook file)", file_message)
+        self.assertIn("new plan", file_message.lower())
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+        self.assertNotIn(secret, json.dumps(file_result))
+        hook_file.unlink()
+
+        # Configured hook added after planning.
+        (home / ".gitconfig").write_text(
+            '[hook "large files"]\n'
+            f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+            "\tevent = pre-push\n",
+            encoding="utf-8",
+        )
+        with self._host_compatible_env(home):
+            cfg_result = execute(self.repo, plan)
+        self.assertEqual(cfg_result["status"], "blocked", cfg_result)
+        self.assertFalse(cfg_result["deletion_attempted"])
+        with publication_adapter.GitRepository(
+            self.repo, config_profile="host-compatible"
+        ) as handle:
+            honors_switch = switches_off_configured_hooks(handle.git_executable)
+        if honors_switch:
+            self.assertEqual(
+                cfg_result["reasons"][0]["code"],
+                "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
+            )
+            cfg_message = cfg_result["reasons"][0]["evidence"].get("message", "")
+            self.assertIn(
+                'pre-push (configured hook "large files", global configuration)',
+                cfg_message,
+            )
+            self.assertIn("new plan", cfg_message.lower())
+        else:
+            self.assertEqual(
+                cfg_result["reasons"][0]["code"], "GIT_HOOK_SWITCH_UNVERIFIED"
+            )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+        self.assertNotIn(secret, json.dumps(cfg_result))
+        self.assertFalse(marker.exists())
+
+    def test_deletion_stops_when_hook_file_added_during_execute_before_last_check(
+        self,
+    ) -> None:
+        plan = plan_remote_ref_deletion(self.repo, deletion_request(self.target))
+        self.assertEqual(plan["status"], "ready", plan)
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), [])
+        marker = self.root / "del-late-ran"
+        hook_file = self.repo / ".git/hooks/pre-push"
+        original_probe = deletion_module._probe_ref
+        added = False
+
+        def add_hook_after_probe(repo, endpoint, ref, object_format):
+            nonlocal added
+            observed = original_probe(repo, endpoint, ref, object_format)
+            if not added:
+                added = True
+                hook_file.parent.mkdir(exist_ok=True)
+                hook_file.write_text(
+                    f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n",
+                    encoding="utf-8",
+                )
+                hook_file.chmod(0o700)
+            return observed
+
+        with mock.patch.object(
+            deletion_module, "_probe_ref", side_effect=add_hook_after_probe
+        ):
+            result = execute(self.repo, plan)
+
+        self.assertTrue(added)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["deletion_attempted"])
+        self.assertEqual(
+            result["reasons"][0]["code"],
+            "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
+        )
+        message = result["reasons"][0]["evidence"].get("message", "")
+        self.assertIn("pre-push (hook file)", message)
+        self.assertIn("new plan", message.lower())
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+        self.assertFalse(marker.exists())
+
+    def test_deletion_stops_when_pre_push_hook_removed_after_planning(self) -> None:
+        home = self.root / "home-removed"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text("", encoding="utf-8")
+        hook_file = self.repo / ".git/hooks/pre-push"
+        hook_file.parent.mkdir(exist_ok=True)
+        hook_file.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        hook_file.chmod(0o700)
+
+        with self._host_compatible_env(home):
+            plan = plan_remote_ref_deletion(self.repo, deletion_request(self.target))
+        self.assertEqual(plan["status"], "ready", plan)
+        self.assertEqual(plan.get("skipped_pre_push_hooks"), ["pre-push (hook file)"])
+
+        hook_file.unlink()
+        with self._host_compatible_env(home):
+            result = execute(self.repo, plan)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["deletion_attempted"])
+        self.assertEqual(
+            result["reasons"][0]["code"],
+            "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
+        )
+        message = result["reasons"][0]["evidence"].get("message", "")
+        self.assertIn("pre-push (hook file)", message)
+        self.assertIn("new plan", message.lower())
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+        with publication_adapter.GitRepository(
+            self.repo, config_profile="host-compatible"
+        ) as handle:
+            honors_switch = switches_off_configured_hooks(handle.git_executable)
+        if honors_switch:
+            (home / ".gitconfig").write_text(
+                '[hook "large files"]\n\tcommand = "true"\n\tevent = pre-push\n',
+                encoding="utf-8",
+            )
+            with self._host_compatible_env(home):
+                cfg_plan = plan_remote_ref_deletion(
+                    self.repo, deletion_request(self.target)
+                )
+            self.assertEqual(
+                cfg_plan.get("skipped_pre_push_hooks"),
+                ['pre-push (configured hook "large files", global configuration)'],
+            )
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+            with self._host_compatible_env(home):
+                cfg_result = execute(self.repo, cfg_plan)
+            self.assertEqual(cfg_result["status"], "blocked", cfg_result)
+            self.assertFalse(cfg_result["deletion_attempted"])
+            self.assertIn(
+                'pre-push (configured hook "large files", global configuration)',
+                cfg_result["reasons"][0]["evidence"].get("message", ""),
+            )
+            self.assertEqual(
+                git(self.remote, "rev-parse", "refs/heads/topic"), self.target
+            )
+
+    def test_deletion_succeeds_when_listed_pre_push_hooks_are_unchanged(self) -> None:
+        home = self.root / "home-unchanged"
+        home.mkdir(mode=0o700)
+        marker = self.root / "del-unchanged-ran"
+        secret = "del-unchanged-secret-6b8e2f"
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        for name in ("pre-push", "reference-transaction"):
+            (hooks / name).write_text(
+                f"#!/bin/sh\n# {secret}\ntouch {shlex.quote(str(marker))}\n",
+                encoding="utf-8",
+            )
+            (hooks / name).chmod(0o700)
+        expected = ["pre-push (hook file)"]
+        with publication_adapter.GitRepository(
+            self.repo, config_profile="host-compatible"
+        ) as handle:
+            honors_switch = switches_off_configured_hooks(handle.git_executable)
+        if honors_switch:
+            (home / ".gitconfig").write_text(
+                '[hook "large files"]\n'
+                f'\tcommand = "touch {shlex.quote(str(marker))} # {secret}"\n'
+                "\tevent = pre-push\n",
+                encoding="utf-8",
+            )
+            expected.insert(
+                0, 'pre-push (configured hook "large files", global configuration)'
+            )
+        else:
+            (home / ".gitconfig").write_text("", encoding="utf-8")
+
+        with self._host_compatible_env(home):
+            plan = plan_remote_ref_deletion(self.repo, deletion_request(self.target))
+            self.assertEqual(plan["status"], "ready", plan)
+            self.assertEqual(plan.get("skipped_pre_push_hooks"), expected)
+            self.assertNotIn(secret, json.dumps(plan))
+            result = execute(self.repo, plan)
+
+        self.assertEqual(result["status"], "verified", result)
+        self.assertTrue(result["deletion_attempted"])
+        self.assertFalse(ref_exists(self.remote, "refs/heads/topic"))
+        self.assertFalse(marker.exists())
+        self.assertNotIn(secret, json.dumps(result))
+
+    def test_deletion_stops_when_hooks_directory_is_unreadable(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses directory permission checks")
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        self.addCleanup(lambda: hooks.chmod(0o700) if hooks.exists() else None)
+
+        hooks.chmod(0o000)
+        blocked_plan = plan_remote_ref_deletion(
+            self.repo, deletion_request(self.target)
+        )
+        self.assertEqual(blocked_plan["status"], "blocked", blocked_plan)
+        self.assertIn("skipped_pre_push_hooks", blocked_plan)
+        self.assertIsNone(blocked_plan.get("skipped_pre_push_hooks"))
+        self.assertEqual(
+            blocked_plan["reasons"][0]["code"], "SKIPPED_HOOKS_UNLISTABLE"
+        )
+        plan_message = blocked_plan["reasons"][0]["evidence"].get("message", "")
+        self.assertIn("permission denied", plan_message.lower())
+        self.assertNotIn(str(self.root), json.dumps(blocked_plan))
+
+        hooks.chmod(0o700)
+        ready_plan = plan_remote_ref_deletion(
+            self.repo, deletion_request(self.target)
+        )
+        self.assertEqual(ready_plan["status"], "ready", ready_plan)
+        hooks.chmod(0o000)
+        exec_result = execute(self.repo, ready_plan)
+        self.assertEqual(exec_result["status"], "blocked", exec_result)
+        self.assertFalse(exec_result["deletion_attempted"])
+        self.assertEqual(
+            exec_result["reasons"][0]["code"], "SKIPPED_HOOKS_UNLISTABLE"
+        )
+        exec_message = exec_result["reasons"][0]["evidence"].get("message", "")
+        self.assertIn("permission denied", exec_message.lower())
+        self.assertNotIn(str(self.root), json.dumps(exec_result))
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+    def test_deletion_plans_with_missing_hooks_dir_and_dev_null_hooks_path(
+        self,
+    ) -> None:
+        hooks = self.repo / ".git/hooks"
+        if hooks.is_dir():
+            shutil.rmtree(hooks)
+        missing_plan = plan_remote_ref_deletion(
+            self.repo, deletion_request(self.target)
+        )
+        self.assertEqual(missing_plan["status"], "ready", missing_plan)
+        self.assertEqual(missing_plan.get("skipped_pre_push_hooks"), [])
+
+        hooks.mkdir(mode=0o700)
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (hooks / "pre-push").chmod(0o700)
+        home = self.root / "home-devnull"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text(
+            "[core]\n\thooksPath = /dev/null\n", encoding="utf-8"
+        )
+        with self._host_compatible_env(home):
+            devnull_plan = plan_remote_ref_deletion(
+                self.repo, deletion_request(self.target)
+            )
+        self.assertEqual(devnull_plan["status"], "ready", devnull_plan)
+        self.assertEqual(devnull_plan.get("skipped_pre_push_hooks"), [])
+
+    def test_deletion_refuses_plan_without_skipped_pre_push_hooks_or_invalid_value(
+        self,
+    ) -> None:
+        legacy = json.loads(json.dumps(self.plan))
+        legacy.pop("skipped_pre_push_hooks", None)
+        with self.assertRaisesRegex(MalformedDeletionPlan, "new plan"):
+            execute(self.repo, legacy)
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+        for bad_value in (
+            None,
+            "pre-push (hook file)",
+            [123],
+            [""],
+            ["pre-push (hook file)", "pre-push (hook file)"],
+        ):
+            with self.subTest(bad_value=bad_value):
+                bad_plan = json.loads(json.dumps(self.plan))
+                bad_plan["skipped_pre_push_hooks"] = bad_value
+                with self.assertRaises(MalformedDeletionPlan):
+                    validate_ready_deletion_plan(bad_plan)
 
     def test_deletes_exact_leased_ref_and_verifies_absence(self) -> None:
         result = execute(self.repo, self.plan)
@@ -423,6 +746,7 @@ class RemoteRefDeletionTests(unittest.TestCase):
             "target_only_shas": [],
             "fast_forward": True,
             "rewrite_required": False,
+            "skipped_pre_push_hooks": [],
             "push": {
                 "source_sha": self.target,
                 "ref": "refs/heads/topic",

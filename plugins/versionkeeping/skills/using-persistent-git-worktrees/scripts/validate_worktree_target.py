@@ -789,7 +789,11 @@ def _extract_configured_hook_events(
 
 
 def _parse_git_maybe_bool(value: str | None) -> bool | None:
-    """Return True, False, or None when Git ignores `value` as a boolean."""
+    """Return True, False, or None when Git ignores `value` as a boolean.
+
+    In-range `0b` numbers always return True: whether Git parses `0b` depends
+    on its C library, so treating them as on can only over-report a hook.
+    """
     if value is None:
         return True
     if not value.isascii():
@@ -810,7 +814,9 @@ def _parse_git_maybe_bool(value: str | None) -> bool | None:
     base = {"0x": 16, "0b": 2}.get(digits[:2], 8 if digits[0] == "0" else 10)
     scale = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[unit]
     number = (-1 if sign == "-" else 1) * int(digits, base) * scale
-    return (number != 0) if -(1 << 31) <= number < (1 << 31) else None
+    if not -(1 << 31) <= number < (1 << 31):
+        return None
+    return True if base == 2 else (number != 0)
 
 
 def skipped_hook_names(

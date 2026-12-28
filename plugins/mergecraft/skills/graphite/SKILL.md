@@ -78,13 +78,19 @@ restack or unchanged resubmission does not reacquire relations or settings.
    hook defined in Git configuration, so a repository that depends on a
    `pre-push` hook, such as a hook manager, does not get it from this tool. In
    a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
-   large files, and this tool does not run it. Upload the LFS objects first
-   with `git lfs push --all <remote> <branch>` for each stack branch before
-   running `submit_draft_stack.py` (or afterward if this tool has already
-   pushed the branch and the remote accepted it). Run any other check that
-   depends on a hook yourself before you submit. An ordinary `git push` runs
-   local hooks unless Git configuration switches a hook or its event off, but
-   it does not submit Graphite PRs or produce the repair handoff.
+   large files, and this tool does not run it. Before uploading, check two
+   things: where Git LFS will send the objects, and that the tip of each stack
+   branch is the commit to submit. Git LFS settings, including a `.lfsconfig`
+   file in the repository, can name a different server than the remote's.
+   `git lfs env` shows the address from `lfs.url`, but it does not show a
+   separate push address from `lfs.pushurl` or `remote.<remote>.lfspushurl`, so
+   check those settings directly as well. Then upload the LFS objects with
+   `git lfs push --all <remote> <branch>` for each stack branch before running
+   `submit_draft_stack.py` (or afterward if this tool has already pushed the
+   branch and the remote accepted it). Run any other check that depends on a
+   hook yourself before you submit. An ordinary `git push` runs local hooks
+   unless Git configuration switches a hook or its event off, but it does not
+   submit Graphite PRs or produce the repair handoff.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
@@ -122,17 +128,29 @@ restack or unchanged resubmission does not reacquire relations or settings.
    run the file then. The notice is built from file names, file modes,
    configuration key names, and the event and enabled values of configured
    hooks. Building the notice never runs a hook, never opens a hook file, and
-   never prints a hook file or a hook command. Relay the notice to the user.
-   When `plan`'s notice names a `pre-push` hook or says that the hooks could
-   not be listed, find out before running `execute` whether a skipped
-   `pre-push` hook is a check that the push depends on. If it is, do not
-   execute the plan as it stands. Either run the check by hand on the commits
-   that the plan submits and execute only after it passes, or publish with an
-   ordinary `git push`. An ordinary `git push` does not submit Graphite PRs or
-   produce the repair handoff. It runs the hook unless Git configuration
-   switches the hook or its event off. In that case, run the check by hand
-   before the push. If that notice first appears during `execute`, report it
-   at once with the commits and the branches that were pushed. The
+   never prints a hook file or a hook command. `plan` records the skipped
+   `pre-push` hooks in its top-level `skipped_pre_push_hooks` list using the
+   same names as the notice, and stops when the hooks cannot be listed. Hooks
+   for other events stay in the notice only, and neither the notice nor the
+   plan ever includes a hook file or a hook command. Relay the notice to the
+   user.
+   `execute` refuses a plan from before this field. It rebuilds the plan and
+   lists the skipped `pre-push` hooks again just before starting `gt submit`.
+   If the list differs or cannot be made, `execute` stops without submitting or
+   writing a handoff; make and review a new plan. `execute` still cannot see a
+   listed hook file whose content changes after planning, a listed configured
+   hook whose command changes after the plan is rebuilt, or a hook added after
+   the last check. Because `execute` prints its notice once after its first
+   configuration check, a hook added after the last check does not appear in
+   the notice at all.
+   When `plan` lists a `pre-push` hook in `skipped_pre_push_hooks` and names it
+   in the notice, find out before running `execute` whether that hook is a
+   check that the push depends on. If it is, do not execute the plan as it
+   stands. Either run the check by hand on the commits that the plan submits
+   and execute only after it passes, or publish with an ordinary `git push`. An
+   ordinary `git push` does not submit Graphite PRs or produce the repair
+   handoff. It runs the hook unless Git configuration switches the hook or its
+   event off. In that case, run the check by hand before the push. The
    hardened profile does not load global/system config, so it does not list a
    hook defined only there. `repair` runs no Git or Graphite command and prints
    no notice. Set
@@ -149,7 +167,8 @@ restack or unchanged resubmission does not reacquire relations or settings.
    binds the selected Git configuration profile and effective configuration
    digest so a plan cannot be executed under a different profile, along with
    diagnostic Graphite log/trunk hashes, candidate inputs, existing PR
-   preimages, and each entry's mandatory `review_mode`, `review_bundle`
+   preimages, skipped `pre-push` hooks, and each entry's mandatory
+   `review_mode`, `review_bundle`
    (absolute only for `required`, otherwise null), and sorted explicit
    `selected_specialists`. Stop if the typed mutation inventory differs from
    the reviewed bottom-to-top request, the version or metadata schema is

@@ -14,16 +14,22 @@
   before probing while keeping other hook names with a valued `.parallel`
   allowed, and handle valueless keys when digesting effective configuration.
 - Read `hook.<name>.enabled` and `hook.<event>.enabled` with Git's boolean
-  rules when listing skipped hooks, leaving out configured hooks that the
-  configuration already switches off while always naming executable hook files
-  even when their event is switched off. In `graphite`, tell the caller to
-  check before `execute` when `plan`'s notice names a `pre-push` hook or says
-  that the hooks could not be listed, to run a required check by hand before
-  executing or publish with an ordinary `git push` instead, and to report the
-  notice with the pushed commits and branches if it first appears during
-  `execute`. State that an ordinary `git push` runs local hooks unless Git
-  configuration switches a hook or its event off; in that case, the caller
-  runs the check by hand before the push.
+  rules when listing skipped hooks (treating in-range `0b` numbers as on so
+  hooks are never under-reported across C libraries), leaving out configured
+  hooks that the configuration already switches off while always naming
+  executable hook files even when their event is switched off. In `graphite`,
+  tell the caller to check before `execute` when a plan lists a `pre-push`
+  hook, to run a required check by hand before executing or publish with an
+  ordinary `git push` instead, and to check both the Git LFS upload target and
+  branch tips before running `git lfs push`. State that an ordinary `git push`
+  runs local hooks unless Git configuration switches a hook or its event off;
+  in that case, the caller runs the check by hand before the push.
+- Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on Graphite
+  submission plans, stop planning when hooks cannot be listed, refuse plans
+  without that field or with an invalid list, and re-check the list during
+  `execute` both when rebuilding the plan and just before `gt submit` so
+  submission stops without writing a handoff if `pre-push` hooks were added,
+  removed, or became unreadable.
 
 ## 0.1.0-alpha.8
 

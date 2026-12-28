@@ -35,7 +35,7 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/references/publication-execution.md": {
-      "sha256": "829b3e18c37ef48c791480bab5566b85013932ff9756fc57f8d238b0cfbb4636",
+      "sha256": "2853478373959f2c31826557d7db46b0b6ed78a3f36bcdd6c0d8f2fc7f8f7894",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/references/terminal-cleanup.md": {
@@ -59,19 +59,19 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/adapter.py": {
-      "sha256": "91a252c22cf29fe06bec7ee7d29b0c8c213385a210c40629ab80b259db707e83",
+      "sha256": "a907c44e6228e1c75b8ec63c3199a736273122b80eff2a8e369565d99a680e89",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/core.py": {
-      "sha256": "73a8b36221276fe569db9a1fb69be1ce40836848810f3e805d93c5379fa62d88",
+      "sha256": "8dd0054fe85b6fda0dc751c08da26ec584290dbf30eaac2a65450473414704c7",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/deletion.py": {
-      "sha256": "e11c07c99da1c5df2549855e2e049e8a99c64039d9f2b51eb2c9cc82295d5ec8",
+      "sha256": "8a0a11452b8ea07f41e30a38129fe6be4d74adc823f23caec77b267e3f386c94",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/execution.py": {
-      "sha256": "ebae73fe80d4cfdf341f74105b73f79e8b2be07143ad16d557ba34d43ced9545",
+      "sha256": "ff7882a88de3daa0069d924934e31aab9e006591ec78fb493384e9672484bc28",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/host_trust.py": {
@@ -115,7 +115,7 @@
       "mode": 420
     },
     "skills/using-persistent-git-worktrees/scripts/validate_worktree_target.py": {
-      "sha256": "671c5953959fbbda6090c05d8b54d57220991a0c325321f27c0aca758c63ef5f",
+      "sha256": "8353e830d6a34475f4b86c722ed76975ea047607a0372f69b72839d6317c5427",
       "mode": 420
     },
     "topology.json": {
