@@ -44,7 +44,9 @@
   deleted ref and the commit it pointed to for a deletion. State that an
   ordinary push runs hooks unless Git configuration switches a hook or its
   event off; in that case, the caller does by hand, before the push, what the
-  hook would have done.
+  hook would have done. Tell the caller to check the Git LFS upload address
+  with `GIT_TRACE=1 git lfs locks --verify --remote=<remote>` before running
+  `git lfs push`.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on publication
   and remote-ref deletion plans, stop planning when hooks cannot be listed,
   refuse plans without that field or with an invalid list, and re-check the

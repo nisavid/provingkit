@@ -80,17 +80,20 @@ restack or unchanged resubmission does not reacquire relations or settings.
    a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
    large files, and this tool does not run it. Before uploading, check two
    things: where Git LFS will send the objects, and that the tip of each stack
-   branch is the commit to submit. Git LFS settings, including a `.lfsconfig`
-   file in the repository, can name a different server than the remote's.
-   `git lfs env` shows the address from `lfs.url`, but it does not show a
-   separate push address from `lfs.pushurl` or `remote.<remote>.lfspushurl`, so
-   check those settings directly as well. Then upload the LFS objects with
-   `git lfs push --all <remote> <branch>` for each stack branch before running
-   `submit_draft_stack.py` (or afterward if this tool has already pushed the
-   branch and the remote accepted it). Run any other check that depends on a
-   hook yourself before you submit. An ordinary `git push` runs local hooks
-   unless Git configuration switches a hook or its event off, but it does not
-   submit Graphite PRs or produce the repair handoff.
+   branch is the commit to submit. Do not rely on `git lfs env`: it shows the
+   download address. Run `GIT_TRACE=1 git lfs locks --verify --remote=<remote>`
+   instead. It uploads nothing, but it contacts the upload server about file
+   locks and may use credentials. Read the address before `/locks/verify` on
+   the `HTTP: POST` line (HTTP or HTTPS), the host and repository path in the
+   `ssh` command, or the `file://` address in the error for a local path (no
+   request). The address appears even if the command fails. Compare it with
+   the server you mean to upload to, and do not upload if it differs. Then
+   upload the LFS objects with `git lfs push --all <remote> <branch>` for each
+   stack branch before running `submit_draft_stack.py` (or afterward if this
+   tool has already pushed the branch and the remote accepted it). Run any
+   other check that depends on a hook yourself before you submit. An ordinary
+   `git push` runs local hooks unless Git configuration switches a hook or its
+   event off, but it does not submit Graphite PRs or produce the repair handoff.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
