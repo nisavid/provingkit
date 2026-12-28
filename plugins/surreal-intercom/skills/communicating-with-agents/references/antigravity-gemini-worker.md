@@ -298,6 +298,14 @@ left no such folder.
 read or connector call listed in `worker_activity` shows that the worker had
 the task; a `response` or a turn count alone does not.
 
+A turn is `completed` only when the helper wrote the whole message that holds
+the task to the worker's standard input. When the worker closed that input or
+exited before then, and Antigravity still reports a finished turn, the outcome
+is `lost` with reason `task_not_fully_sent` and `task_sent` `possibly`. The
+worker may have acted on what it received: a message that lacks only its
+closing line break still holds the whole task. A run that ended in another way
+keeps its own outcome.
+
 The helper can continue a conversation when the result has a `conversation_id`
 and its `continuity` is not `different`; a killed continuation leaves no
 `conversation_id`, and the conversation goes on from an earlier operation. See

@@ -47,7 +47,9 @@ model or effort and a missing sign-in refused before any turn, a sign-in lost
 during the run and the continuation that follows it, a continuation, and a
 later attempt after conclusive nondelivery. Controls must show that success
 without a worker turn, a continuation without a new turn, an unreadable result,
-an exit by signal, and an answer in another conversation are not completion;
+an exit by signal, an answer in another conversation, and a finished turn whose
+message the helper did not write whole are not completion, and that a message
+lacking only its closing line break counts as possibly delivered;
 that a log naming another model is reported; that a repeated or conflicting
 operation and an already claimed attempt start no second worker; that an
 interruption just before the worker starts sends nothing; that the CLI keeps

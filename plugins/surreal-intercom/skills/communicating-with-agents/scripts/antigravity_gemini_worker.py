@@ -554,6 +554,10 @@ DETAILS = {
     "result_unreadable": "The worker's result could not be read.",
     "no_worker_turn": "Antigravity reported success, but no worker turn of this run was shown.",
     "conversation_changed": "Antigravity answered in a different conversation.",
+    "task_not_fully_sent": (
+        "Antigravity reported a finished turn, but the helper could not send the worker its "
+        "whole message. Any result it returned is kept but not taken as a finished turn, and "
+        "the worker may have acted on what it received."),
     "unrecognized_finish": "Antigravity reported a finish this helper does not recognize.",
     "unrecognized_status": "Antigravity reported a status this helper does not recognize.",
     "not_signed_in": "Antigravity has no usable sign-in. The operator signs in.",
@@ -1225,7 +1229,10 @@ class EventSink(Sink):
 
 def supervise(process, message, deadline, state):
     """Send the worker its message, wait for its own exit, keep its output
-    within bounds, and stop it if needed."""
+    within bounds, and stop it if needed.
+
+    The last value returned says whether the whole message was sent.
+    """
     stdout, stderr = EventSink(STDOUT_LIMIT), Sink(STDERR_LIMIT)
     selector = None
     unsent = memoryview(message)
@@ -1246,8 +1253,10 @@ def supervise(process, message, deadline, state):
         except BlockingIOError:
             return
         except OSError:
-            # The worker reads no more. Its own result or exit says why.
-            unsent = unsent[:0]
+            # The worker reads no more, so the rest stays unsent. Its own
+            # result or exit says why.
+            end_input()
+            return
         if not unsent:
             end_input()
 
@@ -1318,7 +1327,7 @@ def supervise(process, message, deadline, state):
         process.stdout.close()
         process.stderr.close()
         remaining = clear_group(process)
-    return stdout, stderr, stopped_by, interrupted, remaining
+    return stdout, stderr, stopped_by, interrupted, remaining, not unsent
 
 
 def read_log(path):
@@ -1370,10 +1379,12 @@ def reported_turn(result):
     return result["continuity"] != "unobserved" and (turns is None or turns >= 1)
 
 
-def finished_turn(result):
-    """Whether the CLI reported this run's turn as finished, and ended by itself."""
+def finished_turn(result, whole_task_sent):
+    """Whether the helper sent the whole task, and the CLI reported this run's
+    turn as finished and ended by itself."""
     harness, process = result["harness"], result["worker_process"]
-    return (harness["status"] == SUCCESS_STATUS and harness["finished_reason"] is None
+    return (whole_task_sent
+            and harness["status"] == SUCCESS_STATUS and harness["finished_reason"] is None
             and process["exit_status"] == SUCCESS_EXIT and process["stopped_by"] is None)
 
 
@@ -1568,12 +1579,13 @@ PLACEMENT_STATEMENTS = {
 }
 
 
-def read_activity(app_data, result, folders, previous_turns=None, unread=None):
+def read_activity(app_data, result, folders, whole_task_sent, previous_turns=None, unread=None):
     """The skills loaded and connector tools called in this turn, as its transcript shows.
 
     Returns (worker_activity, placement), where placement is turn_placement's
     answer for a transcript of the observed form, or None. folders is this
-    run's Folders, made before its worker started. unread says why
+    run's Folders, made before its worker started. whole_task_sent is
+    supervise's answer. unread says why
     this run's log was not read, or is None when it was. The activity is
     unknown, never none, when this run's report names no conversation, no turn,
     or no turn count, the CLI answered in a different conversation or its count
@@ -1632,7 +1644,7 @@ def read_activity(app_data, result, folders, previous_turns=None, unread=None):
     placement = turn_placement(opened, result["started_at"])
     if placement != "own":
         return unknown_activity(PLACEMENT_STATEMENTS[placement].format(CANNOT_SHOW)), placement
-    finished = finished_turn(result)
+    finished = finished_turn(result, whole_task_sent)
     if finished and not answered:
         return unknown_activity("The CLI reported a finished turn, but its conversation "
                                 "transcript ends before the worker's answer, so steps may be "
@@ -1677,12 +1689,13 @@ def read_activity(app_data, result, folders, previous_turns=None, unread=None):
                                        finished)), placement
 
 
-def classify(result, report, code, stopped_by, interrupted, previous):
+def classify(result, report, code, stopped_by, interrupted, previous, whole_task_sent):
     """Name the outcome; previous is the earlier operation's (conversation, turns) or None.
 
     The turn's own status and finish come first, so a turn that failed or was
     cut short keeps that outcome whichever needed fields its result lacks. Only
-    a turn that otherwise finished must carry every needed field.
+    a turn that otherwise finished must carry every needed field, and only one
+    whose whole task was sent completes.
     """
     harness = result["harness"]
     conversation = None
@@ -1730,6 +1743,8 @@ def classify(result, report, code, stopped_by, interrupted, previous):
             return "lost", "conversation_changed"
         if no_new_turn(result, previous_turns):
             return "lost", "no_worker_turn"
+        if not whole_task_sent:
+            return "lost", "task_not_fully_sent"
         return "completed", "worker_turn_finished"
     return "lost", "unrecognized_status"
 
@@ -1974,7 +1989,7 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
         result["task_sent"] = "possibly"
         record_worker(writer, directory, result, process.pid, started_from)
         deadline = started + request["wait_seconds"] + SHUTDOWN_GRACE_SECONDS
-        stdout, stderr, stopped_by, interrupted, remaining = supervise(
+        stdout, stderr, stopped_by, interrupted, remaining, whole_task_sent = supervise(
             process, message, deadline, state)
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
         result["ended_at"] = now()
@@ -1984,7 +1999,8 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
             signal=-code if code is not None and code < 0 else None,
             stopped_by=stopped_by, remaining_processes=remaining)
         report = parse_report(stdout.data)
-        outcome, reason = classify(result, report, code, stopped_by, interrupted, previous)
+        outcome, reason = classify(result, report, code, stopped_by, interrupted, previous,
+                                   whole_task_sent)
         result["harness"]["agy_error"] = reported_error(stderr.data)
         # The CLI can refuse only an option that this turn passed it.
         passed = turn_options(arguments)
@@ -2014,7 +2030,8 @@ def launch(writer, directory, request, result, state, program, mailbox, previous
             else ([], [], None, None))
         result["log_complete"] = facts["complete"] if facts else None
         result["worker_activity"], placement = read_activity(
-            app_data, result, folders, previous[1] if previous else None, unread)
+            app_data, result, folders, whole_task_sent, previous[1] if previous else None,
+            unread)
         # A turn that the transcript shows opening before this worker started
         # is not this run's, whatever the count says.
         if outcome == "completed" and placement == "before":

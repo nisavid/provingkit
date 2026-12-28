@@ -112,7 +112,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/surreal-intercom.json",
-          "sha256": "sha256:ea5d98a484b7029493183c73b0d77c21ea037b3eafa43f1738dd090850d95435"
+          "sha256": "sha256:f22e948557bdd86b9206bccdcf40e99f73bea72ab59072da6adae6359355b1b4"
         },
         "display_name": "Surreal Intercom",
         "distribution_kind": "agent-plugin",

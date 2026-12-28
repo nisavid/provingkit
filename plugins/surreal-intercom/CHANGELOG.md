@@ -10,7 +10,8 @@
   completed, failed, expired, lost, and blocked runs separately, reports a run
   still in progress when it is read again, and never resends. The task goes to
   the worker on its standard input, so the process list does not show it in an
-  argument of the helper or the CLI. It works with whatever version of the CLI
+  argument of the helper or the CLI, and a run is completed only when the helper
+  wrote the whole task there. It works with whatever version of the CLI
   is installed and changes none of the CLI's settings: no version number stops a
   send, every result records the version that ran, and an option the turn needs
   or a needed result field that the CLI no longer has is an outcome of its own,

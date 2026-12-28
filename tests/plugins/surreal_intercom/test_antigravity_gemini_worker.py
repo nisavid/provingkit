@@ -224,7 +224,7 @@ def record_task(task):
 def take_task():
     """Read standard input to its end: one user message, on one line."""
     lines = sys.stdin.buffer.read().split(b"\n")
-    if len(lines) != 2 or lines[1]:
+    if lines[1:] != ([b""] if turn.get("line_break", True) else []):
         sys.exit(4)
     message = json.loads(lines[0])
     task = message["message"]["content"]
@@ -2812,6 +2812,68 @@ class Controls(Caller):
                 self.assertEqual(result["outcome"], outcome, result)
                 self.assertEqual(result["reason"], reason)
 
+    def assert_task_not_fully_sent(self, request, result):
+        """The turn that the CLI reported is kept, uncertain, and nothing sends the task again."""
+        self.assert_uncertain(result, "lost")
+        self.assertEqual(result["reason"], "task_not_fully_sent")
+        self.assertEqual(result["harness"]["status"], "SUCCESS")
+        self.assertEqual(result["response"], "The whole answer.")
+        self.assertEqual(result["mailbox"]["observed"], ["unknown", "unknown"])
+        self.assertEqual(self.attempt(request["message_id"])["state"], "unknown")
+        turns = len(self.turns())
+        self.assertEqual(self.show(request["operation_id"]), result)
+        self.assertEqual(self.run_helper(request), result)
+        self.assertEqual(len(self.turns()), turns)
+
+    def test_a_finished_turn_whose_task_was_not_fully_sent_is_not_completion(self):
+        # The longest task does not fit in the pipe, so part of it stays unsent
+        # when the worker does not read it.
+        payload = "x" * load_helper(self).MAX_TASK_BYTES
+        for case, turn in (("closes its input", {"reads_task": False, "closes_input": True}),
+                           ("exits without reading", {"reads_task": False}),
+                           ("reads everything", {})):
+            with self.subTest(case):
+                self.script(turn={"stdout": success("The whole answer."), **turn})
+                request = self.request(operation_id=case, message_id=case, attempt_id=case,
+                                       payload=payload)
+                result = self.run_helper(request)
+                if turn:
+                    self.assertEqual(self.tasks(), [])
+                    self.assert_task_not_fully_sent(request, result)
+                else:
+                    self.assertTrue([seen["task"] for seen in self.tasks()] == [payload],
+                                    "the task changed")
+                    self.assert_completed(result, response="The whole answer.",
+                                          conversation_id=NEW_CONVERSATION)
+                    self.assertEqual(self.attempt(case)["state"], "handled")
+
+    def test_a_task_missing_only_its_line_break_may_still_have_run(self):
+        # A worker can act on a message that lacks nothing but the line break
+        # that closes it, so the result never says that the task was not sent.
+        request = self.request()
+        message = load_helper(self).task_message(request["payload"])
+        write, cut = os.write, []
+
+        def losing_the_line_break(descriptor, data):
+            if descriptor in cut:
+                cut.remove(descriptor)
+                raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+            if data == message:
+                cut.append(descriptor)
+                data = data[:-1]
+            return write(descriptor, data)
+
+        self.script(turn={"stdout": success("The whole answer."), "line_break": False,
+                          "transcript": transcript([(mcp_call("docs", "search"), "DONE")])})
+        with mock.patch.object(os, "write", losing_the_line_break):
+            result = self.in_process(request)
+        self.assertEqual([seen["task"] for seen in self.tasks()], [request["payload"]])
+        self.assert_task_not_fully_sent(request, result)
+        self.assertEqual(result["worker_activity"]["connector_tool_calls"],
+                         [{"server": "docs", "tool": "search", "ended": "done"}])
+        self.assertIn("This turn was not taken as finished",
+                      result["worker_activity"]["statement"])
+
     def test_unreadable_result_is_lost_even_with_exit_status_zero(self):
         self.script(turn={"stdout": "Done, everything looks fine.\n"})
         result = self.run_helper(self.request())
@@ -4541,6 +4603,9 @@ class ProcedureBinding(unittest.TestCase):
             "`possibly` means that the result does not establish a completed turn. A skill read "
             "or connector call listed in `worker_activity` shows that the worker had the task; a "
             "`response` or a turn count alone does not.",
+            "A turn is `completed` only when the helper wrote the whole message that holds the "
+            "task to the worker's standard input",
+            "the outcome is `lost` with reason `task_not_fully_sent` and `task_sent` `possibly`",
             "a changed CLI changes both that block of the helper and this section",
         ):
             with self.subTest(required=required):
