@@ -3513,6 +3513,16 @@ class Interruption(Caller):
             time.sleep(0.05)
         return int(Path(str(self.calls_path) + ".pid").read_text())
 
+    def wait_for_tasks(self, count):
+        """Wait until workers have received this many whole tasks in all.
+
+        A helper killed any earlier can leave its worker without a whole task,
+        and that worker then exits by itself."""
+        deadline = time.monotonic() + 20
+        while len(self.tasks()) < count:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
     def wait_for_worker_record(self, operation_id):
         """Wait until the helper has retained its worker record."""
         deadline = time.monotonic() + 20
@@ -3598,6 +3608,7 @@ class Interruption(Caller):
         request = self.request()
         helper = self.start_helper(request)
         worker = self.wait_for_turn()
+        self.wait_for_tasks(1)
         self.wait_for_worker_record(request["operation_id"])
         helper.kill()
         helper.communicate(timeout=10)
@@ -3716,6 +3727,7 @@ class Interruption(Caller):
                               previous_operation_id=first["operation_id"])
         helper = self.start_helper(killed)
         worker = self.wait_for_turn()
+        self.wait_for_tasks(2)
         self.wait_for_worker_record("killed")
         helper.kill()
         helper.communicate(timeout=10)
@@ -3747,6 +3759,7 @@ class Interruption(Caller):
         request = self.request()
         helper = self.start_helper(request)
         worker = self.wait_for_turn()
+        self.wait_for_tasks(1)
         self.wait_for_worker_record(request["operation_id"])
         helper.kill()
         helper.communicate(timeout=10)
