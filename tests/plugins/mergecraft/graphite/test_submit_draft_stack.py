@@ -4424,6 +4424,62 @@ class GraphitePrePushHookPlanTests(unittest.TestCase):
         self.assertFalse(self.handoff_path.exists())
         self.assertFalse(marker.exists())
 
+    def test_execute_stops_without_handoff_when_configuration_is_refused_before_submit(
+        self,
+    ) -> None:
+        with self._runtime_context():
+            plan = GRAPHITE.build_plan(self._request())
+        original_build_plan = GRAPHITE.build_plan
+        changed = False
+        inspected_after_change = False
+
+        def refuse_configuration_after_rebuild(request):
+            nonlocal changed
+            rebuilt = original_build_plan(request)
+            if not changed:
+                changed = True
+                with (self.repo / ".git/config").open(
+                    "a", encoding="utf-8"
+                ) as handle:
+                    handle.write(
+                        '\n[hook "late"]\n\tcommand = true\n\tevent = pre-push\n'
+                    )
+            return rebuilt
+
+        def pull_request_already_at_planned_commits(_repository, _base, _head):
+            nonlocal inspected_after_change
+            # Without the stop, a pull request that already carries the planned
+            # commits lets the run write a repairable handoff and return.
+            if changed:
+                inspected_after_change = True
+                return [self._stored_pr()]
+            return []
+
+        with self._runtime_context():
+            with (
+                mock.patch.object(
+                    GRAPHITE,
+                    "build_plan",
+                    side_effect=refuse_configuration_after_rebuild,
+                ),
+                mock.patch.object(
+                    GRAPHITE,
+                    "open_prs",
+                    side_effect=pull_request_already_at_planned_commits,
+                ),
+            ):
+                with self.assertRaises(GRAPHITE.GraphiteTransportError) as raised:
+                    GRAPHITE.execute(plan, self.handoff_path)
+
+        self.assertTrue(changed)
+        self.assertFalse(inspected_after_change)
+        self.assertIn(
+            "unsafe repository Git configuration: hook.*.command",
+            str(raised.exception),
+        )
+        self.assertFalse(self.gt_submit_log.exists())
+        self.assertFalse(self.handoff_path.exists())
+
     def test_execute_stops_when_pre_push_hook_removed_after_planning(self) -> None:
         hook_file = self.repo / ".git/hooks/pre-push"
         hook_file.parent.mkdir(exist_ok=True)

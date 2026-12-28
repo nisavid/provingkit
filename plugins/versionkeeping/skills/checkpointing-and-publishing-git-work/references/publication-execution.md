@@ -295,7 +295,8 @@ skip that command if there is none. Check `lfs.` and `remote.<remote>.` line
 addresses in either list (upload remote only); skip `remote.<remote>.url` if
 the second list has `remote.<remote>.pushurl`. A `url.<base>.insteadof` or
 `url.<base>.pushinsteadof` line can replace the start of an address with
-`<base>`. When its value starts one of those addresses, check `<base>` too. Run
+`<base>`. When one of those addresses starts with the line's value, check
+the rewritten address too. Run
 `git lfs push --all <remote> <branch>` only if each is on a server that may
 receive the objects; otherwise do not upload. An ordinary
 push runs the repository's hooks unless Git configuration switches a hook or

@@ -218,7 +218,7 @@ class GraphiteTransportError(PublicationError):
 
 
 class _PreSubmitHookCheckFailed(GraphiteTransportError):
-    """Stopped before `gt submit` because pre-push hooks drifted or could not be listed."""
+    """Stopped before `gt submit` because a Git policy or pre-push hook check failed."""
 
 
 def _canonical(value: Any) -> bytes:
@@ -1243,12 +1243,14 @@ def _run(
 ) -> subprocess.CompletedProcess[str]:
     executable = Path(arguments[0]).name if arguments else ""
     if executable in {"git", "gt"}:
-        _establish_inert_git_policy(cwd)
         if _EXPECTED_SUBMIT_PRE_PUSH_HOOKS is not None and arguments[:2] == [
             "gt",
             "submit",
         ]:
+            # `gt submit` has not started yet: a refusal here is a stop, not a
+            # transport outcome to inspect.
             try:
+                _establish_inert_git_policy(cwd)
                 observed = _skipped_pre_push_hooks(cwd)
                 _require_skipped_pre_push_hooks_unchanged(
                     _EXPECTED_SUBMIT_PRE_PUSH_HOOKS,
@@ -1256,6 +1258,8 @@ def _run(
                 )
             except GraphiteTransportError as error:
                 raise _PreSubmitHookCheckFailed(str(error)) from error
+        else:
+            _establish_inert_git_policy(cwd)
     return _run_raw(arguments, cwd=cwd, timeout=timeout)
 
 

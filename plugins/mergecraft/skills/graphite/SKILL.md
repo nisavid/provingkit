@@ -90,7 +90,8 @@ restack or unchanged resubmission does not reacquire relations or settings.
    addresses in either list (upload remote only); skip `remote.<remote>.url` if
    the second list has `remote.<remote>.pushurl`. A `url.<base>.insteadof` or
    `url.<base>.pushinsteadof` line can replace the start of an address with
-   `<base>`. When its value starts one of those addresses, check `<base>` too.
+   `<base>`. When one of those addresses starts with the line's value, check
+   the rewritten address too.
    Upload only if each is on a server that may receive the objects. Then
    upload the LFS objects with `git lfs push --all <remote> <branch>` for each
    stack branch before running `submit_draft_stack.py` (or afterward if this
