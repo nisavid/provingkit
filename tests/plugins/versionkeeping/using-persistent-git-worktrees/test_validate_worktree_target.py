@@ -2011,6 +2011,97 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
                 self.assertFalse(marker.exists())
                 self.assertEqual((clone / ".git/config").read_bytes(), before_config)
 
+    def test_hook_that_clears_its_events_first_creates_worktree_and_refuses_push(
+        self,
+    ) -> None:
+        honors_switch, _supported = self._host_git_hook_switch_support()
+        with tempfile.TemporaryDirectory() as scratch:
+            base = Path(scratch).resolve()
+            base.chmod(0o700)
+            isolated_env = self._isolated_git_env(base / "home")
+            clone = base / "project"
+            self._init_committed_clone(clone, env=isolated_env)
+            remote = base / "remote.git"
+
+            def fixture_git(*arguments: str) -> str:
+                return subprocess.run(
+                    ["/usr/bin/git", *arguments],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env=isolated_env,
+                    stdin=subprocess.DEVNULL,
+                ).stdout.strip()
+
+            fixture_git("init", "-q", "--bare", str(remote))
+            fixture_git("-C", str(clone), "remote", "add", "origin", str(remote))
+            commit = fixture_git("-C", str(clone), "rev-parse", "HEAD")
+            ref = "refs/heads/topic/feature"
+            marker = base / "never-push-arguments"
+            script = base / "never-push"
+            script.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$@\" >> {shlex.quote(str(marker))}\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            script.chmod(0o700)
+            # An empty `event` clears the events listed before it. It is not a
+            # valueless `event`, which the creator refuses.
+            with (clone / ".git/config").open("a", encoding="utf-8") as handle:
+                handle.write(
+                    '[hook "never-push"]\n'
+                    "\tevent =\n"
+                    "\tevent = pre-push\n"
+                    f"\tcommand = {script} --commit {commit} --ref {ref} --\n"
+                )
+            before_config = (clone / ".git/config").read_bytes()
+
+            result = self._run_validator_for(clone, env=isolated_env)
+
+            self.assertFalse(marker.exists())
+            self.assertEqual((clone / ".git/config").read_bytes(), before_config)
+            payload = json.loads(result.stdout)
+            if not honors_switch:
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(payload["status"], "blocked")
+                self.assertIn("hook.*.command", payload["reason"])
+                return
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(payload["status"], "created")
+            self.assertEqual(
+                self._notices(result.stderr),
+                [
+                    "notice: Git hooks switched off for this run and not run: "
+                    'pre-push (configured hook "never-push", local configuration)'
+                ],
+            )
+
+            push = subprocess.run(
+                [
+                    "/usr/bin/git",
+                    "-C",
+                    str(base / "project.wt/feature"),
+                    "push",
+                    "origin",
+                    "topic/feature",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=isolated_env,
+                stdin=subprocess.DEVNULL,
+            )
+            self.assertNotEqual(push.returncode, 0, push.stdout + push.stderr)
+            self.assertEqual(
+                marker.read_text(encoding="utf-8").splitlines(),
+                ["--commit", commit, "--ref", ref, "--", "origin", str(remote)],
+            )
+            self.assertEqual(
+                fixture_git("-C", str(remote), "for-each-ref", "--format=%(refname)"),
+                "",
+            )
+
     def test_configured_hooks_do_not_run_during_creation(self) -> None:
         module = load_validator_module()
         honors_switch, supported_events = self._host_git_hook_switch_support()
