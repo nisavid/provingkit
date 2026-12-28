@@ -32,7 +32,7 @@ from git_publication.execution import validate_ready_plan  # noqa: E402
 
 def git(repo: Path, *args: str) -> str:
     with tempfile.TemporaryDirectory() as home:
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
             {
                 "HOME": home,
@@ -66,7 +66,7 @@ def commit(repo: Path, name: str) -> str:
 
 def ref_exists(repo: Path, ref: str) -> bool:
     with tempfile.TemporaryDirectory() as home:
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
             {
                 "HOME": home,

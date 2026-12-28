@@ -552,7 +552,7 @@ class EvidenceTransportTests(unittest.TestCase):
         isolated_home = self.root / "isolated-home"
         isolated_home.mkdir(mode=0o700)
         isolated_env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "HOME": str(isolated_home),
             "XDG_CONFIG_HOME": str(isolated_home / "xdg"),
             "GIT_CONFIG_GLOBAL": os.devnull,

@@ -20,7 +20,7 @@ from git_publication import adapter, deletion, execution  # noqa: E402
 
 def git(path: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as home:
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
             {
                 "HOME": home,

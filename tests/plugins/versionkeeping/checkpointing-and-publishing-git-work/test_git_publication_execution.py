@@ -43,7 +43,7 @@ from git_publication.execution import (  # noqa: E402
 
 def git(repo: Path, *args: str) -> str:
     with tempfile.TemporaryDirectory() as home:
-        env = os.environ.copy()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
             {
                 "HOME": home,
