@@ -2051,6 +2051,8 @@ class ValidateWorktreeTargetTests(unittest.TestCase):
             with (clone / ".git/config").open("a", encoding="utf-8") as handle:
                 handle.write(
                     '[hook "never-push"]\n'
+                    "\tevent = custom-unswitched-event\n"
+                    "\tevent = post-checkout\n"
                     "\tevent =\n"
                     "\tevent = pre-push\n"
                     f"\tcommand = {script} --commit {commit} --ref {ref} --\n"
