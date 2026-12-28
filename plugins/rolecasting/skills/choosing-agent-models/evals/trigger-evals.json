@@ -58,5 +58,21 @@
   {
     "query": "Document when this desktop build renders the composer toggle. No worker assignment, route selection or review is requested.",
     "should_trigger": false
+  },
+  {
+    "query": "The fix is verified and committed. Next, draft the pull request title and description yourself and publish the pull request; no writer has been chosen yet.",
+    "should_trigger": true
+  },
+  {
+    "query": "You were assigned to write the release note for version 2.4. The changelog facts and breaking changes are attached; start the draft now.",
+    "should_trigger": false
+  },
+  {
+    "query": "Reply to the operator in chat with a brief summary of which files changed and which tests passed.",
+    "should_trigger": false
+  },
+  {
+    "query": "Write a routine commit message for this mechanical rename and commit the staged diff.",
+    "should_trigger": false
   }
 ]

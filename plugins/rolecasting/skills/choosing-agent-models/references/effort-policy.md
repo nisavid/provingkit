@@ -14,13 +14,24 @@ Other models, including Terra, Sonnet, Haiku, Luna, Grok, Jev, and Daybreak, are
 
 ## Max Effort
 
-For OpenAI and Anthropic models, select `max` only when **every** gate holds:
+For OpenAI and Anthropic models, select `max` only under a [named Max selection](#named-max-selections) below or when **every** gate holds:
 
 1. **Model and role:** Astra or Fable in the exceptional cognitive role assigned by the applicable routing policy; Sol or Opus for other work. Other OpenAI or Anthropic named families, including Terra, Luna, Sonnet, Haiku, and Daybreak, are ineligible for `max`. Preserve all applicable security, exceptional-tier, Fable-proof, and authority gates.
 2. **Problem:** extremely challenging **and** extremely complex **and** at the frontier, with no known prior solution or closely related solution. Record evidence for each condition; any missing or unproven condition fails this gate.
 3. **Workflow:** a loop involving adjudicated or reconciled collaborative or competitive panels of max-effort ideators, researchers, planners, implementers, or communicators; or a `tricritical:loop` workflow using max-effort `tricritical:review` reviewer panels. Prefer cross-harness panels where authorized and capable. A lone worker, an unlooped panel, or a loop without adjudication or reconciliation does not qualify.
 4. **Capability:** the exact model-effort pair is supported by the target's fresh catalog and executor schema, with any required model proof. Sol and Opus are policy-eligible in their roles; an executor that lacks `max` remains incapable of that pair.
 
-Record these gates in the selection record for OpenAI or Anthropic max requests. High stakes, cost of failure, risky unknowns, and model availability alone satisfy none of the missing problem or workflow conditions. If a gate fails, select a supported eligible lower effort preserving the contract, or report an unavailable route when a fixed request cannot be met. Other effort labels retain their documented target meaning; a renamed or aliased OpenAI or Anthropic `max` still requires these gates.
+Record the applicable gates in the selection record for OpenAI or Anthropic max requests (or, for a [named Max selection](#named-max-selections), which of the four selections it rests on, why the assignment meets it, and its required capability, proof, authority, and security gates). Outside those named selections, high stakes, cost of failure, risky unknowns, and model availability alone satisfy none of the missing problem or workflow conditions. If an applicable gate fails, select a supported eligible lower effort preserving the contract where the applicable selection order allows one, or report an unavailable route when a fixed request or role cannot be met. Other effort labels retain their documented target meaning; a renamed or aliased OpenAI or Anthropic `max` still requires these rules.
 
 This max restriction does not govern other providers. Their own capability, suitability, and policy gates still apply; being outside this restriction neither grants invocation authority nor recommends or establishes eligibility for their max effort.
+
+### Named Max selections
+
+These four selections are eligible for `max` under this policy:
+
+1. Claude Fable 5.2 at `max` as the [top-tier creative lead](general-tiers.md#top-tier-creative-work), with its consult-and-reconcile step. The finish review of a top-tier brief under [Creative roles](general-tiers.md#creative-roles) is one of the adjudications this selection covers.
+2. GPT-6.3 Astra at `max` as that lead's consultant, for [top-tier creative work](general-tiers.md#top-tier-creative-work), and as the lead when Fable 5.2 at `max` cannot be used in time.
+3. GPT-6.3 Astra at `max` where the [Astra-for-Fable ladder](general-tiers.md#astra-in-place-of-fable) replaces a Fable 5.2 `xhigh` selection.
+4. Claude Fable 5.2 at `max` for a decision, judgment, criterion, architecture, instruction, or other design, disposition, or guidance that warrants the deepest intuition or the widest synthesis across conceptual domains. GPT-6.3 Astra at `max` is an acceptable substitute that is not preferred.
+
+For these four selections, this policy satisfies the routing-policy requirement of gate 1, and gates 2 (Problem) and 3 (Workflow) do not apply. Gate 4 (Capability), the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) for any Fable selection, and all authority and security gates still apply. Record which of the four selections the request rests on and why the assignment meets it. Every other OpenAI or Anthropic `max` selection requires every gate above.

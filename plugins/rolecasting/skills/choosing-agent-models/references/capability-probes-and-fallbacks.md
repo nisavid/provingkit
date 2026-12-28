@@ -111,6 +111,23 @@ the route unavailable; an unknown required state returns `NEEDS_CONTEXT`.
 Keep requested settings separate from effective selection and persistence
 readback. [Claude Code model configuration](https://code.claude.com/docs/en/model-config)
 
+## Bind Gemini Swarm
+
+Gemini Swarm is a separate on/off mode in Antigravity. Record model, effort,
+and Swarm state independently, stating whether Swarm is on, off, or left to the
+harness's default. A default is not a claim that Swarm is on or off; use the
+exact executor's supported native fields and values. An executor's own label
+can join the model and the effort, as in Antigravity's `gemini-4-neon-xhigh`,
+and still requires recording model, effort, and Swarm state separately.
+[Antigravity model documentation](https://antigravity.google/docs/models/)
+
+Swarm on is required for [performance optimization and hill-climbing
+orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration).
+Elsewhere, turning Swarm on is a deliberate choice made when the work gains
+from parallel workers. A route whose controls cannot turn Swarm on cannot carry
+a selection that requires it, so treat that route as unavailable for that
+selection; an unknown required state returns `NEEDS_CONTEXT`.
+
 ## Resolve Named Successors
 
 The written GPT and Claude versions are baselines for their named roles. Always select a newer available version of the same named model instead of any lower version, even when the written policy has not caught up. GPT-6.2 Sol supersedes every earlier Sol. Preserve the named model's role, provider preference, effort policy, authority, and all capability or proof gates; an Astra successor stays Astra, and a Sol successor stays Sol.
@@ -126,12 +143,18 @@ the dispatch identity, execution role, exact target, selected
 model and effort or inherited fixed-model binding, current catalog and executor
 schema observations, and existing selection authority. Record the source and
 freshness of those observations, successor lineage/version evidence, and
-effort eligibility, including the task-fit or role-default branch, its judgment evidence, native label mapping, and every `max` gate when requested. This record establishes the selected request
+effort eligibility, including the task-fit or role-default branch, its judgment evidence, native label mapping, and for `max` requests either the applicable [named Max selection](effort-policy.md#named-max-selections) (which of the four it rests on, why the assignment meets it, and its required gates) or every `max` gate. This record establishes the selected request
 and available capability; it does not attest the model that actually executed.
 The completed plan binds this record's identity before dispatch. Do not describe opaque provider rerouting as an observed execution fact.
 
-When the selection specifies an Ultracode toggle, record that choice separately
-from effort, together with any required native control or fixed-state evidence.
+When the selection specifies a Claude Ultracode toggle or a Gemini Swarm state
+(on, off, or harness default), record that choice separately from model and
+effort, together with any required native control or fixed-state evidence. When
+a preferred selection is unavailable in time, record the preferred selection,
+why it was unavailable, and the selection made in its place, along with any
+extra unavailability facts required by the applicable selection order (such as
+all three unavailable models for the [published-text last resort](general-tiers.md#published-text)
+or an omitted [top-tier creative consultant](general-tiers.md#top-tier-creative-work)).
 
 An explicitly witnessed consumer additionally requires its authenticated
 `adapter:model-selection-receipt`. An ordinary record cannot substitute for
@@ -207,15 +230,25 @@ effort rules. If no eligible binding can be established, do not dispatch:
 return `NEEDS_CONTEXT` with the missing fact or `BLOCKED` with the
 failed-probe evidence.
 
+## Decide Whether A Route Is Available
+
+For every route bound to an account, a route is available when the caller observes that it exists and that its sign-in works, and no current observation shows its subscription out of quota with no reset inside the task's schedule. Record a quota that cannot be read as unknown; it does not make the route unavailable.
+
+[Exact model and effort proof](#prove-an-exact-pair) for the target (including [Fable target proof](#prove-fable)) and the conditions for [Daybreak routes](daybreak-routing.md) are separate requirements.
+
+As of 2026-12-28, no agent had made the selections that prefer Gemini 4 Neon or Astra 6.3 through this skill, no Astra 6.3 route had been exercised, and the Gemini worker route could not yet turn Swarm on, so the [performance optimization and hill-climbing orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration) selection could not be made. Verify live support and availability on the exact target rather than assuming any of these routes is ready.
+
 ## Apply Fallbacks
 
-For roles without a fixed effort, choose the lowest accepted effort that preserves the task's judgment margin and passes [effort eligibility](effort-policy.md). Raise effort before widening scope or changing models when reasoning can resolve the uncertainty.
+When a preferred selection is not [available](#decide-whether-a-route-is-available) in time, use the next eligible selection in the order that applies to the work: [performance optimization and hill-climbing orchestration](general-tiers.md#performance-optimization-and-hill-climbing-orchestration), [creative work](general-tiers.md#creative-work), [ordinary casting](general-tiers.md#ordinary-casting), [Astra in place of Fable](general-tiers.md#astra-in-place-of-fable), [published text](general-tiers.md#published-text), or [creative roles](general-tiers.md#creative-roles). Do not go outside that order. A `max` selection keeps the [named Max selection and Max effort rules](effort-policy.md#max-effort), whichever model it falls to. Record the preferred selection, why it was unavailable, and the selection made in its place. A policy preference is not a request for one exact model, so stepping down an applicable order is not a silent substitution when the record says so. Never run a model merely to prove a route. A [Fable proof invocation](#prove-fable) needs the operator's explicit authorization.
 
-Prove every replacement model-effort pair independently in both the current catalog and executor schema, including a lower effort on the same model. Consider eligible Terra alongside Sol or Opus when the task fits its economical frontier and existing target/authority boundaries. Rejecting the requested pair establishes no capability for an alternative. Evidence for GPT does not prove an Opus pair, and schema support alone does not prove catalog availability. Leave any unproven replacement unselected. If no proven authorized alternative preserves the task contract, return `NEEDS_CONTEXT` or `BLOCKED` with the missing evidence.
+Within a selected model's allowed efforts and for roles without a fixed effort, choose the lowest accepted effort that preserves the task's judgment margin and passes [effort eligibility](effort-policy.md). Raise effort before widening scope or changing models when reasoning can resolve the uncertainty.
 
-When an eligible GPT-6 Luna pair fits but the target executor schema lacks it, apply the same fallback gates. Where fallback is authorized, consider suitable Terra, Haiku, Sol, or Opus pairs proven on the settled executor. Pass every supported model and effort field; use a proven eligible fixed binding only for an absent control. Never invent a slug or effort, and report a fallback that materially changes confidence, cost, or speed.
+Prove every replacement model-effort pair independently in both the current catalog and executor schema, including a lower effort on the same model. Outside a rule that sets an explicit selection order, consider eligible Terra alongside Sol or Opus when the task fits its economical frontier and existing target/authority boundaries. Rejecting the requested pair establishes no capability for an alternative. Evidence for GPT does not prove an Opus pair, and schema support alone does not prove catalog availability. Leave any unproven replacement unselected. If no proven authorized alternative preserves the task contract, return `NEEDS_CONTEXT` or `BLOCKED` with the missing evidence.
 
-For another harness, inspect its local capability surface and use only its exact supported values. Report an unavailable user-requested model rather than silently substituting.
+When an eligible GPT-6 Luna pair fits and no stricter selection order excludes it, but the target executor schema lacks it, apply the same fallback gates. Where fallback is authorized, consider suitable Terra, Haiku, Sol, or Opus pairs proven on the settled executor. Pass every supported model and effort field; use a proven eligible fixed binding only for an absent control. Never invent a slug or effort, and report a fallback that materially changes confidence, cost, or speed.
+
+For another harness, inspect its local capability surface and use only its exact supported values. Report an unavailable user-requested exact model rather than silently substituting; moving to the next eligible choice in a policy preference order follows the first paragraph above.
 
 ## Prove Fable
 

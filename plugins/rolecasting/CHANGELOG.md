@@ -5,6 +5,42 @@
 - Align the source and Claude adapter versions with the Kit's synchronized
   `0.1.0-trunk` development identity.
 
+- Use Claude Opus 5.6 in place of Opus 5.5, Claude Sonnet 5.6 in place of
+  Sonnet 5.5, and GPT-6.3 Astra in place of Astra 6.2.
+
+- Prefer Gemini 4 Neon, then GPT-6.3 Astra, for published text below the top
+  tier, restricting Sol to the first three text kinds and Opus 5.6 `xhigh` to
+  a last resort on person-addressed comments and high-impact prose.
+
+- Require an agent to choose the writer under the published-text rules before
+  writing or substantially rewriting non-routine published or
+  operator-approval prose itself when no writer is chosen, handing off when
+  that writer is another model.
+
+- End the Claude preference for UI, UX, and visual design, routing most
+  creative work to Gemini 4 Neon or GPT-6.3 Astra, with Claude Fable 5.2
+  `max` leading top-tier creative work and Astra 6.3 doing most of the work,
+  including Impeccable roles.
+
+- Prefer GPT-6.3 Astra one effort level higher in place of Claude Fable 5.2
+  on non-creative work below `max`, falling back to Fable 5.2, not Opus 5.6,
+  when no Astra 6.3 route is available in time.
+
+- Route performance optimization and hill-climbing orchestration to Gemini 4
+  Neon `xhigh` with Swarm on whenever expected in time, waiting when possible
+  and recording Gemini model, effort, and Swarm state separately.
+
+- Add four named OpenAI and Anthropic `max` selections for top-tier creative
+  work, the Astra-for-Fable ladder, and deepest intuition or widest
+  synthesis, waiving problem and workflow gates while keeping capability,
+  Fable proof, authority, and security gates.
+
+- Define account-bound route availability, require recording each fallback's
+  preferred selection, reason, and replacement without proof-only runs, and
+  note that as of 2026-12-28 Astra 6.3 routes, Gemini Swarm controls, and
+  the selections that prefer Gemini 4 Neon or Astra 6.3 had not been
+  exercised live.
+
 ## 0.1.0-alpha.8
 
 - Synchronize the source and Claude adapter versions with Provingkit

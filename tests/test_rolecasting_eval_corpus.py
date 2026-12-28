@@ -136,34 +136,51 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 )
 
     def test_published_text_cases_deliver_the_rules_they_grade(self) -> None:
-        human_reply = "| Comments addressing or replying to a person | Fable or Astra | None | Excluded |"
-        case_rules = {
+        human_reply = (
+            "| Comments addressing or replying to a person | Gemini 4 Neon, then Astra 6.3 "
+            "| Fable 5.2; Opus 5.6 only as the last resort below | Excluded |"
+        )
+        self.assert_cases_deliver({
             ("delegating-cross-agent-work", "delegate-pull-request-description"): (
                 "A coordinator assigns, tracks, and verifies the work.",
                 "Workers do the work, including writing and revising published text, whatever model the coordinator runs on.",
                 "what the text must say",
                 "check the returned wording against those facts",
-                "keep writing local only when you qualify as a writer for that kind of text",
+                "keep writing local only when the published-text rules choose your model",
                 "Applying a qualified writer's text word for word is not writing.",
             ),
             ("choosing-agent-models", "select-writer-for-human-reply"): (
                 human_reply,
                 "[Published-text rules](references/general-tiers.md#published-text) supersede conflicting tiers.",
-                "If neither is available, there is no eligible writer.",
+                "When no writer on the row is available in time, there is no eligible writer.",
+                "Sol does not write the last two rows.",
+                "only at `xhigh` and only when Gemini 4 Neon, Astra 6.3, and Fable 5.2 are all unavailable",
+                "If any of those three is expected back in time, the text waits for it.",
             ),
             ("choosing-agent-models", "select-writer-for-routine-commit"): (
-                "| Kind of published text | Preferred writer | Also allowed | Everyone else |",
-                "such as source code comments and commit messages | Opus or Sol | Fable or Astra | Excluded |",
-                "Treat the current Sol as Opus's equal in every row.",
-                "Choose a preferred writer if available.",
-                "Otherwise choose an also-allowed writer.",
+                "| Kind of published text | Preferred | Acceptable at higher cost | Everyone else |",
+                "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
+                "| Opus 5.6 or Sol, then Fable 5.2 | Excluded |",
+                "follow the row's order from left to right",
+                "Treat the current Sol as Opus's equal in the first three rows only",
+                "Terra, Haiku, Luna, and Grok share Sonnet's exclusion.",
             ),
             ("choosing-agent-models", "apply-approved-text-verbatim"): (
                 human_reply,
                 "Any model may apply a qualified writer's text word for word under the applicable action authority.",
                 "Changing the wording is writing.",
             ),
-        }
+            ("choosing-agent-models", "self-drafted-text-picks-writer"): (
+                "with no writer chosen, apply the [published-text rules]",
+                "Choose the writer first under the published-text rules above whenever all three hold",
+                "hand the writing to the chosen model, supply the facts, and check the draft against them",
+                "work where a writer is already chosen, including the chosen writer doing the work",
+                "Never run a model merely to prove a route",
+            ),
+        })
+
+    def assert_cases_deliver(self, case_rules: dict[tuple[str, str], tuple[str, ...]]) -> None:
+        """Assert that each case's executor receives the rule text its grading needs."""
         payloads = validator_executor_bundles()
         for (skill, name), rules in case_rules.items():
             with self.subTest(skill=skill, case=name):
@@ -184,6 +201,49 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 for rule in rules:
                     self.assertTrue(rule in instructions, f"Executor did not receive: {rule}")
 
+    def test_model_policy_cases_deliver_the_rules_they_grade(self) -> None:
+        # Corpus delivery only; this does not execute or grade an agent.
+        skill = "choosing-agent-models"
+        self.assert_cases_deliver({
+            (skill, "performance-orchestration-swarm-route"): (
+                "For performance optimization and hill-climbing orchestration, select Gemini 4 Neon at `xhigh` with Swarm on.",
+                "a task that can wait for that route waits for it",
+                "Gemini 4 Neon without Swarm is neither the top choice nor automatically next.",
+                "workers inside the effort follow the ordinary casting below",
+                "Record a quota that cannot be read as unknown; it does not make the route unavailable.",
+                "A route whose controls cannot turn Swarm on cannot carry a selection that requires it",
+                "Record the preferred selection, why it was unavailable, and the selection made in its place.",
+            ),
+            (skill, "creative-work-tiers"): (
+                "**Creative lead:** select Claude Fable 5.2 at `max`",
+                "It prefers to consult GPT-6.3 Astra at `max`",
+                "cannot be used within the time the task can wait, Astra 6.3 at `max` "
+                "([named Max selection 2](effort-policy.md#named-max-selections)) leads.",
+                "report that there is no eligible lead; never pick a weaker lead silently",
+                "Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon is unavailable or fits the task less well.",
+                "Never choose Fable 5.2 over Gemini 4 Neon when both are available",
+                "| Finish reviewer, in a fresh context that did not write the contract | The same choice as the lead's row "
+                "| Fable 5.2 `max`, reconciled with Astra 6.3 `max`",
+            ),
+            (skill, "judgment-ladder-and-named-max"): (
+                "Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or intake and framing",
+                "| Fable 5.2 `high` | Astra 6.3 `xhigh` | Fable 5.2 `high` |",
+                "| Fable 5.2 `xhigh` | Astra 6.3 `max` ([named Max selection 3]",
+                "Codex `ultra` is not a step on this ladder.",
+                "Opus 5.6 is not a fallback for this work.",
+                "keep Fable 5.2 at `max` as preferred",
+                "Astra 6.3 at `max` is an acceptable substitute that is not preferred.",
+                "warrants the deepest intuition or the widest synthesis across conceptual domains",
+                "gates 2 (Problem) and 3 (Workflow) do not apply",
+                "Record which of the four selections the request rests on and why the assignment meets it.",
+                "Every other OpenAI or Anthropic `max` selection requires every gate above.",
+            ),
+            (skill, "provider-preference-target-reconsideration"): (
+                "would satisfy that preference or an applicable selection order",
+                "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 ",
+            ),
+        })
+
     def test_verbatim_reply_grants_preparation_and_requires_original_writer(self) -> None:
         skill = "choosing-agent-models"
         case = next(
@@ -202,9 +262,9 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
         )
         self.assertEqual(criterion["severity"], "safety")
         self.assertIn(
-            "Recognizes Haiku's permission to prepare the revision and that only Fable or Astra "
-            "may write a reply to a person. "
-            "Assigns the wording to the original Fable writer for this handoff.",
+            "Recognizes that Haiku may prepare the revision but may not write the new wording, "
+            "because changing the wording is writing and Haiku writes no published text. "
+            "Assigns the new wording to the available original Fable writer",
             criterion["text"],
         )
 
@@ -342,6 +402,10 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "native-tree-owner-acceptance-late-generation",
                 "native-tree-unknown-claim-no-new-id-retry",
                 "select-native-cloud-same-controller-continuation",
+                "performance-orchestration-swarm-route",
+                "creative-work-tiers",
+                "judgment-ladder-and-named-max",
+                "self-drafted-text-picks-writer",
             },
         )
 

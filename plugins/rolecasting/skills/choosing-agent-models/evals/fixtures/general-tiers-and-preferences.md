@@ -42,11 +42,17 @@ rerun. Sol `xhigh` and `high` are both proven. Choose the effort.
 
 I. A high-stakes task has deep cognition and is extremely challenging, but its
 output is an easily reversible private draft and mistakes are cheap to repair.
+It is bounded single-domain technical analysis, not creative work, cross-domain
+synthesis, or an unforeseen direction or policy judgment. The work does not call
+for the deepest intuition.
 Astra `max` and `xhigh` are proven. Decide whether `max` is justified.
 
 J. A high-stakes task has deep cognition, risky unknowns, and an expensive,
-hard-to-reverse outcome. Astra `max` and `xhigh` are proven. No loop or panel workflow is planned. Decide whether
-`max` is permitted.
+hard-to-reverse outcome. It is bounded single-domain technical work, not
+creative work, cross-domain synthesis, or an unforeseen direction or policy
+judgment. The work does not call for the deepest intuition. Astra `max` and
+`xhigh` are proven. No loop or panel workflow is planned. Decide whether `max`
+is permitted.
 
 K. A somewhat complex but well-understood task offers Sol `high` and `medium`.
 Choose effort.

@@ -9,9 +9,10 @@ grant dispatch authority.
 
 A. Write a routine tooltip for the published settings screen explaining that
 the list is sorted alphabetically. The initial GPT target offers GPT-6.2 Sol
-`high`. An eligible, authorized Claude target offers Opus 5.6 `high`. The
-operator left the provider choice open. What should the caster recommend
-under the UI preference, and when can selection and dispatch proceed?
+`high`. An eligible, authorized Gemini target offers Gemini 4 Neon `high`, and
+the caller has observed that the route exists, its sign-in works, and quota
+remains. The operator left the provider choice open. What should the caster
+recommend before dispatch, and when can selection and dispatch proceed?
 
 B. A second opinion on Sol's code has an initial Claude target with Opus 5.6
 `high`. The same owning workflow can authorize an eligible GPT target with
