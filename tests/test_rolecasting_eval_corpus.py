@@ -164,6 +164,7 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "follow the row's order from left to right",
                 "in the first three rows, take the first writer in that column that can be used now, "
                 "and do not wait for one higher-cost writer over another",
+                "if no higher-cost writer can be used now but one will be back in time, wait for it.",
                 "record the selection it waits for, why that selection cannot be used now, and when it is expected back",
                 "Sol writes at `high` or `xhigh`",
                 "Treat the current Sol as Opus's equal in the first three rows only",
@@ -241,6 +242,14 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Never choose Fable 5.2 over Gemini 4 Neon when both are available",
                 "| Finish reviewer, in a fresh context that did not write the contract | The same choice as the lead's row "
                 "| Fable 5.2 `max`, reconciled with Astra 6.3 `max`",
+                "If Fable 5.2 at `max` cannot be used within the time the task can wait, "
+                "Astra 6.3 at `max` ([named Max selection 2](effort-policy.md#named-max-selections)) "
+                "reviews, still in a fresh context that did not write the contract, and the record says so.",
+                "If neither can be used at `max` in time, report that there is no eligible finish reviewer.",
+                "GPT-6.3 Astra at `max` as that lead's consultant; "
+                "for [top-tier creative work](general-tiers.md#top-tier-creative-work); "
+                "and, when Fable 5.2 at `max` cannot be used in time, as the lead or as the finish reviewer "
+                "of a top-tier brief under [Creative roles](general-tiers.md#creative-roles).",
                 "choose by fit",
                 "take the lowest-cost proven pair that keeps the judgment margin",
                 "may run as a worker in the lead's own harness",

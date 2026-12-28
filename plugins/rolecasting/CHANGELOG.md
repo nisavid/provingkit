@@ -37,10 +37,10 @@
   Fable proof, authority, and security gates.
 
 - Define account-bound availability and fallback recording. Choose the
-  preferred model usable now; wait when possible before moving below preferred
-  models. As of 2026-12-28, Gemini workers could not turn Swarm on; Astra 6.3
-  routes and selections preferring Gemini 4 Neon or Astra 6.3 remained
-  unexercised.
+  preferred model usable now; before moving below the preferred models, wait
+  for one that will be back in time. As of 2026-12-28, Gemini workers could not
+  turn Swarm on; Astra 6.3 routes and selections preferring Gemini 4 Neon or
+  Astra 6.3 remained unexercised.
 
 ## 0.1.0-alpha.8
 

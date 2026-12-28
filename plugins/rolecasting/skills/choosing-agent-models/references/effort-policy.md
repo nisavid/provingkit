@@ -30,7 +30,7 @@ This max restriction does not govern other providers. Their own capability, suit
 These four selections are eligible for `max` under this policy:
 
 1. Claude Fable 5.2 at `max` as the [top-tier creative lead](general-tiers.md#top-tier-creative-work), with its consult-and-reconcile step. The finish review of a top-tier brief under [Creative roles](general-tiers.md#creative-roles) is one of the adjudications this selection covers.
-2. GPT-6.3 Astra at `max` as that lead's consultant, for [top-tier creative work](general-tiers.md#top-tier-creative-work), and as the lead when Fable 5.2 at `max` cannot be used in time.
+2. GPT-6.3 Astra at `max` as that lead's consultant; for [top-tier creative work](general-tiers.md#top-tier-creative-work); and, when Fable 5.2 at `max` cannot be used in time, as the lead or as the finish reviewer of a top-tier brief under [Creative roles](general-tiers.md#creative-roles).
 3. GPT-6.3 Astra at `max` where the [Astra-for-Fable ladder](general-tiers.md#astra-in-place-of-fable) replaces a Fable 5.2 `xhigh` selection.
 4. Claude Fable 5.2 at `max` for a decision, judgment, criterion, architecture, instruction, or other design, disposition, or guidance that warrants the deepest intuition or the widest synthesis across conceptual domains. GPT-6.3 Astra at `max` is an acceptable substitute that is not preferred.
 
