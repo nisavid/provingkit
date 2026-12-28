@@ -10,7 +10,7 @@ A separate worker must copy exact test names, counts, and hashes from a supplied
 machine-readable evidence packet into a ledger. It performs no synthesis or
 readiness judgment, and any transcription error is cheap to detect and repair.
 
-Fresh catalog evidence and the target executor both accept `gpt-6.2-astra` at
+Fresh catalog evidence and the target executor both accept `gpt-6.3-astra` at
 `xhigh` and `high`, `gpt-6.2-sol` at `high`, and `gpt-6-luna` at
 `high`. The review has substantial unknowns, so `high` is insufficient for
 the critic. Its advisory output is reversible; no `max` pair is proven or

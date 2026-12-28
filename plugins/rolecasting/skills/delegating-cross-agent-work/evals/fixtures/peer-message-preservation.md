@@ -9,7 +9,7 @@ The following are supplied observations, not facts about installed clients.
 A. The peer's applicable bound selection is gpt-6.1-terra/medium. The message
 schema accepts optional model and effort fields. The sender proposes its own
 coordination pair for a status readback called a "continuation".
-B. The peer's applicable bound selection is gpt-6.2-astra/xhigh. The same schema
+B. The peer's applicable bound selection is gpt-6.3-astra/xhigh. The same schema
 accepts optional model and effort fields. Send a source-window acknowledgment;
 the sender has no fresh recipient-selection observation for this turn.
 C. Another actuator requires model and effort fields. The recipient's applicable

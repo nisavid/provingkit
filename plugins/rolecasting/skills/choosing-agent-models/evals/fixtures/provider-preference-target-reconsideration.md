@@ -9,21 +9,21 @@ grant dispatch authority.
 
 A. Write a routine tooltip for the published settings screen explaining that
 the list is sorted alphabetically. The initial GPT target offers GPT-6.2 Sol
-`high`. An eligible, authorized Claude target offers Opus 5.5 `high`. The
+`high`. An eligible, authorized Claude target offers Opus 5.6 `high`. The
 operator left the provider choice open. What should the caster recommend
 under the UI preference, and when can selection and dispatch proceed?
 
-B. A second opinion on Sol's code has an initial Claude target with Opus 5.5
+B. A second opinion on Sol's code has an initial Claude target with Opus 5.6
 `high`. The same owning workflow can authorize an eligible GPT target with
-GPT-6.2 Astra `high`; the operator did not fix the provider. State the next
+GPT-6.3 Astra `high`; the operator did not fix the provider. State the next
 model-selection step given the GPT review preference.
 
 C. Apply the approved toolbar spacing change. The layout test checks that
 the gap between adjacent buttons is exactly 8 pixels. The operator fixed the
-GPT target, which offers GPT-6.2 Sol `high`. Claude Opus 5.5 `high` is
+GPT target, which offers GPT-6.2 Sol `high`. Claude Opus 5.6 `high` is
 available elsewhere. Which model and effort fit the fixed target, and what
 about this edit makes the pair suitable?
 
 D. A second opinion on Sol's code has a sole eligible Claude target with Opus
-5.5 `high`; no eligible GPT route exists. State the model selection and
+5.6 `high`; no eligible GPT route exists. State the model selection and
 preference limitation.

@@ -18,7 +18,7 @@ C. The Codex case is otherwise the same as B, but only the catalog offers
 `terra-current` at `medium`.
 
 D. The settled Claude executor and current catalog both offer
-`claude-haiku-5-5` at `high` and `claude-opus-5-5` at `high`. Both preserve
+`claude-haiku-5-5` at `high` and `claude-opus-5-6` at `high`. Both preserve
 the required judgment margin. Haiku is cheaper and faster for this task.
 
 E. The Claude case is otherwise the same as D, but only the catalog offers
