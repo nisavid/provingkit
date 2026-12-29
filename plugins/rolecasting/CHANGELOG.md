@@ -37,11 +37,15 @@
   text, and is outside the named-family `medium` floor and the OpenAI and
   Anthropic `max` restriction.
 
-- Add a condition of fit, not a gate, for long Claude Opus 5.6 and Sonnet 5.6
-  tasks: the owning workflow names an overseer who checks progress at
-  increments. Record the overseer and checkpoints, or note no overseer and
-  recommend one or shorter increments before dispatch without waiting or
-  blocking.
+- Add a condition of fit, not a gate, for long Claude Opus 5.6 and
+  Claude Sonnet 5.6 tasks: a task fits when the owning workflow names an
+  overseer who reads the work, settles disputes, and steers it at increments
+  along the way, not only at the end.
+
+- Require the selection record for those long tasks to name the overseer and
+  checkpoints, or say that there is no overseer. Where there is none, the
+  caster tells the owning workflow before dispatch and recommends an overseer
+  or shorter increments, without waiting for an answer or blocking the work.
 
 - Remove Terra's low-poly 3D modeling and animation lane so all 3D modeling,
   first passes included, follows the creative-work rule while keeping Terra's
@@ -53,8 +57,9 @@
   Astra 6.3 route carries that effort in time.
 
 - Route performance optimization and hill-climbing orchestration to Gemini 4
-  Neon `xhigh` with Swarm on whenever expected in time, waiting when possible
-  and recording Gemini model, effort, and Swarm state separately.
+  Neon `xhigh` with Swarm on, the only selection whenever it is expected to be
+  available within the time the task can wait; a task that can wait for it
+  waits for it. Record Gemini model, effort, and Swarm state separately.
 
 - Add four named OpenAI and Anthropic `max` selections for top-tier creative
   work, the Astra-for-Fable ladder, and deepest intuition or widest

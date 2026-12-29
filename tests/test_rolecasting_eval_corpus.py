@@ -162,9 +162,15 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
                 "| Opus 5.6 or Sol, then Fable 5.2 | Excluded |",
                 "follow the row's order from left to right",
+                # Item F of this case grades not waiting for one higher-cost writer over
+                # another. No case grades waiting for a writer that is due back yet; for
+                # that part, this pin shows only that the text is delivered.
                 "in the first three rows, take the first writer in that column that can be used now, "
-                "and do not wait for one higher-cost writer over another",
-                "if no higher-cost writer can be used now but one will be back in time, wait for it.",
+                "and do not wait for one higher-cost writer over another. "
+                "The last two rows keep their own rule in the last resort below. "
+                "On every row, when no writer eligible under these rules can be used now "
+                "but one will be back in time, wait for whichever eligible writer is back first, "
+                "not the first in the row's order.",
                 "record the selection it waits for, why that selection cannot be used now, and when it is expected back",
                 "Sol writes at `high` or `xhigh`",
                 "Treat the current Sol as Opus's equal in the first three rows only",
