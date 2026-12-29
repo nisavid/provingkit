@@ -44,9 +44,14 @@
   deleted ref and the commit it pointed to for a deletion. State that an
   ordinary push runs hooks unless Git configuration switches a hook or its
   event off; in that case, the caller does by hand, before the push, what the
-  hook would have done. Tell the caller to verify every address that Git LFS
-  could upload to with a check that reads configuration only before running
-  `git lfs push`.
+  hook would have done. State that in a Git LFS repository, the tools do not
+  run the LFS hook or upload large files; the caller uses an ordinary
+  `git push` for a branch, or `git lfs push --all <remote> <branch>` (each
+  branch tip at the commit to be published) if a tool already pushed a branch
+  or before submitting a Graphite stack. State that the tools and guide do not
+  check where Git and Git LFS settings, including `.lfsconfig`, send files and
+  credentials or which programs run; the caller pushes or uploads only from a
+  repository with trusted settings.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on publication
   and remote-ref deletion plans, stop planning when hooks cannot be listed,
   refuse plans without that field or with an invalid list, and re-check the

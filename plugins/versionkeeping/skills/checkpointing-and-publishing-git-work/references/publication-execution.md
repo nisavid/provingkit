@@ -284,24 +284,17 @@ The switch keeps out a hook defined in Git configuration. The tools stop with
 directory among the configuration it read for a command. This includes
 `pre-push` hooks. Publish a repository that depends on one, such as a safety
 check, a hook manager, or the Git LFS upload, with an ordinary `git push`
-instead of these tools. If a tool has already pushed a Git LFS branch, first
-check every address Git LFS could upload to. A repository `.lfsconfig` can name
-another server. Run `git config --includes --file .lfsconfig --list` and
-`git config --get-regexp '(url|insteadof)$'` from the root to read it and Git
-config. Neither writes or contacts a server. If `.lfsconfig` is missing from
-the working tree, Git LFS reads the staged copy or else `HEAD`; use
-`--blob :.lfsconfig` or `--blob HEAD:.lfsconfig` for `--file .lfsconfig`, or
-skip that command if there is none. Check `lfs.` and `remote.<remote>.` line
-addresses in either list (upload remote only); skip `remote.<remote>.url` if
-the second list has `remote.<remote>.pushurl`. A `url.<base>.insteadof` or
-`url.<base>.pushinsteadof` line can replace the start of an address with
-`<base>`. When one of those addresses starts with the line's value, check
-the rewritten address too. Run
-`git lfs push --all <remote> <branch>` only if each is on a server that may
-receive the objects; otherwise do not upload. An ordinary
-push runs the repository's hooks unless Git configuration switches a hook or
-its event off. In that case, do by hand, before the push, what the hook would
-have done.
+instead of these tools. In a repository that uses Git LFS, these tools do not
+run the LFS hook, so they do not upload the large files. If a tool already
+pushed a branch, or before you submit a Graphite stack, upload them with
+`git lfs push --all <remote> <branch>` for each branch. Each branch tip must be
+at the commit to be published. Git and Git LFS settings, including a repository
+`.lfsconfig`, decide where those files and your credentials go, and which
+programs run. These tools and this guide do not check that. Run an ordinary
+`git push` or `git lfs push` only from a repository whose settings you trust.
+An ordinary push runs the repository's hooks unless Git configuration switches
+a hook or its event off. In that case, do by hand, before the push, what the
+hook would have done.
 
 The default profile loads user-level and system-level Git configuration, and a
 hook defined there has only the switch to keep it out. When one is defined, the

@@ -77,28 +77,18 @@ restack or unchanged resubmission does not reacquire relations or settings.
    The empty directory keeps hook files out, and the switch keeps out a
    hook defined in Git configuration, so a repository that depends on a
    `pre-push` hook, such as a hook manager, does not get it from this tool. In
-   a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
-   large files, and this tool does not run it. Before uploading, check two
-   things: every address Git LFS could upload to, and that each stack branch
-   tip is the commit to submit. A repository `.lfsconfig` can name another
-   server. Run `git config --includes --file .lfsconfig --list` and
-   `git config --get-regexp '(url|insteadof)$'` from the root to read it and
-   Git config. Neither writes or contacts a server. If `.lfsconfig` is missing
-   from the working tree, Git LFS reads the staged copy or else `HEAD`; use
-   `--blob :.lfsconfig` or `--blob HEAD:.lfsconfig` for `--file .lfsconfig`, or
-   skip that command if there is none. Check `lfs.` and `remote.<remote>.` line
-   addresses in either list (upload remote only); skip `remote.<remote>.url` if
-   the second list has `remote.<remote>.pushurl`. A `url.<base>.insteadof` or
-   `url.<base>.pushinsteadof` line can replace the start of an address with
-   `<base>`. When one of those addresses starts with the line's value, check
-   the rewritten address too.
-   Upload only if each is on a server that may receive the objects. Then
-   upload the LFS objects with `git lfs push --all <remote> <branch>` for each
-   stack branch before running `submit_draft_stack.py` (or afterward if this
-   tool has already pushed the branch and the remote accepted it). Run any
-   other check that depends on a hook yourself before you submit. An ordinary
-   `git push` runs local hooks unless Git configuration switches a hook or its
-   event off, but it does not submit Graphite PRs or produce the repair handoff.
+   a repository that uses Git LFS, this tool does not run the LFS hook, so it
+   does not upload the large files. For a branch, publish with an ordinary
+   `git push` instead. If this tool already pushed the branch, or before you
+   submit a stack, upload them with `git lfs push --all <remote> <branch>` for
+   each branch. Each branch tip must be at the commit to be published. Git and
+   Git LFS settings, including a repository `.lfsconfig`, decide where those
+   files and your credentials go, and which programs run. This tool and this
+   guide do not check that. Run an ordinary `git push` or `git lfs push` only
+   from a repository whose settings you trust. Run any other check that depends
+   on a hook yourself before you submit. An ordinary `git push` runs local
+   hooks unless Git configuration switches a hook or its event off, but it does
+   not submit Graphite PRs or produce the repair handoff.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
