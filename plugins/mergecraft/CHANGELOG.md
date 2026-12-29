@@ -20,25 +20,23 @@
   executable hook files even when their event is switched off. In `graphite`,
   tell the caller to check before `execute` when a plan lists a `pre-push`
   hook, and to run a required check by hand before executing or publish with an
-  ordinary `git push` instead. State that an ordinary `git push` runs local
-  hooks unless Git configuration switches a hook or its event off; in that
-  case, the caller runs the check by hand before the push. State that in a Git
-  LFS repository, the tool does not run the LFS hook or upload large files; the
-  caller uses an ordinary `git push` for a branch, or
-  `git lfs push --all <remote> <branch>` (each branch tip at the commit to be
-  published) before submitting a stack or if the tool already pushed a branch.
-  State that the tool and guide do not check where Git and Git LFS settings,
-  including `.lfsconfig`, send files and credentials or which programs run; the
-  caller pushes or uploads only from a repository with trusted settings.
+  ordinary `git push` instead. In a Git LFS repository, tell the caller to
+  publish a branch with an ordinary `git push` instead; a stack needs the tool.
+  Before running the tool there, or afterward if it has already pushed a
+  branch, tell the caller to stop and ask the operator how to upload the large
+  files unless the operator's instruction already says how (since the tool
+  neither uploads them nor checks where Git LFS would send them, and an
+  ordinary `git push` does not upload them while the remote branch is already
+  at that commit). State that an ordinary `git push` runs local hooks unless
+  Git configuration switches a hook or its event off; in that case, the caller
+  runs the check by hand before the push.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on Graphite
   submission plans, stop planning when hooks cannot be listed, refuse plans
   without that field or with an invalid list, and re-check the list during
   `execute` both when rebuilding the plan and just before `gt submit` so
-  submission stops without writing a handoff if `pre-push` hooks were added,
-  removed, or became unreadable. When the Git configuration and hook-switch
-  check that runs just before `gt submit` refuses, `execute` also stops with
-  the refusal without inspecting GitHub or writing a handoff. A failure while
-  `gt submit` starts or runs still writes a handoff.
+  submission stops without writing a handoff if a pre-submit Git configuration
+  policy check fails or `pre-push` hooks were added, removed, or could not be
+  listed.
 
 ## 0.1.0-alpha.8
 

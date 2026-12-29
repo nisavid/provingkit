@@ -77,18 +77,18 @@ restack or unchanged resubmission does not reacquire relations or settings.
    The empty directory keeps hook files out, and the switch keeps out a
    hook defined in Git configuration, so a repository that depends on a
    `pre-push` hook, such as a hook manager, does not get it from this tool. In
-   a repository that uses Git LFS, this tool does not run the LFS hook, so it
-   does not upload the large files. For a branch, publish with an ordinary
-   `git push` instead. If this tool already pushed the branch, or before you
-   submit a stack, upload them with `git lfs push --all <remote> <branch>` for
-   each branch. Each branch tip must be at the commit to be published. Git and
-   Git LFS settings, including a repository `.lfsconfig`, decide where those
-   files and your credentials go, and which programs run. This tool and this
-   guide do not check that. Run an ordinary `git push` or `git lfs push` only
-   from a repository whose settings you trust. Run any other check that depends
-   on a hook yourself before you submit. An ordinary `git push` runs local
-   hooks unless Git configuration switches a hook or its event off, but it does
-   not submit Graphite PRs or produce the repair handoff.
+   a repository that uses Git LFS, the Git LFS `pre-push` hook uploads the
+   large files, and this tool does not run it. For a branch, publish with an
+   ordinary `git push` instead; a stack needs `submit_draft_stack.py`. This
+   tool does not upload Git LFS objects or check where Git LFS would send them.
+   Unless the operator's instruction already says how, stop and ask the
+   operator how to upload them before running `submit_draft_stack.py` (or how
+   to upload them afterward if this tool has already pushed a branch, since an
+   ordinary `git push` does not upload them while the remote branch is already
+   at that commit). Run any other check that depends on a hook yourself before
+   you submit. An ordinary `git push` runs local hooks unless Git configuration
+   switches a hook or its event off, but it does not submit Graphite PRs or
+   produce the repair handoff.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep

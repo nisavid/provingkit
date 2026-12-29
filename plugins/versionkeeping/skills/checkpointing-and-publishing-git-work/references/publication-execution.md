@@ -284,14 +284,11 @@ The switch keeps out a hook defined in Git configuration. The tools stop with
 directory among the configuration it read for a command. This includes
 `pre-push` hooks. Publish a repository that depends on one, such as a safety
 check, a hook manager, or the Git LFS upload, with an ordinary `git push`
-instead of these tools. In a repository that uses Git LFS, these tools do not
-run the LFS hook, so they do not upload the large files. If a tool already
-pushed a branch, or before you submit a Graphite stack, upload them with
-`git lfs push --all <remote> <branch>` for each branch. Each branch tip must be
-at the commit to be published. Git and Git LFS settings, including a repository
-`.lfsconfig`, decide where those files and your credentials go, and which
-programs run. These tools and this guide do not check that. Run an ordinary
-`git push` or `git lfs push` only from a repository whose settings you trust.
+instead of these tools. These tools do not upload Git LFS objects or check
+where Git LFS would send them. If a tool has already pushed a Git LFS branch,
+the large files were not uploaded and an ordinary `git push` does not upload
+them while the remote branch is already at that commit, so stop and ask the
+operator how to upload them unless the operator's instruction already says how.
 An ordinary push runs the repository's hooks unless Git configuration switches
 a hook or its event off. In that case, do by hand, before the push, what the
 hook would have done.
