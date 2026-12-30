@@ -52,7 +52,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/versionkeeping.json",
-          "sha256": "sha256:9bc868b6c02b0bd36eb07b09f353f095cc796da239a869847db107fd5a410bd6"
+          "sha256": "sha256:ff16c039817a3e37825481a47bd5f494f9eb8521de4fd5af81c6c224a4fb4e30"
         },
         "display_name": "Versionkeeping",
         "distribution_kind": "agent-plugin",
@@ -67,7 +67,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/mergecraft.json",
-          "sha256": "sha256:a332b6af37e24ba029a8bd9a148d4a4eca821c102b943c13d2faa7a94d9bed3f"
+          "sha256": "sha256:5d4b5ddf1f71b113e794ed7523069a5561a9937b3cfa239b3bbe1167bdd84f1d"
         },
         "display_name": "Mergecraft",
         "distribution_kind": "agent-plugin",

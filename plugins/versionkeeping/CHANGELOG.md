@@ -31,25 +31,10 @@
   hooks are never under-reported across C libraries), leaving out configured
   hooks that the configuration already switches off while always naming
   executable hook files even when their event is switched off. In
-  `publication-execution.md`, when a plan lists a `pre-push` hook, tell the
-  caller to find out before executing whether that hook is a check that the
-  publication or deletion depends on. If the publication depends on that check,
-  the caller does not execute the plan and uses an ordinary `git push` instead.
-  If the deletion depends on that hook's check, the caller does not execute the
-  plan as it stands, runs the check by hand, and executes the plan only after
-  the check passes. If the check cannot be run by hand, the caller stops and
-  asks the operator. Tell the caller to report a post-actuation notice that
-  names a `pre-push` hook not listed in the plan, or says that the hooks could
-  not be listed, with the pushed commit and ref for a publication or the
-  deleted ref and the commit it pointed to for a deletion. State that an
-  ordinary push runs hooks unless Git configuration switches a hook or its
-  event off; in that case, the caller does by hand, before the push, what the
-  hook would have done. State that the tools do not upload Git LFS objects or
-  check where Git LFS would send them. If a tool has already pushed a Git LFS
-  branch, tell the caller to stop and ask the operator how to upload the
-  missing objects (unless the operator's instruction already says how) because
-  an ordinary `git push` does not upload them while the remote branch is
-  already at that commit.
+  `publication-execution.md`, state what the publication and deletion tools
+  skip (hooks and Git LFS uploads) and what to do when a publication or
+  deletion depends on a `pre-push` hook or a branch has Git LFS files. Also say
+  when to report a skipped-hook notice after a push or deletion.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on publication
   and remote-ref deletion plans, stop planning when hooks cannot be listed,
   refuse plans without that field or with an invalid list, and re-check the

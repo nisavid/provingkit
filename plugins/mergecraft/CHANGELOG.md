@@ -18,18 +18,8 @@
   hooks are never under-reported across C libraries), leaving out configured
   hooks that the configuration already switches off while always naming
   executable hook files even when their event is switched off. In `graphite`,
-  tell the caller to check before `execute` when a plan lists a `pre-push`
-  hook, and to run a required check by hand before executing or publish with an
-  ordinary `git push` instead. In a Git LFS repository, tell the caller to
-  publish a branch with an ordinary `git push` instead; a stack needs the tool.
-  Before running the tool there, or afterward if it has already pushed a
-  branch, tell the caller to stop and ask the operator how to upload the large
-  files unless the operator's instruction already says how (since the tool
-  neither uploads them nor checks where Git LFS would send them, and an
-  ordinary `git push` does not upload them while the remote branch is already
-  at that commit). State that an ordinary `git push` runs local hooks unless
-  Git configuration switches a hook or its event off; in that case, the caller
-  runs the check by hand before the push.
+  state what `submit_draft_stack.py` skips (hooks and Git LFS uploads) and what
+  to do when a branch or stack depends on a `pre-push` hook or Git LFS files.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on Graphite
   submission plans, stop planning when hooks cannot be listed, refuse plans
   without that field or with an invalid list, and re-check the list during

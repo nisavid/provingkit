@@ -274,24 +274,26 @@ timeout before push actuation is a deterministic gate. A timeout after push
 actuation begins has an unknown remote outcome. Neither is retried
 automatically.
 
-In both configuration profiles, every planner and executor Git subprocess on the
-repository points `core.hooksPath` at that empty directory (aside from the
+In both configuration profiles, every planner and executor Git subprocess on
+the repository points `core.hooksPath` at that empty directory (aside from the
 default-profile `rev-parse --git-path hooks` lookup) and switches Git hooks off
 per event (`hook.<event>.enabled=false`, aside from the control run in the
-isolated scratch probe). The empty directory keeps hook files out.
-The switch keeps out a hook defined in Git configuration. The tools stop with
+isolated scratch probe). The empty directory keeps hook files out. The switch
+keeps out a hook defined in Git configuration. The tools stop with
 `GIT_COMMAND_CONFIGURATION_NOT_APPLIED` when Git does not report the empty
-directory among the configuration it read for a command. This includes
-`pre-push` hooks. Publish a repository that depends on one, such as a safety
-check, a hook manager, or the Git LFS upload, with an ordinary `git push`
-instead of these tools. These tools do not upload Git LFS objects or check
-where Git LFS would send them. If a tool has already pushed a Git LFS branch,
-the large files were not uploaded and an ordinary `git push` does not upload
-them while the remote branch is already at that commit, so stop and ask the
-operator how to upload them unless the operator's instruction already says how.
-An ordinary push runs the repository's hooks unless Git configuration switches
-a hook or its event off. In that case, do by hand, before the push, what the
-hook would have done.
+directory among the configuration it read for a command. These tools do not run
+hooks in this repository, upload Git LFS files, or check where Git LFS would
+send them. When a branch depends on a `pre-push` hook for a check, or adds or
+changes Git LFS files, publish it with an ordinary `git push` instead. That
+push helps only if the hook runs. If the hook does not run, or if you cannot
+tell whether it runs: run a check by hand before the push; for Git LFS files,
+stop and ask the operator how to upload them. For a branch that one of these
+tools has already pushed, if its commits add or change Git LFS files, or if you
+cannot tell whether they do, stop and ask the operator how to upload them. Do
+not rely on a later ordinary `git push` to upload Git LFS files for commits
+that are already on the remote. Whenever this guide says to stop and ask the
+operator about hooks or Git LFS files, follow the operator's instruction
+instead if it already says how.
 
 The default profile loads user-level and system-level Git configuration, and a
 hook defined there has only the switch to keep it out. When one is defined, the
@@ -330,11 +332,9 @@ to those hook settings and a fresh plan.
 
 These settings reach the Git commands the tools start in this repository, for
 local commands and for the sending side of transport. They do not reach the
-repository that receives a push, which runs its own Git process. A hosting
-service runs its server-side hooks as it does for any push. For a remote at a
-local path, the receiving repository runs its own hooks in both profiles. In
-the default profile it also runs hooks defined in user-level and system-level
-configuration, and a hooks directory named there takes the place of its own.
+repository that receives a push, which runs its own Git process. That
+repository may run hooks of its own in both profiles, and in the default
+profile it may also run hooks from user-level or system-level configuration.
 
 Each planner and executor, for publication and for remote ref deletion, prints
 one `notice:` line on standard error that names each hook left out in this
@@ -346,18 +346,17 @@ defined in Git configuration (including hooks revealed only by the transport
 endpoint configuration) for any event the tools switch off, whether or not the
 run reaches that event. A hook defined in configuration is left out of the line
 when the configuration already switches it or its event off. An executable hook
-file is still named when the configuration switches its event off, because some
-Git versions still run the file then. The hardened profile does not load
-user-level or system-level Git configuration, so it does not list a hook
-defined only there. The notice is built from file names, file modes,
-configuration key names, and the event and enabled values of configured hooks.
-Building the notice never runs a hook, never opens a hook file, and never
-prints a hook file or a hook command. Each plan document records the skipped
-`pre-push` hooks in its top-level `skipped_pre_push_hooks` list using the same
-names as the notice, or `null` when planning stops before listing them. Hooks
-for other events appear in the notice only. Neither the notice nor the plan
-ever includes a hook file or a hook command. Planning stops when the hooks
-cannot be listed. Relay the notice to the user.
+file is still named when the configuration switches its event off. The hardened
+profile does not load user-level or system-level Git configuration, so it does
+not list a hook defined only there. The notice is built from file names, file
+modes, configuration key names, and the event and enabled values of configured
+hooks. Building the notice never runs a hook, never opens a hook file, and
+never prints a hook file or a hook command. Each plan document records the
+skipped `pre-push` hooks in its top-level `skipped_pre_push_hooks` list using
+the same names as the notice, or `null` when planning stops before listing
+them. Hooks for other events appear in the notice only. Neither the notice nor
+the plan ever includes a hook file or a hook command. Planning stops when the
+hooks cannot be listed. Relay the notice to the user.
 
 Both executors require `skipped_pre_push_hooks` and refuse a plan from before
 this field. Just before changing the remote, the executor lists the skipped
@@ -370,16 +369,16 @@ When a plan lists a `pre-push` hook in `skipped_pre_push_hooks` and names it in
 the notice, find out before executing whether that hook is a check that the
 publication or deletion depends on. If the publication depends on that check,
 do not execute the plan. Publish instead with an ordinary `git push` in the
-form given above. It needs the same authority and reviews. That push runs the
-hook unless Git configuration switches the hook or its event off. In that case,
-run the check by hand before the push. If the deletion depends on that hook's
-check, do not execute the plan as it stands. Run the check by hand, and execute
-the plan only after the check passes. If the check cannot be run by hand, stop
-and ask the operator. If the push or deletion went through and the notice names
-a `pre-push` hook that the plan does not list, or says that the hooks could not
-be listed, report it at once: for a publication, with the commit and the ref
-that were pushed; for a deletion, with the ref that was deleted and the commit
-it pointed to.
+form given above. It needs the same authority and reviews. That push helps only
+if the hook runs. For Git LFS, or if the hook does not run or you cannot tell
+whether it runs, follow the rules earlier in this section. If the deletion
+depends on that hook's check, do not execute the plan as it stands. Run the
+check by hand, and execute the plan only after the check passes. If the check
+cannot be run by hand, stop and ask the operator. If the push or deletion went
+through and the notice names a `pre-push` hook that the plan does not list, or
+says that the hooks could not be listed, report it at once: for a publication,
+with the commit and the ref that were pushed; for a deletion, with the ref that
+was deleted and the commit it pointed to.
 
 The planner and executor check the repository's Git configuration again before
 each Git command they run on the repository or against a remote, instead of
