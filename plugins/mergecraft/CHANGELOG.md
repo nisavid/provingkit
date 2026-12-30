@@ -18,9 +18,8 @@
   hooks are never under-reported across C libraries), leaving out configured
   hooks that the configuration already switches off while always naming
   executable hook files even when their event is switched off. In `graphite`,
-  state what `submit_draft_stack.py` skips (hooks and Git LFS uploads) and what
-  to do when a branch or stack depends on a `pre-push` hook or when the commits
-  being pushed add or change Git LFS files, or you cannot tell.
+  state what `submit_draft_stack.py` skips (hooks and Git LFS uploads), when to
+  run a `pre-push` check by hand, and when to stop and ask the operator.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on Graphite
   submission plans, stop planning when hooks cannot be listed, refuse plans
   without that field or with an invalid list, and re-check the list during

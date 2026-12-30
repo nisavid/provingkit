@@ -80,21 +80,12 @@ restack or unchanged resubmission does not reacquire relations or settings.
    When a publication depends on a `pre-push` check, run the check by hand on
    the exact commits being published, and execute the plan only if it passes.
    If it fails, do not publish. Running a check by hand never covers a Git LFS
-   upload. When the hook itself has to run, publish a branch with an ordinary
-   `git push` instead. There are only two such cases: the commits being pushed
-   add or change Git LFS files, or you cannot tell; or a check cannot be run by
-   hand. An ordinary `git push` does not submit Graphite PRs or produce the
-   repair handoff. If the hook does not run for that push, or you cannot tell
-   whether it runs, stop and ask the operator. For a stack, if the commits
-   being pushed add or change Git LFS files, or you cannot tell, instead stop
-   and ask the operator how to upload the files before running
-   `submit_draft_stack.py execute`. For a branch that this tool has already
-   pushed, if the commits that were pushed add or change Git LFS files, or you
-   cannot tell, stop and ask the operator how to upload them. Do not rely on a
-   later ordinary `git push` to upload Git LFS files for commits that are
-   already on the remote. Whenever this guide says to stop and ask the operator
-   about hooks or Git LFS files, follow the operator's instruction instead if
-   it already says how.
+   upload. When the hook itself has to run, stop and ask the operator how to go
+   on, unless their instruction already says how. This rule applies in three
+   cases: when the check cannot be run by hand; when the commits add or change
+   Git LFS files, or you cannot tell; and when the tool refuses because the
+   repository's configuration defines a hook. It holds for branches and stacks
+   alike, and for a branch that this tool has already pushed.
    The tool stops when Git does not report the empty directory among the
    configuration it read for a command. The default profile loads
    global/system config, and a hook defined there has only the switch to keep
@@ -145,21 +136,18 @@ restack or unchanged resubmission does not reacquire relations or settings.
    configuration check, a hook added after the last check does not appear in
    the notice at all.
    When `plan` lists a `pre-push` hook in `skipped_pre_push_hooks` and names it
-   in the notice, find out before running `execute` whether that hook is a
-   check that the push depends on. If it is, run the check by hand on the exact
-   commits being published, and execute the plan only if it passes. If it
-   fails, do not publish. Running a check by hand never covers a Git LFS
-   upload. Follow the rules earlier in this step for a check that cannot be run
-   by hand, for Git LFS, and for an ordinary `git push` (including when the
-   hook does not run or you cannot tell whether it runs).
+   in the notice, find out before running `execute` whether the push depends on
+   that hook as a check, and whether the hook itself has to run. Then follow
+   the rules earlier in this step.
    The hardened profile does not load global/system config, so it does not list
    a hook defined only there. `repair` prints no notice. Set
    `MERGECRAFT_GIT_CONFIG_PROFILE=hardened` for the explicit closed profile;
    it masks global/system config, uses a fixed trusted command path, disables
-   implicit commit/tag/push signing, and rejects executable local/worktree
-   configuration (including signing programs). In both profiles, `plan` and
-   `execute` reject unsafe repository/worktree configuration, unsafe includes,
-   and unsupported remotes without printing their values. The
+   implicit commit/tag/push signing, and, in `plan` and `execute`, rejects
+   executable local/worktree configuration (including signing programs). In
+   both profiles, `plan` and `execute` reject unsafe repository/worktree
+   configuration, unsafe includes, and unsupported remotes without printing
+   their values. The
    plan binds the clean worktree, current branch, local base/head OIDs, the exact
    current-to-trunk chain and revisions from validated read-only Graphite
    metadata, Graphite 1.8.6's target repository, and the selected remote's exact
