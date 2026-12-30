@@ -283,17 +283,20 @@ keeps out a hook defined in Git configuration. The tools stop with
 `GIT_COMMAND_CONFIGURATION_NOT_APPLIED` when Git does not report the empty
 directory among the configuration it read for a command. These tools do not run
 hooks in this repository, upload Git LFS files, or check where Git LFS would
-send them. When a branch depends on a `pre-push` hook for a check, or adds or
-changes Git LFS files, publish it with an ordinary `git push` instead. That
-push helps only if the hook runs. If the hook does not run, or if you cannot
-tell whether it runs: run a check by hand before the push; for Git LFS files,
-stop and ask the operator how to upload them. For a branch that one of these
-tools has already pushed, if its commits add or change Git LFS files, or if you
-cannot tell whether they do, stop and ask the operator how to upload them. Do
-not rely on a later ordinary `git push` to upload Git LFS files for commits
-that are already on the remote. Whenever this guide says to stop and ask the
-operator about hooks or Git LFS files, follow the operator's instruction
-instead if it already says how.
+send them. When a publication depends on a `pre-push` check, run the check by
+hand on the exact commits being published, and execute the plan only if it
+passes. If it fails, do not publish. Running a check by hand never covers a Git
+LFS upload. When the hook itself has to run, publish a branch with an ordinary
+`git push` instead. There are only two such cases: the commits being pushed add
+or change Git LFS files, or you cannot tell; or a check cannot be run by hand.
+If the hook does not run for an ordinary `git push`, or you cannot tell whether
+it runs, stop and ask the operator. For a branch that one of these tools has
+already pushed, if the commits that were pushed add or change Git LFS files, or
+you cannot tell, stop and ask the operator how to upload them. Do not rely on a
+later ordinary `git push` to upload Git LFS files for commits that are already
+on the remote. Whenever this guide says to stop and ask the operator about
+hooks or Git LFS files, follow the operator's instruction instead if it already
+says how.
 
 The default profile loads user-level and system-level Git configuration, and a
 hook defined there has only the switch to keep it out. When one is defined, the
@@ -367,18 +370,17 @@ command changes after planning, or a hook added after that check.
 
 When a plan lists a `pre-push` hook in `skipped_pre_push_hooks` and names it in
 the notice, find out before executing whether that hook is a check that the
-publication or deletion depends on. If the publication depends on that check,
-do not execute the plan. Publish instead with an ordinary `git push` in the
-form given above. It needs the same authority and reviews. That push helps only
-if the hook runs. For Git LFS, or if the hook does not run or you cannot tell
-whether it runs, follow the rules earlier in this section. If the deletion
-depends on that hook's check, do not execute the plan as it stands. Run the
-check by hand, and execute the plan only after the check passes. If the check
-cannot be run by hand, stop and ask the operator. If the push or deletion went
-through and the notice names a `pre-push` hook that the plan does not list, or
-says that the hooks could not be listed, report it at once: for a publication,
-with the commit and the ref that were pushed; for a deletion, with the ref that
-was deleted and the commit it pointed to.
+publication or deletion depends on. If it is, run the check by hand (for a
+publication, on the exact commits being published), and execute the plan only
+if it passes. If it fails, do not publish or delete. Running a check by hand
+never covers a Git LFS upload. When a publication's check cannot be run by
+hand, or for Git LFS, follow the rules earlier in this section; that ordinary
+`git push` takes the form given above and needs the same authority and reviews.
+When a deletion's check cannot be run by hand, stop and ask the operator. If
+the push or deletion went through and the notice names a `pre-push` hook that
+the plan does not list, or says that the hooks could not be listed, report it
+at once: for a publication, with the commit and the ref that were pushed; for a
+deletion, with the ref that was deleted and the commit it pointed to.
 
 The planner and executor check the repository's Git configuration again before
 each Git command they run on the repository or against a remote, instead of

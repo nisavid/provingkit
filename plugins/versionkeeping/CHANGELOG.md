@@ -33,8 +33,9 @@
   executable hook files even when their event is switched off. In
   `publication-execution.md`, state what the publication and deletion tools
   skip (hooks and Git LFS uploads) and what to do when a publication or
-  deletion depends on a `pre-push` hook or a branch has Git LFS files. Also say
-  when to report a skipped-hook notice after a push or deletion.
+  deletion depends on a `pre-push` hook or when the commits being pushed add or
+  change Git LFS files, or you cannot tell. Also say when to report a
+  skipped-hook notice after a push or deletion.
 - Record skipped `pre-push` hooks in `skipped_pre_push_hooks` on publication
   and remote-ref deletion plans, stop planning when hooks cannot be listed,
   refuse plans without that field or with an invalid list, and re-check the
