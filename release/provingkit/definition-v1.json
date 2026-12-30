@@ -52,7 +52,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "release/plugin-content-locks/versionkeeping.json",
-          "sha256": "sha256:a68e83c8a0378dd675c3ada996fce44873ba73302ab15ff24bef8854b228c8f9"
+          "sha256": "sha256:bd23795e857552ae755c7d9b14cf40ebdc5694879dcc6aa6293aa719a56dd5f7"
         },
         "display_name": "Versionkeeping",
         "distribution_kind": "agent-plugin",
