@@ -349,6 +349,23 @@
       }
     },
     {
+      "id": "mergecraft:initializing-repositories",
+      "entrypoint": "plugins/mergecraft/skills/initializing-repositories/SKILL.md",
+      "companions": [
+        "mergecraft:configuring-repositories"
+      ],
+      "scenario": {
+        "id": "initializer-checkout-before-hosted-setup",
+        "kind": "skill-evals",
+        "source": "evals/mergecraft/skills/initializing-repositories/evals.json",
+        "selector": "checkout-before-hosted-setup",
+        "external_operations": [
+          "impeccable:impeccable",
+          "mattpocock-skills:grilling"
+        ]
+      }
+    },
+    {
       "id": "proseweaving:writing-for-people",
       "entrypoint": "plugins/proseweaving/skills/writing-for-people/SKILL.md",
       "companions": [],

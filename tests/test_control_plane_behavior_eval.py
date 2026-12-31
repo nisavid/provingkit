@@ -227,7 +227,9 @@ class LocalProductionAdapter:
         )
 
 
-def build_local_production_evidence(tmp_path: Path, monkeypatch):
+def build_local_production_evidence(
+    tmp_path: Path, monkeypatch, *, retired_inventory: bool = False
+):
     runner = load_runner()
     repository = tmp_path / "candidate"
     shutil.copytree(
@@ -235,6 +237,24 @@ def build_local_production_evidence(tmp_path: Path, monkeypatch):
         repository,
         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"),
     )
+    if retired_inventory:
+        # Reconstruct the retired checker's 25-skill public catalog in this checkout.
+        definition_path = repository / "evals/control-plane-matrix.json"
+        historical = json.loads(definition_path.read_text())
+        historical["skills"] = [
+            skill
+            for skill in historical["skills"]
+            if skill["id"] != "mergecraft:initializing-repositories"
+        ]
+        definition_path.write_text(json.dumps(historical))
+        topology_path = repository / "plugins/mergecraft/topology.json"
+        topology = json.loads(topology_path.read_text())
+        topology["skills"] = [
+            skill
+            for skill in topology["skills"]
+            if skill["name"] != "initializing-repositories"
+        ]
+        topology_path.write_text(json.dumps(topology))
     subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
     subprocess.run(
         ["git", "config", "user.name", "Eval Fixture"], cwd=repository, check=True
@@ -338,13 +358,13 @@ def incumbent_mapping(path: Path, skill_count: int) -> Path:
 def test_definition_is_exact_public_inventory_and_scenario_map():
     definition = json.loads(DEFINITION.read_text())
     skills = definition["skills"]
-    assert len(skills) == 25
+    assert len(skills) == 26
     counts: dict[str, int] = {}
     for skill in skills:
         plugin = skill["id"].split(":", 1)[0]
         counts[plugin] = counts.get(plugin, 0) + 1
     assert counts == {
-        "mergecraft": 12,
+        "mergecraft": 13,
         "rolecasting": 2,
         "proseweaving": 1,
         "tricritical": 7,
@@ -375,6 +395,7 @@ def test_definition_is_exact_public_inventory_and_scenario_map():
         "merge-explicit-review-loop",
         "narrow-stacked-fixup",
         "repository-config-maintained-writer-and-concurrency",
+        "initializer-checkout-before-hosted-setup",
         "stopping-point-report-partial-migration",
     ]
     validated = subprocess.run(
@@ -384,7 +405,7 @@ def test_definition_is_exact_public_inventory_and_scenario_map():
         capture_output=True,
         text=True,
     )
-    assert json.loads(validated.stdout) == {"passed": True, "skills": 25}
+    assert json.loads(validated.stdout) == {"passed": True, "skills": 26}
 
     getting_prs_merged = next(
         skill for skill in skills if skill["id"] == "mergecraft:getting-prs-merged"
@@ -412,6 +433,74 @@ def test_definition_is_exact_public_inventory_and_scenario_map():
     } == {
         "plugins/mergecraft/skills/publishing-reviewable-prs/scripts/reviewable_pr_state.py"
     }
+
+
+def test_initializer_records_external_operations_without_bundling_them(tmp_path):
+    runner = load_runner()
+    definition = json.loads(DEFINITION.read_text())
+    skills = {skill["id"]: skill for skill in definition["skills"]}
+    initializer = skills["mergecraft:initializing-repositories"]
+    configurator = "mergecraft:configuring-repositories"
+    external = ["impeccable:impeccable", "mattpocock-skills:grilling"]
+    assert initializer["companions"] == [configurator]
+    assert initializer["scenario"]["external_operations"] == external
+
+    scenario = runner.load_scenario(ROOT, initializer)
+    incumbent = runner.BundleSource(ROOT, (initializer["entrypoint"],), "fixture", "fixture")
+    _, bundles = runner.build_bundles(
+        ROOT, tmp_path, [initializer], skills, {initializer["id"]: incumbent},
+        "fixture", "candidate", definition["runtime_dependencies"],
+    )
+    closure = runner.expand_companions(initializer["id"], skills)
+    assert configurator in closure
+    assert "mergecraft:publishing-reviewable-prs" in closure
+    for condition, companions in (("candidate", []), ("composed", closure)):
+        bundle = bundles[0]["conditions"][condition]
+        request = json.loads(runner.bundle_request(scenario, bundle, tmp_path / bundle["archive_relpath"]))
+        assert set(request["declared_calls"]) == set(external + (companions or [configurator]))
+        expected_files = set()
+        for owner in [initializer["id"], *companions]:
+            source = runner.BundleSource(
+                ROOT, (skills[owner]["entrypoint"],), "fixture", "candidate",
+                runtime_dependencies=tuple(definition["runtime_dependencies"].get(owner, [])),
+            )
+            expected_files.update(runner.runtime_subtree_files(source))
+        assert {file["logical_path"] for file in request["bundle_files"]} == expected_files
+
+
+@pytest.mark.parametrize("change", ["missing", "bundled", "unknown"])
+def test_initializer_rejects_incorrect_external_bindings(change):
+    runner = load_runner()
+    definition = json.loads(DEFINITION.read_text())
+    skill = next(row for row in definition["skills"] if row["id"] == "mergecraft:initializing-repositories")
+    if change == "missing":
+        del skill["scenario"]["external_operations"]
+    elif change == "bundled":
+        skill["companions"].append("impeccable:impeccable")
+    else:
+        skill["scenario"]["external_operations"][0] = "unknown:component"
+    with pytest.raises(runner.EvaluationError, match="does not match topology|do not match topology"):
+        runner.validate_definition(ROOT, definition)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "error"),
+    [("missing", "unresolved topology operation"), ("import", "invalid external component")],
+)
+def test_initializer_requires_a_resolvable_external_operation(tmp_path, mutation, error):
+    runner = load_runner()
+    relative = Path("plugins/mergecraft/topology.json")
+    topology = json.loads((ROOT / relative).read_text())
+    operation = next(op for op in topology["operations"] if op["semantic_id"] == "impeccable:impeccable")
+    if mutation == "missing":
+        topology["operations"].remove(operation)
+    else:
+        operation["import"] = "impeccable"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(topology))
+    with pytest.raises(runner.EvaluationError, match=error):
+        runner.topology_dependencies(tmp_path)
 
 
 @pytest.mark.parametrize("definition_path", [
@@ -3617,7 +3706,9 @@ def test_retirement_gate_binds_bundles_to_the_candidate_commit(
 
 
 def test_fully_local_production_evidence_passes_gate(tmp_path: Path, monkeypatch):
-    runner, output = build_local_production_evidence(tmp_path, monkeypatch)
+    runner, output = build_local_production_evidence(
+        tmp_path, monkeypatch, retired_inventory=True
+    )
 
     manifest_path = output / "evidence-v2.json"
     matrix_path = output / "matrix-v2.json"

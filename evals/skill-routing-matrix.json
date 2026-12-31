@@ -2,7 +2,7 @@
   "schema_version": 2,
   "semantic_definition": {
     "path": "evals/control-plane-matrix.json",
-    "sha256": "4e8993cb4156900390039953857a2a343e783854e7774cedcb326ed0acd2aed0"
+    "sha256": "4f5c00386a390551e14f4cf5ddfe56f6bcb8d1a617b8756f72836fe06aaf89f3"
   },
   "existing_trigger_sources": [
     {
@@ -351,6 +351,21 @@
         ],
         "negative": "Fix the local parser's handling of empty input and add a useful regression test; keep the change limited to that bug even though workflow files and a settings note are nearby.",
         "negative_expected_skills": []
+      }
+    },
+    {
+      "id": "mergecraft:initializing-repositories",
+      "cold_start": "Help set up a new UI project from the first checkout through product decisions, scaffolding, and CI. Start by establishing what already exists.",
+      "explicit": "Use $initializing-repositories to prepare a private repository for a new public-facing application and coordinate its initial project setup.",
+      "supplemental": {
+        "positive": "We're starting a new dashboard from a blank checkout. Help us get the repository, product brief, frontend tooling, and first CI checks in place.",
+        "positive_expected_skills": [
+          "initializing-repositories"
+        ],
+        "negative": "Our application and tooling already exist. Prepare the GitHub repository settings change that requires our current CI gate before merging.",
+        "negative_expected_skills": [
+          "configuring-repositories"
+        ]
       }
     },
     {

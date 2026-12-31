@@ -1,12 +1,19 @@
 # Phase 1 control-plane behavior evaluation
 
-`control-plane-matrix.json` is the public, declarative inventory for the 25
+`control-plane-matrix.json` is the public, declarative inventory for the 26
 Rolecasting, Tricritical, Versionkeeping, Mergecraft, and Proseweaving skills. It
 selects one existing raw scenario per skill and declares only the companion
 skills allowed in that skill's composed condition. It is Phase 1 four-condition
 behavior evidence, not proof that every publication, deployment, hook, or runtime
 control-plane action is integrated correctly. Those claims need their own
 end-to-end evidence.
+
+The repository initializer case stops after preparing the checkout inspection
+and private hosted configuration. Its companion is the repository configurator.
+The scenario lists the two external operations named in the initializer's
+topology under `external_operations`. The prepared candidate and composed
+requests name those operations in `declared_calls`. Only the Kit supplies
+runtime files. This case needs no product design interview or stack selection.
 
 Skill IDs use exactly `plugin:skill`, with each component a 1–80 character
 lowercase ASCII alphanumeric slug separated by single hyphens. Scenario IDs
@@ -112,12 +119,12 @@ not authenticate their external authorization. The shipped evaluation-gate
 executable therefore rejects every invocation before reading evidence and
 grants no evaluation or release authority in this source-stage release.
 
-The production target contract requires 300 current executor coordinates:
-25 skills × 4 conditions × 3 repeats. Its required invalidation drill first
+The production target contract requires 312 current executor coordinates:
+26 skills × 4 conditions × 3 repeats. Its required invalidation drill first
 runs a deterministic evaluation-only preimage for the choosing/delegating
 reverse-dependency slice, grades it, retains the superseded executor, grader,
 and blinding-plan checkpoints, then runs the canonical input slice and grades
-it again. A completed production manifest must also contain 25 current graders,
+it again. A completed production manifest must also contain 26 current graders,
 separate from those superseded records. These are validation requirements, not
 a claim that a retained production run already exists. Checkpoints are atomic
 and resumable; a provider call that finishes after a local timeout but before
@@ -138,11 +145,11 @@ The canonical Markdown writer keeps its raw eight-case behavior corpus, eleven t
 
 ## Phase 2 observable routing
 
-`skill-routing-matrix.json` is a separate routing tier. It leaves the 300-run
-semantic target unchanged. Its definition derives a 129-call production target:
-25 cold-start cases + 25 explicit invocations + 79 trigger cases. The trigger
+`skill-routing-matrix.json` is a separate routing tier. It leaves the 312-run
+semantic target unchanged. Its definition derives a 133-call production target:
+26 cold-start cases + 26 explicit invocations + 81 trigger cases. The trigger
 tier retains 33 imported skill-local trigger cases and adds one positive and one
-negative case for each of the other 23 skills. The Markdown writer uses an
+negative case for each of the other 24 skills. The Markdown writer uses an
 explicit integrated pair so a complete PR title and description selects the
 PR-description writer; its eleven standalone trigger cases remain separate.
 This count describes the gate; it does not assert that the paid calls have been
