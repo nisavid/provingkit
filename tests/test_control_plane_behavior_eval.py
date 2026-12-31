@@ -241,19 +241,23 @@ def build_local_production_evidence(
         # Reconstruct the retired checker's 25-skill public catalog in this checkout.
         definition_path = repository / "evals/control-plane-matrix.json"
         historical = json.loads(definition_path.read_text())
+        before_skills = len(historical["skills"])
         historical["skills"] = [
             skill
             for skill in historical["skills"]
             if skill["id"] != "mergecraft:initializing-repositories"
         ]
+        assert len(historical["skills"]) == before_skills - 1 == 25
         definition_path.write_text(json.dumps(historical))
         topology_path = repository / "plugins/mergecraft/topology.json"
         topology = json.loads(topology_path.read_text())
+        before_mergecraft = len(topology["skills"])
         topology["skills"] = [
             skill
             for skill in topology["skills"]
             if skill["name"] != "initializing-repositories"
         ]
+        assert len(topology["skills"]) == before_mergecraft - 1 == 12
         topology_path.write_text(json.dumps(topology))
     subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
     subprocess.run(
@@ -443,7 +447,7 @@ def test_initializer_records_external_operations_without_bundling_them(tmp_path)
     configurator = "mergecraft:configuring-repositories"
     external = ["impeccable:impeccable", "mattpocock-skills:grilling"]
     assert initializer["companions"] == [configurator]
-    assert initializer["scenario"]["external_operations"] == external
+    assert initializer["external_operations"] == external
 
     scenario = runner.load_scenario(ROOT, initializer)
     incumbent = runner.BundleSource(ROOT, (initializer["entrypoint"],), "fixture", "fixture")
@@ -468,18 +472,38 @@ def test_initializer_records_external_operations_without_bundling_them(tmp_path)
         assert {file["logical_path"] for file in request["bundle_files"]} == expected_files
 
 
-@pytest.mark.parametrize("change", ["missing", "bundled", "unknown"])
+@pytest.mark.parametrize("change", ["missing", "empty", "bundled", "unknown"])
 def test_initializer_rejects_incorrect_external_bindings(change):
     runner = load_runner()
     definition = json.loads(DEFINITION.read_text())
     skill = next(row for row in definition["skills"] if row["id"] == "mergecraft:initializing-repositories")
     if change == "missing":
-        del skill["scenario"]["external_operations"]
+        del skill["external_operations"]
+    elif change == "empty":
+        skill["external_operations"] = []
     elif change == "bundled":
         skill["companions"].append("impeccable:impeccable")
     else:
-        skill["scenario"]["external_operations"][0] = "unknown:component"
-    with pytest.raises(runner.EvaluationError, match="does not match topology|do not match topology"):
+        skill["external_operations"][0] = "unknown:component"
+    with pytest.raises(
+        runner.EvaluationError,
+        match="does not match topology|do not match topology|invalid skill declaration",
+    ):
+        runner.validate_definition(ROOT, definition)
+
+
+def test_missing_mergecraft_skill_triggers_topology_drift_error():
+    runner = load_runner()
+    definition = json.loads(DEFINITION.read_text())
+    definition["skills"] = [
+        row
+        for row in definition["skills"]
+        if row["id"] != "mergecraft:initializing-repositories"
+    ]
+    with pytest.raises(
+        runner.EvaluationError,
+        match="Mergecraft control-plane inventory differs from public topology discovery",
+    ):
         runner.validate_definition(ROOT, definition)
 
 
@@ -3580,6 +3604,44 @@ def test_retirement_gate_requires_immutable_candidate_source(
     matrix_path = output / "matrix-v2.json"
     matrix = json.loads(matrix_path.read_text())
     manifest = json.loads(manifest_path.read_text())
+    assert len(manifest["executor_runs"]) == 312
+    assert len(manifest["grader_runs"]) == 26
+    assert manifest["final_result"]["passed"] is True
+    for condition in ("candidate", "composed"):
+        matching_runs = [
+            run
+            for run in manifest["executor_runs"]
+            if run["scenario_id"] == "initializer-checkout-before-hosted-setup"
+            and run["condition"] == condition
+            and run["repetition"] == 1
+        ]
+        assert len(matching_runs) == 1
+        persisted = json.loads(
+            (output / matching_runs[0]["request_artifact_relpath"]).read_text()
+        )
+        assert {
+            "impeccable:impeccable",
+            "mattpocock-skills:grilling",
+        } <= set(persisted["declared_calls"])
+        assert all(
+            entry["logical_path"].startswith("plugins/")
+            for entry in persisted["bundle_files"]
+        )
+    retired_reject = subprocess.run(
+        [
+            sys.executable,
+            str(GATE),
+            "--manifest",
+            str(manifest_path),
+            "--matrix",
+            str(matrix_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert retired_reject.returncode == 2
+    assert "production ordered skill inventory drift" in retired_reject.stdout
     evaluation_id = "mergecraft-retirement-comparative-v1"
     matrix["evaluation_id"] = evaluation_id
     matrix_path.write_text(json.dumps(matrix))
@@ -3705,7 +3767,9 @@ def test_retirement_gate_binds_bundles_to_the_candidate_commit(
     )
 
 
-def test_fully_local_production_evidence_passes_gate(tmp_path: Path, monkeypatch):
+def test_retired_25_skill_production_evidence_passes_retired_gate(
+    tmp_path: Path, monkeypatch
+):
     runner, output = build_local_production_evidence(
         tmp_path, monkeypatch, retired_inventory=True
     )

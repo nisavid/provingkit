@@ -354,15 +354,15 @@
       "companions": [
         "mergecraft:configuring-repositories"
       ],
+      "external_operations": [
+        "impeccable:impeccable",
+        "mattpocock-skills:grilling"
+      ],
       "scenario": {
         "id": "initializer-checkout-before-hosted-setup",
         "kind": "skill-evals",
         "source": "evals/mergecraft/skills/initializing-repositories/evals.json",
-        "selector": "checkout-before-hosted-setup",
-        "external_operations": [
-          "impeccable:impeccable",
-          "mattpocock-skills:grilling"
-        ]
+        "selector": "checkout-before-hosted-setup"
       }
     },
     {

@@ -2,7 +2,7 @@
   "schema_version": 2,
   "semantic_definition": {
     "path": "evals/control-plane-matrix.json",
-    "sha256": "4f5c00386a390551e14f4cf5ddfe56f6bcb8d1a617b8756f72836fe06aaf89f3"
+    "sha256": "f52a40b4d83341db207cca1db2acafb0cd35c893b6f76d7ee72027fcee402383"
   },
   "existing_trigger_sources": [
     {

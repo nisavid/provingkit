@@ -10,10 +10,11 @@ end-to-end evidence.
 
 The repository initializer case stops after preparing the checkout inspection
 and private hosted configuration. Its companion is the repository configurator.
-The scenario lists the two external operations named in the initializer's
-topology under `external_operations`. The prepared candidate and composed
-requests name those operations in `declared_calls`. Only the Kit supplies
-runtime files. This case needs no product design interview or stack selection.
+Its skill declaration lists the two external operations named in the
+initializer's topology under `external_operations`. The prepared candidate and
+composed requests name those operations in `declared_calls`. Only the Kit
+supplies runtime files. This case needs no product design interview or stack
+selection.
 
 Skill IDs use exactly `plugin:skill`, with each component a 1–80 character
 lowercase ASCII alphanumeric slug separated by single hyphens. Scenario IDs
