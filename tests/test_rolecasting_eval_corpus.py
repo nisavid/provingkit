@@ -377,7 +377,7 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "in the lead's own harness. Otherwise the lead's session builds, and the record says so; "
                 "the four below-the-top-tier fallback models do not take this role. "
                 "| The same rule at the top-tier efforts for the design work in [Design work](#design-work), "
-                "except that a Fable 5.2 lead does not build there and the report in "
+                "except that a Fable 5.2 lead does not take this role, and the report in "
                 "[When a preferred model cannot run](#when-a-preferred-model-cannot-run) applies instead. |",
                 "| Finish review | Reviewers and adjudicator from [Design work](#design-work) below the top tier. "
                 "| Reviewers and adjudicator from [Design work](#design-work) at the top tier. |",

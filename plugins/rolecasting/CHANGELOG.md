@@ -32,7 +32,8 @@
 - Cast design work to GPT-6.3 Astra or Claude Opus 5.6 with no order: for
   either model, `xhigh` or `high` below the top tier; at the top tier, `xhigh`
   or `max` (or Persistent for Astra 6.3). Impeccable executors fall back to
-  the lead's session, though a Fable 5.2 lead does not build at the top tier.
+  the lead's session, though a Fable 5.2 lead does not take that role at the
+  top tier.
 
 - Cast design reviewers and adjudicators only where a review is planned:
   fresh-context reviewers on GPT-6.3 Astra or Claude Opus 5.6 with no order
