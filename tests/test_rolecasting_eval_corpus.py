@@ -239,15 +239,22 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "whenever a preferred selection cannot be used now.",
             ),
             (skill, "creative-work-tiers"): (
-                # Creative work other than design work; no case grades these
-                # rules, so these pins show only that the text is delivered.
+                # Creative work other than design work: items O and P grade the
+                # default below the top tier, and the lead, the consultant, and
+                # most of the work at the top tier. No case grades who leads
+                # when Fable 5.2 cannot, or the report of no eligible lead for
+                # that work, so those pins show only that the text is delivered.
                 "**Creative lead:** select Claude Fable 5.2 at `max`",
                 "It prefers to consult GPT-6.3 Astra at `max`",
                 "cannot be used within the time the task can wait, Astra 6.3 at `max` "
                 "([named Max selection 2](effort-policy.md#named-max-selections)) leads.",
                 "report that there is no eligible lead; never pick a weaker lead silently",
+                "**Most of the work:** prefer GPT-6.3 Astra (`ultra`, `max`, `xhigh`, or `high`; "
+                "`max` uses [named Max selection 2](effort-policy.md#named-max-selections)).",
                 "Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon cannot be used now or fits the task less well.",
                 "Never choose Fable 5.2 over Gemini 4 Neon when both are available",
+                "1. Claude Fable 5.2 at `max` as the [top-tier creative lead](general-tiers.md#top-tier-creative-work), "
+                "with its consult-and-reconcile step.",
                 "GPT-6.3 Astra at `max` as that lead's consultant; "
                 "for [top-tier creative work](general-tiers.md#top-tier-creative-work); "
                 "and, when Fable 5.2 at `max` cannot be used in time, as the lead or as the finish reviewer "
@@ -256,6 +263,10 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "take the lowest-cost proven pair that keeps the judgment margin",
                 # Design work roles, efforts, tie-breaking, waiting, fallbacks, UX/AX,
                 # Creative roles, named Max selection 5, and Persistent.
+                "Creative work that is neither design work nor writing follows "
+                "[Creative work](#creative-work) at both tiers.",
+                "Writing is not covered here; finished copy inside a design gets its writer "
+                "from the [published-text](#published-text) rule.",
                 "| Lead (sets direction) | Preferred: GPT-6.3 Astra (`xhigh` or `high`). "
                 "Only when Astra 6.3 cannot be used in time: Claude Fable 5.2 or Claude Opus 5.6 (`xhigh` or `high`). "
                 "| Preferred: GPT-6.3 Astra at `max` ([named Max selection 5](effort-policy.md#named-max-selections)), "
@@ -265,15 +276,28 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "The lead takes [the consult step](#the-consult-step-at-the-top-tier) before committing to a direction. |",
                 "| The design work | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. "
                 "| Preferred: GPT-6.3 Astra (`xhigh`, `max`, or [Persistent](effort-policy.md#persistent) where proven) "
-                "or Claude Opus 5.6 (`xhigh` or `max`; `max` uses [named Max selection 5](effort-policy.md#named-max-selections)). "
-                "Neither comes first. |",
+                "or Claude Opus 5.6 (`xhigh` or `max`). For either model, `max` uses "
+                "[named Max selection 5](effort-policy.md#named-max-selections). Neither comes first. |",
                 "| Reviewers (finished work) | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. "
                 "| Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `max`; `max` uses "
                 "[named Max selection 5](effort-policy.md#named-max-selections)). Neither comes first. |",
                 "| Adjudicator | The lead's order and efforts. | The lead's order and efforts. |",
                 "For the design work and for reviews, Astra 6.3 and Opus 5.6 are both preferred and neither comes first. "
                 "Selecting either needs no fallback record, and a task never waits for one while the other can be used now.",
+                "Whenever a role names two unordered models (either pair above, or Fable 5.2 and Opus 5.6 "
+                "when Astra 6.3 cannot lead or adjudicate in time), fit decides, "
+                "then the lowest-cost proven pair that keeps the judgment margin.",
                 "The skill's general preference for GPT reviewers does not break the tie between Astra 6.3 and Opus 5.6 for design reviews.",
+                "Within a role's allowed efforts, choose the lowest supported effort that keeps the judgment margin.",
+                "Codex `ultra`, Claude Ultracode, and Gemini Swarm remain separate choices for work that gains "
+                "from parallel work, under the [ordinary casting parallel-mode rules](#ordinary-casting).",
+                "- **Unsplit tasks:** A design task with no split into roles takes the order and efforts for the design work.",
+                "**When the review roles exist:** Reviewers and an adjudicator are cast only where a review of the finished work is planned, "
+                "at either tier and with or without a split into roles. "
+                "Whether finished work is reviewed is not a choice of model, so the workflow that owns the task plans the review; "
+                "these rules assign models to the roles and do not create them. "
+                "When no review is planned, cast neither role and report nothing as missing. "
+                "A brief under [Creative roles](#creative-roles) always includes a finish review.",
                 "At the top tier of design work, the lead consults a second model and reconciles with it "
                 "before committing to a direction.",
                 "In a top-tier task with no split into roles, the single session also sets the direction, "
@@ -298,14 +322,21 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "A session consulted on the direction does not do the design work, "
                 "and it does not review or adjudicate the result, because it would judge its own advice. "
                 "Another session of the same model may design, review, or adjudicate.",
+                "**Between Fable 5.2 and Opus 5.6 when Astra 6.3 cannot lead in time:** "
+                "Choose Fable 5.2 where the concept is the hard part of the brief, "
+                "which is true of most top-tier briefs (see [UX and AX design](#ux-and-ax-design) for experience design). "
+                "Choose Opus 5.6 leading its own build where the difficulty is breadth and fidelity.",
                 "At the top tier, under [the consult step](#the-consult-step-at-the-top-tier), "
                 "each of the two consults the other when Astra 6.3 cannot run in time, "
                 "so both are in the cast whichever leads. Fit decides which one leads, and cost separates them less. "
                 "At the top tier, Opus 5.6 without Fable 5.2 is a cast only when Fable 5.2 cannot be used in time.",
+                "Where a review is planned, cast the reviewers the plan calls for, one or more. "
                 "Each reviewer works in a fresh context that neither wrote the direction contract nor built the surface",
-                "the adjudicator is never one of the reviewers and never the session that built the work; "
-                "the lead may adjudicate where another session built. "
-                "At the top tier, always cast an adjudicator. "
+                "The adjudicator rules on the reviewers' findings and gives the disposition that the lead acts on, "
+                "or that the single session acts on in a task with no split. "
+                "To keep adjudication independent, the adjudicator is never one of the reviewers and never the session that built the work. "
+                "The lead may adjudicate where another session built, so in a task with no split the adjudicator is another session, "
+                "cast from the lead's order. At the top tier, a planned review always has an adjudicator. "
                 "Below the top tier, cast an adjudicator only when there is more than one reviewer or a finding is disputed.",
                 "Wait for Astra 6.3 as lead or adjudicator when it will be back within the time the task can wait, "
                 "per [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available). "
@@ -315,15 +346,20 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Fit decides, then lowest cost:",
                 "- **GPT-6.2 Sol** (`xhigh` or `high`): when the piece turns on technical exactness or realism.",
                 "- **Claude Sonnet 5.6** (`xhigh` or `high`): when the piece turns on style or character.",
+                "- **Claude Fable 5.2** (`xhigh` or `high`): for a few facets taken deep, and not for a whole scene on its own.",
+                "- **Gemini 4 Neon** (`xhigh`, `high`, or `medium`): only where a lead gives the direction and cuts the work into pieces.",
                 "Gemini 4 Neon does not lead, because the lead cannot be the model that needs direction piece by piece. "
                 "The adjudicator falls back in the same way.",
                 "When none of Astra 6.3, Fable 5.2, and Opus 5.6 can lead in time at `max` "
                 "(or, for Astra 6.3, at [Persistent](effort-policy.md#persistent)), "
-                "report that there is no eligible lead. Apply the same rule to the adjudicator, "
-                "reporting that there is no eligible adjudicator.",
-                "When neither Astra 6.3 nor Opus 5.6 can review in time at `xhigh` or above, "
+                "report that there is no eligible lead. Apply the same rule to the adjudicator "
+                "where one is to be cast, reporting that there is no eligible adjudicator.",
+                "Where a review is planned and neither Astra 6.3 nor Opus 5.6 can review in time at `xhigh` or above, "
                 "report that there is no eligible finish reviewer.",
-                "Never pick a weaker model silently for any of those three roles.",
+                "When neither Astra 6.3 nor Opus 5.6 can do the design work in time, "
+                "report that there is no eligible model for the design work. "
+                "A Fable 5.2 lead does not build it in their place.",
+                "Never pick a weaker model silently for any of those four roles.",
                 "**The design work:** Opus 5.6 is the default, while Astra 6.3 remains preferred alongside it "
                 "and is chosen where Opus 5.6 cannot be used now or fits the task less well.",
                 "Astra 6.3 stays preferred, and Fable 5.2 comes before Opus 5.6 when Astra 6.3 cannot be used in time.",
@@ -331,12 +367,20 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "**Is not AX design:** The next decision is what a rule should say or how a sentence should read: "
                 "changing a criterion, adding a rule after an incident, correcting a fact, or tightening wording inside a settled structure. "
                 "An edit that changes no step of an agent's path through the equipment is not design work.",
+                "Finished wording of a skill, a tool description, or a brief still gets its writer "
+                "from the [published-text](#published-text) rule, even inside a design.",
+                "| Comp approval, where the medium has a comp "
+                "| The operator. No model approves in the operator's place. | The same |",
                 "| Executor: everything between the approved direction and the finish review "
                 "| The preferred models for the design work in [Design work](#design-work), at below-the-top-tier efforts, "
                 "where a route carries the medium. With a Fable 5.2 or Opus 5.6 lead, Opus 5.6 may run as a worker "
                 "in the lead's own harness. Otherwise the lead's session builds, and the record says so; "
                 "the four below-the-top-tier fallback models do not take this role. "
-                "| The same rule at the top-tier efforts for the design work in [Design work](#design-work). |",
+                "| The same rule at the top-tier efforts for the design work in [Design work](#design-work), "
+                "except that a Fable 5.2 lead does not build there and the report in "
+                "[When a preferred model cannot run](#when-a-preferred-model-cannot-run) applies instead. |",
+                "| Finish review | Reviewers and adjudicator from [Design work](#design-work) below the top tier. "
+                "| Reviewers and adjudicator from [Design work](#design-work) at the top tier. |",
                 "Where a role's model differs from the model of the session that starts its agent, "
                 "pass the model, and the effort where the surface has that field, or start the agent "
                 "from a session cast for the role, so an Opus 5.6 worker started under a Fable 5.2 lead "
@@ -424,7 +468,8 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "or at [Persistent](effort-policy.md#persistent) where proven.",
                 "| The design work | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. "
                 "| Preferred: GPT-6.3 Astra (`xhigh`, `max`, or [Persistent](effort-policy.md#persistent) where proven) "
-                "or Claude Opus 5.6 (`xhigh` or `max`; `max` uses [named Max selection 5](effort-policy.md#named-max-selections)). "
+                "or Claude Opus 5.6 (`xhigh` or `max`). For either model, `max` uses "
+                "[named Max selection 5](effort-policy.md#named-max-selections). "
                 "Neither comes first. |",
             ),
         })

@@ -29,11 +29,16 @@
   none runs in time, proceed and record why (not a missing role). Consulted
   sessions never design, review, or adjudicate.
 
-- Cast design work and fresh-context reviews to GPT-6.3 Astra or Claude
-  Opus 5.6 with no order (`xhigh` or `high` below top tier; `xhigh`, `max`,
-  or Persistent for Astra 6.3 design work at top tier). Cast an adjudicator
-  at top tier or on multi-reviewer or disputed reviews; Impeccable executors
-  fall back to the lead's session.
+- Cast design work to GPT-6.3 Astra or Claude Opus 5.6 with no order: for
+  either model, `xhigh` or `high` below the top tier; at the top tier, `xhigh`
+  or `max` (or Persistent for Astra 6.3). Impeccable executors fall back to
+  the lead's session, though a Fable 5.2 lead does not build at the top tier.
+
+- Cast design reviewers and adjudicators only where a review is planned:
+  fresh-context reviewers on GPT-6.3 Astra or Claude Opus 5.6 with no order
+  (`xhigh` or `high` below the top tier, and `xhigh` or `max` at the top tier,
+  for either model), and an adjudicator at the top tier or on multi-reviewer
+  or disputed reviews below it.
 
 - For UX and AX design, default the design work to Claude Opus 5.6 (with
   GPT-6.3 Astra alongside it) and put Claude Fable 5.2 before Opus 5.6 when
@@ -44,8 +49,8 @@
 - Wait for a preferred design model expected back in time. Below the top
   tier, fall back by fit to GPT-6.2 Sol, Claude Sonnet 5.6, Claude Fable
   5.2, or directed Gemini 4 Neon (only Sol 6.2 or Sonnet 5.6 leads or
-  adjudicates). At the top tier, report no eligible lead, adjudicator, or
-  reviewer, or let the lead build.
+  adjudicates). At the top tier, report no eligible lead, adjudicator,
+  reviewer, or design-work model.
 
 - Route creative work other than design work, including creative writing, to
   Gemini 4 Neon or GPT-6.3 Astra below the top tier, with Claude Fable 5.2
