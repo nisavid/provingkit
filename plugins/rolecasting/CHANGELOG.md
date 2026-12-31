@@ -57,6 +57,10 @@
   adjudicates). At the top tier, report no eligible lead, adjudicator,
   reviewer, or design-work model.
 
+- Stop top-tier design work when neither Astra 6.3 nor Opus 5.6 can do it in
+  time. The operator is told and chooses to wait, move the deadline, or let
+  Fable 5.2 build it; without that choice, a Fable 5.2 lead does not build it.
+
 - Route creative work other than design work, including creative writing, to
   Gemini 4 Neon or GPT-6.3 Astra below the top tier, with Claude Fable 5.2
   `max` leading top-tier creative work (consulting Astra 6.3 `max`) and

@@ -296,8 +296,9 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "record each preferred model",
                 "report that there is no eligible lead. Apply the same rule to the adjudicator",
                 "report that there is no eligible finish reviewer",
-                "report that there is no eligible model for the design work",
-                "A Fable 5.2 lead does not build it in their place.",
+                "report that there is no eligible model for the design work and stop that work.",
+                "The operator is told and chooses to wait, move the deadline, or let Fable 5.2 build it; "
+                "without that choice, a Fable 5.2 lead does not build it.",
                 "naming the eligible models and why each could not run",
                 "Never pick a weaker model silently",
                 # Named Max selections, Fable proof, and selection records

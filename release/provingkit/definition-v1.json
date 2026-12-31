@@ -22,7 +22,7 @@
         "content_identity": {
           "kind": "plugin-content-lock",
           "path": "plugins/rolecasting/content-lock.json",
-          "sha256": "sha256:da47ee919a927ad7f1e458ef484c2a37620c5df817adaa5ae8e37dbe227e2e2d"
+          "sha256": "sha256:91b876583f372531a83d0db8f542721b881bdfc2d33d89a19147f559f5ccd5a4"
         },
         "display_name": "Rolecasting",
         "distribution_kind": "agent-plugin",

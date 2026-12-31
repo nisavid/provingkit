@@ -257,7 +257,7 @@ In the operator's judgment, Sol 6.2 and Sonnet 5.6 sit clearly behind Astra 6.3 
 
 - When none of Astra 6.3, Fable 5.2, and Opus 5.6 can lead in time at `max` (or, for Astra 6.3, at [Persistent](effort-policy.md#persistent)), report that there is no eligible lead. Apply the same rule to the adjudicator where one is to be cast, reporting that there is no eligible adjudicator.
 - Where a review is planned and neither Astra 6.3 nor Opus 5.6 can review in time at `xhigh` or above, report that there is no eligible finish reviewer.
-- When neither Astra 6.3 nor Opus 5.6 can do the design work in time, report that there is no eligible model for the design work. A Fable 5.2 lead does not build it in their place.
+- When neither Astra 6.3 nor Opus 5.6 can do the design work in time, report that there is no eligible model for the design work and stop that work. The operator is told and chooses to wait, move the deadline, or let Fable 5.2 build it; without that choice, a Fable 5.2 lead does not build it.
 - Put each report in the [selection record](capability-probes-and-fallbacks.md#return-the-selection-record), naming the eligible models and why each could not run. Never pick a weaker model silently for any of those four roles.
 
 ## Creative roles
