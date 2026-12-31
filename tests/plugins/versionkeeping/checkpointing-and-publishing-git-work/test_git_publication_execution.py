@@ -2807,20 +2807,97 @@ class PublicationExecutionTests(unittest.TestCase):
 
     def test_internal_error_before_push_start_is_raised(self) -> None:
         original = execution._run_endpoint
+        raised_before_push = False
 
         def fail_before_push(*args, **kwargs):
+            nonlocal raised_before_push
             prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
             if "push" in prefix:
-                raise RuntimeError("boom before push")
+                raised_before_push = True
+                raise ValueError("boom before push")
             return original(*args, **kwargs)
 
         with mock.patch.object(
             execution, "_run_endpoint", side_effect=fail_before_push
         ):
-            with self.assertRaisesRegex(RuntimeError, "boom before push"):
+            with self.assertRaises(Exception) as raised:
                 execute(self.repo, self.plan)
 
+        self.assertTrue(raised_before_push)
+        self.assertIs(type(raised.exception), RuntimeError)
+        self.assertEqual(str(raised.exception), "ValueError")
         self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.start)
+
+    def test_command_reports_internal_error_before_push_start_by_type(self) -> None:
+        plan_path = self.root / "plan.json"
+        plan_bytes, digest = reviewed_plan(self.plan)
+        plan_path.write_bytes(plan_bytes)
+        arguments = [
+            "--repo",
+            str(self.repo),
+            "--plan",
+            str(plan_path),
+            "--reviewed-plan-sha256",
+            digest,
+        ]
+        original = execution._run_endpoint
+        cases = (
+            (
+                FileNotFoundError(2, "No such file or directory", "/made-up/file"),
+                "FileNotFoundError",
+                "/made-up/file",
+            ),
+            (
+                ValueError("made-up text"),
+                "ValueError",
+                "made-up text",
+            ),
+        )
+
+        for error, expected_type, made_up in cases:
+            with self.subTest(error_type=expected_type):
+                raised_before_push = False
+
+                def fail_before_push(*args, _error=error, **kwargs):
+                    nonlocal raised_before_push
+                    prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+                    if "push" in prefix:
+                        raised_before_push = True
+                        raise _error
+                    return original(*args, **kwargs)
+
+                stdout = StringIO()
+                stderr = StringIO()
+                with (
+                    mock.patch.object(
+                        execution, "_run_endpoint", side_effect=fail_before_push
+                    ),
+                    mock.patch.object(sys, "stdout", stdout),
+                    mock.patch.object(sys, "stderr", stderr),
+                ):
+                    returncode = execution_cli.main(arguments)
+
+                self.assertTrue(raised_before_push)
+                self.assertEqual(returncode, 3)
+                stdout_text = stdout.getvalue()
+                stderr_text = stderr.getvalue()
+                self.assertEqual(len(stdout_text.splitlines()), 1, stdout_text)
+                document = json.loads(stdout_text)
+                self.assertEqual(
+                    document,
+                    {
+                        "schema_version": 1,
+                        "error": {
+                            "code": "INTERNAL_FAILURE",
+                            "message": expected_type,
+                        },
+                    },
+                )
+                self.assertNotIn(made_up, stdout_text)
+                self.assertNotIn(made_up, stderr_text)
+                self.assertEqual(
+                    git(self.remote, "rev-parse", "refs/heads/topic"), self.start
+                )
 
     def test_unsafe_config_after_push_returns_unknown_state(self) -> None:
         real_run = subprocess.run

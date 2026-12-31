@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import git_publication.adapter as publication_adapter  # noqa: E402
 import git_publication.deletion as deletion_module  # noqa: E402
+import execute_git_remote_ref_deletion as deletion_cli  # noqa: E402
 from git_publication.adapter import MalformedRequest  # noqa: E402
 from git_publication.deletion import (  # noqa: E402
     MalformedDeletionPlan,
@@ -830,20 +831,101 @@ class RemoteRefDeletionTests(unittest.TestCase):
 
     def test_internal_error_before_deletion_start_is_raised(self) -> None:
         original = deletion_module._run_endpoint
+        raised_before_deletion = False
 
         def fail_before_deletion(*args, **kwargs):
+            nonlocal raised_before_deletion
             prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
             if "push" in prefix:
-                raise RuntimeError("boom before deletion")
+                raised_before_deletion = True
+                raise ValueError("boom before deletion")
             return original(*args, **kwargs)
 
         with mock.patch.object(
             deletion_module, "_run_endpoint", side_effect=fail_before_deletion
         ):
-            with self.assertRaisesRegex(RuntimeError, "boom before deletion"):
+            with self.assertRaises(Exception) as raised:
                 execute(self.repo, self.plan)
 
+        self.assertTrue(raised_before_deletion)
+        self.assertIs(type(raised.exception), RuntimeError)
+        self.assertEqual(str(raised.exception), "ValueError")
         self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+    def test_command_reports_internal_error_before_deletion_start_by_type(
+        self,
+    ) -> None:
+        plan_path = self.root / "plan.json"
+        plan_bytes, digest = reviewed_plan(self.plan)
+        plan_path.write_bytes(plan_bytes)
+        arguments = [
+            "--repo",
+            str(self.repo),
+            "--plan",
+            str(plan_path),
+            "--reviewed-plan-sha256",
+            digest,
+        ]
+        original = deletion_module._run_endpoint
+        cases = (
+            (
+                FileNotFoundError(2, "No such file or directory", "/made-up/file"),
+                "FileNotFoundError",
+                "/made-up/file",
+            ),
+            (
+                ValueError("made-up text"),
+                "ValueError",
+                "made-up text",
+            ),
+        )
+
+        for error, expected_type, made_up in cases:
+            with self.subTest(error_type=expected_type):
+                raised_before_deletion = False
+
+                def fail_before_deletion(*args, _error=error, **kwargs):
+                    nonlocal raised_before_deletion
+                    prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+                    if "push" in prefix:
+                        raised_before_deletion = True
+                        raise _error
+                    return original(*args, **kwargs)
+
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(
+                        deletion_module,
+                        "_run_endpoint",
+                        side_effect=fail_before_deletion,
+                    ),
+                    mock.patch.object(sys, "stdout", stdout),
+                    mock.patch.object(sys, "stderr", stderr),
+                ):
+                    returncode = deletion_cli.main(arguments)
+
+                self.assertTrue(raised_before_deletion)
+                self.assertEqual(returncode, 3)
+                stdout_text = stdout.getvalue()
+                stderr_text = stderr.getvalue()
+                self.assertEqual(len(stdout_text.splitlines()), 1, stdout_text)
+                document = json.loads(stdout_text)
+                self.assertEqual(
+                    document,
+                    {
+                        "schema_version": 1,
+                        "error": {
+                            "code": "INTERNAL_FAILURE",
+                            "message": expected_type,
+                        },
+                    },
+                )
+                self.assertNotIn(made_up, stdout_text)
+                self.assertNotIn(made_up, stderr_text)
+                self.assertEqual(
+                    git(self.remote, "rev-parse", "refs/heads/topic"), self.target
+                )
 
     def test_unsafe_config_after_deletion_returns_unknown_state(self) -> None:
         real_run = subprocess.run

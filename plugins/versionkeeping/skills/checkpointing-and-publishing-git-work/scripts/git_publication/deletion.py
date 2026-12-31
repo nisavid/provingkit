@@ -582,22 +582,29 @@ def execute_remote_ref_deletion(
                 deletion_attempted = True
 
             deletion = plan["deletion"]
-            result = _run_endpoint(
-                repo,
-                endpoint,
-                [
-                    "-c",
-                    "push.followTags=false",
-                    "-c",
-                    "push.recurseSubmodules=check",
-                    "push",
-                    *deletion["options"],
-                    deletion["lease"],
-                ],
-                [deletion["refspec"]],
-                expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
-                on_command_start=mark_deletion_attempted,
-            )
+            try:
+                result = _run_endpoint(
+                    repo,
+                    endpoint,
+                    [
+                        "-c",
+                        "push.followTags=false",
+                        "-c",
+                        "push.recurseSubmodules=check",
+                        "push",
+                        *deletion["options"],
+                        deletion["lease"],
+                    ],
+                    [deletion["refspec"]],
+                    expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
+                    on_command_start=mark_deletion_attempted,
+                )
+            except PolicyGate:
+                raise
+            except Exception as error:
+                if deletion_attempted:
+                    raise
+                raise RuntimeError(type(error).__name__) from None
             if result.returncode != 0:
                 raise PolicyGate("DELETION_PUSH_FAILED", returncode=result.returncode)
             observed_after = _probe_ref(repo, endpoint, request.ref, object_format)

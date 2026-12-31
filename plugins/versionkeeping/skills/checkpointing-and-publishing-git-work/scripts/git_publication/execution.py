@@ -378,22 +378,29 @@ def execute_repository(
                 push_attempted = True
 
             push = plan["push"]
-            result = _run_endpoint(
-                repo,
-                endpoint,
-                [
-                    "-c",
-                    "push.followTags=false",
-                    "-c",
-                    "push.recurseSubmodules=check",
-                    "push",
-                    *push["options"],
-                    push["lease"],
-                ],
-                [push["refspec"]],
-                expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
-                on_command_start=mark_push_attempted,
-            )
+            try:
+                result = _run_endpoint(
+                    repo,
+                    endpoint,
+                    [
+                        "-c",
+                        "push.followTags=false",
+                        "-c",
+                        "push.recurseSubmodules=check",
+                        "push",
+                        *push["options"],
+                        push["lease"],
+                    ],
+                    [push["refspec"]],
+                    expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
+                    on_command_start=mark_push_attempted,
+                )
+            except PolicyGate:
+                raise
+            except Exception as error:
+                if push_attempted:
+                    raise
+                raise RuntimeError(type(error).__name__) from None
             if result.returncode != 0:
                 raise PolicyGate("PUSH_FAILED", returncode=result.returncode)
             observed_after = _probe_ref(repo, endpoint, ref, object_format)
