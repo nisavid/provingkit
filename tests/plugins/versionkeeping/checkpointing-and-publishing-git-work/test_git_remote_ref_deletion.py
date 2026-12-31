@@ -617,6 +617,34 @@ class RemoteRefDeletionTests(unittest.TestCase):
 
         self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
 
+    def test_deletion_push_failure_is_not_retried(self) -> None:
+        real_run = subprocess.run
+        deletion_calls = 0
+
+        def fail_delete(*args, **kwargs):
+            nonlocal deletion_calls
+            command = args[0] if args else kwargs.get("args")
+            if (
+                command
+                and command[0]
+                == str(publication_adapter.TRUSTED_SYSTEM_EXECUTABLES["git"])
+                and "push" in command
+                and ":refs/heads/topic" in command
+            ):
+                deletion_calls += 1
+                return subprocess.CompletedProcess(command, 1, "", "failed")
+            return real_run(*args, **kwargs)
+
+        with mock.patch.object(publication_adapter.subprocess, "run", fail_delete):
+            result = execute(self.repo, self.plan)
+
+        self.assertEqual(deletion_calls, 1)
+        self.assertEqual(result["status"], "blocked")
+        self.assertTrue(result["deletion_attempted"])
+        reason = result["reasons"][0]
+        self.assertEqual(reason["code"], "POST_DELETION_STATE_UNKNOWN")
+        self.assertEqual(reason["evidence"]["failure_type"], "DELETION_PUSH_FAILED")
+
     def test_timeout_after_deletion_actuation_is_unknown_without_retry(self) -> None:
         real_run = subprocess.run
         deletion_calls = 0
@@ -642,6 +670,211 @@ class RemoteRefDeletionTests(unittest.TestCase):
         self.assertEqual(result["status"], "blocked")
         self.assertTrue(result["deletion_attempted"])
         self.assertEqual(result["reasons"][0]["code"], "POST_DELETION_STATE_UNKNOWN")
+
+    def test_unsafe_config_before_deletion_start_blocks_as_unattempted(self) -> None:
+        original_run_endpoint = deletion_module._run_endpoint
+        real_run = subprocess.run
+        deletion_started = 0
+        mutated = False
+
+        def add_unsafe_config(*args, **kwargs):
+            nonlocal mutated
+            prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+            if "push" in prefix and not mutated:
+                mutated = True
+                git(self.repo, "config", "filter.late.clean", "cat")
+            return original_run_endpoint(*args, **kwargs)
+
+        def record_run(*args, **kwargs):
+            nonlocal deletion_started
+            command = args[0] if args else kwargs.get("args")
+            if command and "push" in command:
+                deletion_started += 1
+            return real_run(*args, **kwargs)
+
+        with (
+            mock.patch.object(
+                deletion_module, "_run_endpoint", side_effect=add_unsafe_config
+            ),
+            mock.patch.object(
+                publication_adapter.subprocess, "run", side_effect=record_run
+            ),
+        ):
+            result = execute(self.repo, self.plan)
+
+        self.assertTrue(mutated)
+        self.assertEqual(deletion_started, 0)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["deletion_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["UNSAFE_GIT_CONFIGURATION"],
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+    def test_config_check_timeout_before_deletion_start_blocks_as_unattempted(
+        self,
+    ) -> None:
+        original_run_endpoint = deletion_module._run_endpoint
+        real_run = subprocess.run
+        in_deletion_endpoint = False
+        config_timed_out = False
+        deletion_started = 0
+
+        def wrap_run_endpoint(*args, **kwargs):
+            nonlocal in_deletion_endpoint
+            prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+            if "push" in prefix:
+                in_deletion_endpoint = True
+                try:
+                    return original_run_endpoint(*args, **kwargs)
+                finally:
+                    in_deletion_endpoint = False
+            return original_run_endpoint(*args, **kwargs)
+
+        def timeout_config_read(*args, **kwargs):
+            nonlocal config_timed_out, deletion_started
+            command = args[0] if args else kwargs.get("args")
+            if in_deletion_endpoint and command and "config" in command:
+                config_timed_out = True
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            if command and "push" in command:
+                deletion_started += 1
+            return real_run(*args, **kwargs)
+
+        with (
+            mock.patch.object(
+                deletion_module, "_run_endpoint", side_effect=wrap_run_endpoint
+            ),
+            mock.patch.object(
+                publication_adapter.subprocess, "run", side_effect=timeout_config_read
+            ),
+        ):
+            result = execute(self.repo, self.plan)
+
+        self.assertTrue(config_timed_out)
+        self.assertEqual(deletion_started, 0)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["deletion_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["GIT_COMMAND_TIMEOUT"],
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+    def test_runtime_drift_before_deletion_start_blocks_as_unattempted(self) -> None:
+        home = self.root / "home-runtime-drift-before-deletion"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text("", encoding="utf-8")
+        with self._host_compatible_env(home):
+            plan = plan_remote_ref_deletion(self.repo, deletion_request(self.target))
+        self.assertEqual(plan["status"], "ready", plan)
+
+        original_run_raw = publication_adapter.GitRepository._run_raw
+        original_recheck = publication_adapter.recheck_host_executable
+        real_run = subprocess.run
+        in_deletion_run_raw = False
+        recheck_raised = False
+        deletion_started = 0
+
+        def wrap_run_raw(repo, *args, **kwargs):
+            nonlocal in_deletion_run_raw
+            git_args = args[0] if args else kwargs.get("args", ())
+            if "push" in git_args:
+                in_deletion_run_raw = True
+                try:
+                    return original_run_raw(repo, *args, **kwargs)
+                finally:
+                    in_deletion_run_raw = False
+            return original_run_raw(repo, *args, **kwargs)
+
+        def fail_before_deletion_start(bound):
+            nonlocal recheck_raised
+            if in_deletion_run_raw and deletion_started == 0:
+                recheck_raised = True
+                raise OSError("runtime drift before deletion start")
+            return original_recheck(bound)
+
+        def record_run(*args, **kwargs):
+            nonlocal deletion_started
+            command = args[0] if args else kwargs.get("args")
+            if command and "push" in command:
+                deletion_started += 1
+            return real_run(*args, **kwargs)
+
+        with (
+            self._host_compatible_env(home),
+            mock.patch.object(
+                publication_adapter.GitRepository, "_run_raw", wrap_run_raw
+            ),
+            mock.patch.object(
+                publication_adapter,
+                "recheck_host_executable",
+                side_effect=fail_before_deletion_start,
+            ),
+            mock.patch.object(
+                publication_adapter.subprocess, "run", side_effect=record_run
+            ),
+        ):
+            result = execute(self.repo, plan)
+
+        self.assertTrue(recheck_raised)
+        self.assertEqual(deletion_started, 0)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["deletion_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["TRUSTED_GIT_RUNTIME_CHANGED"],
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+    def test_internal_error_before_deletion_start_is_raised(self) -> None:
+        original = deletion_module._run_endpoint
+
+        def fail_before_deletion(*args, **kwargs):
+            prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+            if "push" in prefix:
+                raise RuntimeError("boom before deletion")
+            return original(*args, **kwargs)
+
+        with mock.patch.object(
+            deletion_module, "_run_endpoint", side_effect=fail_before_deletion
+        ):
+            with self.assertRaisesRegex(RuntimeError, "boom before deletion"):
+                execute(self.repo, self.plan)
+
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.target)
+
+    def test_unsafe_config_after_deletion_returns_unknown_state(self) -> None:
+        real_run = subprocess.run
+        deletion_started = 0
+
+        def mutate_after_delete(*args, **kwargs):
+            nonlocal deletion_started
+            command = args[0] if args else kwargs.get("args")
+            completed = real_run(*args, **kwargs)
+            if command and "push" in command:
+                deletion_started += 1
+                git(self.repo, "config", "filter.late.clean", "cat")
+            return completed
+
+        with mock.patch.object(
+            publication_adapter.subprocess, "run", side_effect=mutate_after_delete
+        ):
+            result = execute(self.repo, self.plan)
+
+        self.assertEqual(deletion_started, 1)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertTrue(result["deletion_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["POST_DELETION_STATE_UNKNOWN"],
+        )
+        self.assertEqual(
+            result["reasons"][0]["evidence"]["failure_type"],
+            "UNSAFE_GIT_CONFIGURATION",
+        )
+        self.assertFalse(ref_exists(self.remote, "refs/heads/topic"))
 
     def test_deletion_transport_scrubs_hooks_tls_and_hostile_environment(
         self,

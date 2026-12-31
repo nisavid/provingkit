@@ -2605,17 +2605,22 @@ class PublicationExecutionTests(unittest.TestCase):
         self.assertEqual(git(redirected, "rev-parse", "refs/heads/topic"), self.start)
 
     def test_push_failure_is_not_retried(self) -> None:
-        original = execution._run_endpoint
+        real_run = subprocess.run
         push_calls = 0
 
-        def fail_push(repo, endpoint, prefix, suffix=(), **kwargs):
+        def fail_push(*args, **kwargs):
             nonlocal push_calls
-            if "push" in prefix:
+            command = args[0] if args else kwargs.get("args")
+            if (
+                command
+                and command[0] == str(adapter.TRUSTED_SYSTEM_EXECUTABLES["git"])
+                and "push" in command
+            ):
                 push_calls += 1
-                return subprocess.CompletedProcess(["git", "push"], 1, "", "failed")
-            return original(repo, endpoint, prefix, suffix, **kwargs)
+                return subprocess.CompletedProcess(command, 1, "", "failed")
+            return real_run(*args, **kwargs)
 
-        with mock.patch.object(execution, "_run_endpoint", fail_push):
+        with mock.patch.object(adapter.subprocess, "run", fail_push):
             result = execute(self.repo, self.plan)
 
         self.assertEqual(push_calls, 1)
@@ -2650,6 +2655,203 @@ class PublicationExecutionTests(unittest.TestCase):
         reason = result["reasons"][0]
         self.assertEqual(reason["code"], "POST_PUSH_STATE_UNKNOWN")
         self.assertEqual(reason["evidence"]["failure_type"], "GIT_COMMAND_TIMEOUT")
+
+    def test_unsafe_config_before_push_start_blocks_as_unattempted(self) -> None:
+        original_run_endpoint = execution._run_endpoint
+        real_run = subprocess.run
+        push_started = 0
+        mutated = False
+
+        def add_unsafe_config(*args, **kwargs):
+            nonlocal mutated
+            prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+            if "push" in prefix and not mutated:
+                mutated = True
+                git(self.repo, "config", "filter.late.clean", "cat")
+            return original_run_endpoint(*args, **kwargs)
+
+        def record_run(*args, **kwargs):
+            nonlocal push_started
+            command = args[0] if args else kwargs.get("args")
+            if command and "push" in command:
+                push_started += 1
+            return real_run(*args, **kwargs)
+
+        with (
+            mock.patch.object(
+                execution, "_run_endpoint", side_effect=add_unsafe_config
+            ),
+            mock.patch.object(adapter.subprocess, "run", side_effect=record_run),
+        ):
+            result = execute(self.repo, self.plan)
+
+        self.assertTrue(mutated)
+        self.assertEqual(push_started, 0)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["push_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["UNSAFE_GIT_CONFIGURATION"],
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.start)
+
+    def test_config_check_timeout_before_push_start_blocks_as_unattempted(
+        self,
+    ) -> None:
+        original_run_endpoint = execution._run_endpoint
+        real_run = subprocess.run
+        in_push_endpoint = False
+        config_timed_out = False
+        push_started = 0
+
+        def wrap_run_endpoint(*args, **kwargs):
+            nonlocal in_push_endpoint
+            prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+            if "push" in prefix:
+                in_push_endpoint = True
+                try:
+                    return original_run_endpoint(*args, **kwargs)
+                finally:
+                    in_push_endpoint = False
+            return original_run_endpoint(*args, **kwargs)
+
+        def timeout_config_read(*args, **kwargs):
+            nonlocal config_timed_out, push_started
+            command = args[0] if args else kwargs.get("args")
+            if in_push_endpoint and command and "config" in command:
+                config_timed_out = True
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            if command and "push" in command:
+                push_started += 1
+            return real_run(*args, **kwargs)
+
+        with (
+            mock.patch.object(
+                execution, "_run_endpoint", side_effect=wrap_run_endpoint
+            ),
+            mock.patch.object(
+                adapter.subprocess, "run", side_effect=timeout_config_read
+            ),
+        ):
+            result = execute(self.repo, self.plan)
+
+        self.assertTrue(config_timed_out)
+        self.assertEqual(push_started, 0)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["push_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["GIT_COMMAND_TIMEOUT"],
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.start)
+
+    def test_runtime_drift_before_push_start_blocks_as_unattempted(self) -> None:
+        home = self.root / "home-runtime-drift-before-push"
+        home.mkdir(mode=0o700)
+        (home / ".gitconfig").write_text("", encoding="utf-8")
+        with self._host_compatible_env(home):
+            plan = plan_repository(self.repo, request(self.start, self.source))
+        self.assertEqual(plan["status"], "ready", plan)
+
+        original_run_raw = adapter.GitRepository._run_raw
+        original_recheck = adapter.recheck_host_executable
+        real_run = subprocess.run
+        in_push_run_raw = False
+        recheck_raised = False
+        push_started = 0
+
+        def wrap_run_raw(repo, *args, **kwargs):
+            nonlocal in_push_run_raw
+            git_args = args[0] if args else kwargs.get("args", ())
+            if "push" in git_args:
+                in_push_run_raw = True
+                try:
+                    return original_run_raw(repo, *args, **kwargs)
+                finally:
+                    in_push_run_raw = False
+            return original_run_raw(repo, *args, **kwargs)
+
+        def fail_before_push_start(bound):
+            nonlocal recheck_raised
+            if in_push_run_raw and push_started == 0:
+                recheck_raised = True
+                raise OSError("runtime drift before push start")
+            return original_recheck(bound)
+
+        def record_run(*args, **kwargs):
+            nonlocal push_started
+            command = args[0] if args else kwargs.get("args")
+            if command and "push" in command:
+                push_started += 1
+            return real_run(*args, **kwargs)
+
+        with (
+            self._host_compatible_env(home),
+            mock.patch.object(adapter.GitRepository, "_run_raw", wrap_run_raw),
+            mock.patch.object(
+                adapter, "recheck_host_executable", side_effect=fail_before_push_start
+            ),
+            mock.patch.object(adapter.subprocess, "run", side_effect=record_run),
+        ):
+            result = execute(self.repo, plan)
+
+        self.assertTrue(recheck_raised)
+        self.assertEqual(push_started, 0)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertFalse(result["push_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["TRUSTED_GIT_RUNTIME_CHANGED"],
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.start)
+
+    def test_internal_error_before_push_start_is_raised(self) -> None:
+        original = execution._run_endpoint
+
+        def fail_before_push(*args, **kwargs):
+            prefix = args[2] if len(args) > 2 else kwargs.get("prefix", ())
+            if "push" in prefix:
+                raise RuntimeError("boom before push")
+            return original(*args, **kwargs)
+
+        with mock.patch.object(
+            execution, "_run_endpoint", side_effect=fail_before_push
+        ):
+            with self.assertRaisesRegex(RuntimeError, "boom before push"):
+                execute(self.repo, self.plan)
+
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.start)
+
+    def test_unsafe_config_after_push_returns_unknown_state(self) -> None:
+        real_run = subprocess.run
+        push_started = 0
+
+        def mutate_after_push(*args, **kwargs):
+            nonlocal push_started
+            command = args[0] if args else kwargs.get("args")
+            completed = real_run(*args, **kwargs)
+            if command and "push" in command:
+                push_started += 1
+                git(self.repo, "config", "filter.late.clean", "cat")
+            return completed
+
+        with mock.patch.object(
+            adapter.subprocess, "run", side_effect=mutate_after_push
+        ):
+            result = execute(self.repo, self.plan)
+
+        self.assertEqual(push_started, 1)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertTrue(result["push_attempted"])
+        self.assertEqual(
+            [reason["code"] for reason in result["reasons"]],
+            ["POST_PUSH_STATE_UNKNOWN"],
+        )
+        self.assertEqual(
+            result["reasons"][0]["evidence"]["failure_type"],
+            "UNSAFE_GIT_CONFIGURATION",
+        )
+        self.assertEqual(git(self.remote, "rev-parse", "refs/heads/topic"), self.source)
 
     def test_unexpected_post_push_failure_returns_unknown_without_retry(self) -> None:
         original_probe = execution._probe_ref

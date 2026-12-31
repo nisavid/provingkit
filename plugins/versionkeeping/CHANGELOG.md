@@ -40,6 +40,10 @@
   refuse plans without that field or with an invalid list, and re-check the
   list right before push or deletion so execution stops with the attempted flag
   false if `pre-push` hooks were added, removed, or became unreadable.
+- Report a check that refuses just before the push or deletion command starts
+  as that refusal, with the attempted flag false, and no longer as an attempt
+  with an unknown outcome. A failure after the command has started is still
+  reported as an attempt with an unknown outcome.
 
 ## 0.1.0-alpha.8
 

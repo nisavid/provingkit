@@ -12,7 +12,6 @@ from typing import Any, IO
 from .adapter import (
     GitRepository,
     MalformedRequest,
-    PRE_PUSH_HOOK_CHECK_CODES,
     PolicyGate,
     SHA_RE,
     _config_digest,
@@ -374,8 +373,11 @@ def execute_repository(
 
             repo.ensure_https_credentials(endpoint)
 
+            def mark_push_attempted() -> None:
+                nonlocal push_attempted
+                push_attempted = True
+
             push = plan["push"]
-            push_attempted = True
             result = _run_endpoint(
                 repo,
                 endpoint,
@@ -390,6 +392,7 @@ def execute_repository(
                 ],
                 [push["refspec"]],
                 expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
+                on_command_start=mark_push_attempted,
             )
             if result.returncode != 0:
                 raise PolicyGate("PUSH_FAILED", returncode=result.returncode)
@@ -411,8 +414,6 @@ def execute_repository(
                 "postchecks": plan["postchecks"],
             }
         except PolicyGate as gate:
-            if gate.code in PRE_PUSH_HOOK_CHECK_CODES:
-                return _blocked(plan, gate, push_attempted=False)
             if push_attempted and gate.code != "POST_PUSH_REF_MISMATCH":
                 return _post_push_unknown(plan, request, gate.code)
             return _blocked(plan, gate, push_attempted=push_attempted)

@@ -59,7 +59,7 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/adapter.py": {
-      "sha256": "a907c44e6228e1c75b8ec63c3199a736273122b80eff2a8e369565d99a680e89",
+      "sha256": "bf2e88c75417db9744845655d8bdfa0396cb57dadd492769c2964ad2d811805c",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/core.py": {
@@ -67,11 +67,11 @@
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/deletion.py": {
-      "sha256": "8a0a11452b8ea07f41e30a38129fe6be4d74adc823f23caec77b267e3f386c94",
+      "sha256": "834affb9238e3bab7c8a42b7ab01823428b23afcc44fadebcb840ab71a30bf26",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/execution.py": {
-      "sha256": "ff7882a88de3daa0069d924934e31aab9e006591ec78fb493384e9672484bc28",
+      "sha256": "1347f59cc18da260d4cf0ef3d18fa53014fe6851fb045325e429450d4ba93adf",
       "mode": 420
     },
     "skills/checkpointing-and-publishing-git-work/scripts/git_publication/host_trust.py": {

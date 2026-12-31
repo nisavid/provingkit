@@ -13,7 +13,6 @@ from typing import Any, IO
 from .adapter import (
     GitRepository,
     MalformedRequest,
-    PRE_PUSH_HOOK_CHECK_CODES,
     PolicyGate,
     SHA_RE,
     _config_digest,
@@ -577,8 +576,12 @@ def execute_remote_ref_deletion(
                     observed_sha=observed_target,
                     ref=request.ref,
                 )
+
+            def mark_deletion_attempted() -> None:
+                nonlocal deletion_attempted
+                deletion_attempted = True
+
             deletion = plan["deletion"]
-            deletion_attempted = True
             result = _run_endpoint(
                 repo,
                 endpoint,
@@ -593,6 +596,7 @@ def execute_remote_ref_deletion(
                 ],
                 [deletion["refspec"]],
                 expected_pre_push_hooks=plan["skipped_pre_push_hooks"],
+                on_command_start=mark_deletion_attempted,
             )
             if result.returncode != 0:
                 raise PolicyGate("DELETION_PUSH_FAILED", returncode=result.returncode)
@@ -610,8 +614,6 @@ def execute_remote_ref_deletion(
                 reasons=[],
             )
         except PolicyGate as gate:
-            if gate.code in PRE_PUSH_HOOK_CHECK_CODES:
-                return _blocked_deletion(plan, gate, attempted=False)
             if deletion_attempted and gate.code != "POST_DELETION_REF_PRESENT":
                 return _unknown_remote_outcome(plan, gate.code)
             return _blocked_deletion(plan, gate, attempted=deletion_attempted)

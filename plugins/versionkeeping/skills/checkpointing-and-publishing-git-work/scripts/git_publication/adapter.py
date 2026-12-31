@@ -98,12 +98,6 @@ DISABLED_HOOK_EVENTS = (
 )
 DISABLED_HOOK_EVENT_SET = frozenset(DISABLED_HOOK_EVENTS)
 HOOK_EVENT_CONFIG_KEYS = frozenset(("enabled", "jobs"))
-PRE_PUSH_HOOK_CHECK_CODES = frozenset(
-    {
-        "REVIEWED_SKIPPED_PRE_PUSH_HOOKS_CHANGED",
-        "SKIPPED_HOOKS_UNLISTABLE",
-    }
-)
 MACOS_CREDENTIAL_HELPER = "git-credential-osxkeychain"
 MACOS_CODESIGN = Path("/usr/bin/codesign")
 MACOS_CREDENTIAL_REQUIREMENT = (
@@ -1758,6 +1752,7 @@ class GitRepository:
         credential_endpoint: str | None = None,
         raw_newlines: bool = False,
         ordinary_hooks_directory: bool = False,
+        on_command_start: Callable[[], None] | None = None,
     ) -> subprocess.CompletedProcess:
         env, credential_config = (self._credential_environment(credential_endpoint)
                                   if credential_endpoint is not None else (self.env.copy(), []))
@@ -1783,6 +1778,8 @@ class GitRepository:
                 raise PolicyGate("GIT_CONFIG_ENVIRONMENT_OVERRIDE_REJECTED")
             env.update(env_overrides)
         self._verify_runtime_identity()
+        if on_command_start is not None:
+            on_command_start()
         try:
             completed = subprocess.run(
                 [self.git_executable, *credential_config, *args],
@@ -1832,6 +1829,7 @@ class GitRepository:
         check: bool = True,
         env_overrides: Optional[Dict[str, str]] = None,
         expected_pre_push_hooks: Optional[Sequence[str]] = None,
+        on_command_start: Callable[[], None] | None = None,
     ):
         _validate_transport_endpoint(endpoint, self.path, config_profile=self.config_profile)
         if env_overrides != {"VERSIONKEEPING_PUBLICATION_ENDPOINT": endpoint}:
@@ -1871,7 +1869,8 @@ class GitRepository:
                 env_overrides=policy_env_overrides,
             )
         return self._run_raw(args, check=check, env_overrides=env_overrides,
-                             credential_endpoint=endpoint)
+                             credential_endpoint=endpoint,
+                             on_command_start=on_command_start)
 
     def _config_key_inventory(
         self,
@@ -2962,6 +2961,7 @@ def _run_endpoint(
     *,
     check: bool = False,
     expected_pre_push_hooks: Optional[Sequence[str]] = None,
+    on_command_start: Callable[[], None] | None = None,
 ) -> subprocess.CompletedProcess:
     alias = f"versionkeeping-publication-{secrets.token_hex(16)}"
     env_name = "VERSIONKEEPING_PUBLICATION_ENDPOINT"
@@ -2971,6 +2971,8 @@ def _run_endpoint(
     }
     if expected_pre_push_hooks is not None:
         kwargs["expected_pre_push_hooks"] = expected_pre_push_hooks
+    if on_command_start is not None:
+        kwargs["on_command_start"] = on_command_start
     return repo.run_transport(
         [
             "-c",
