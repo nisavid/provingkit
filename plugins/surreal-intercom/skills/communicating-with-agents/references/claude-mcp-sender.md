@@ -160,45 +160,49 @@ and unpaired surrogates anywhere in a row refuse the whole listing.
 Unfamiliar JSON fields—including keys inside nested objects and lists under
 those fields—are split into words at capital-letter boundaries, underscores,
 hyphens, and non-letter separators and matched by whole word without regard to
-case. An empty or falsy value (`null`, `false`, `0`, `""`, `[]`, `{}`, or a
+case. Values are compared as whole values rather than searched inside free
+text. An empty or falsy value (`null`, `false`, `0`, `""`, `[]`, `{}`, or a
 nested container whose leaves are all empty/falsy) says nothing and never
-refuses, except for polarity flags such as `complete` or `local` where a
-non-`true` non-`null` value signals incompleteness or non-locality:
+refuses:
 
 - **Completeness** (top-level and section -> `listing_incomplete`): words
   `cursor`, `next`, `more`, `truncated`, `truncation`, `incomplete`, `partial`,
   `omitted`, `hidden`, `skipped`, `missing`, `dropped`, `excluded`,
   `unavailable`, `unreadable`, `failed`, `failure`, `failures`, `error`,
-  `errors`, `warning`, `warnings`, `notes`, `note`, `page`, `paging`,
-  `pagination`, `continuation`, `filtered`, `withheld`, `unlisted`,
-  `remaining`, `capped`, `clipped`, plus non-`true` `complete` / `isComplete`
-  fields (and `false` on any compound key containing `complete`).
+  `errors`, `warning`, `warnings`, `notes`, `note`, `paging`, `pagination`,
+  `continuation`, `filtered`, `withheld`, `unlisted`, `remaining`, `capped`,
+  `clipped`. Unfamiliar string values at top level or in the section also
+  refuse as `listing_incomplete` if they match `LISTING_CONTROL_TEXT`.
 - **Place** (top-level, section, and target row -> `unrecognized_listing`):
   words `remote`, `cloud`, `machine`, `host`, `hostname`, `device`, `account`,
-  any `source` field whose value is not `peers`, plus non-local `local` fields
-  (`nonLocal` / `notLocal` when non-empty, `local` / `isLocal` when not `true`
-  or `null`, and other `local`-bearing keys when `false`, `0`, or carrying a
-  place/negation word). On the target row, the same place words and `non-local`
-  / `not local` phrases also refuse when found in unfamiliar text fields,
-  including any status token outside the four known statuses.
-- **Changed name** (target row and non-target cut-short checks ->
+  and any `source` field whose value is not `peers`. On the target row, a whole
+  string value (in an unfamiliar field, an unknown status token, or a trailing
+  segment) that equals one place word also refuses as `unrecognized_listing`.
+- **Changed name** (target row and non-target checks ->
   `unrecognized_listing`): words `former`, `formerly`, `previous`,
-  `previously`, `renamed`, `rename`, `alias`, `aliases`, `prev`, `prior`, plus
-  former-name phrases (`says it ...`, leading `was ...`, `was ... until ...`,
-  or `was ...` with an ellipsis) in any target text field (trailing fields
-  included) or unfamiliar structured string value, and any cut-short or
-  truncation-flagged former-name field on another row.
+  `previously`, `renamed`, `rename`, `alias`, `aliases`, `prev`, `prior`. On
+  the target row, any non-empty changed-name field refuses. On another row, a
+  changed-name field refuses only when its whole string value equals the
+  requested name or is cut short (`…` / `...`) to a beginning of the requested
+  name.
+- **Unfamiliar JSON values at any depth** (top-level, section, or another row
+  -> `unrecognized_listing`): any whole string value that equals the requested
+  name or starts with the requested name followed by ` [` refuses.
+- **Text fields after the first, on any row** (`unrecognized_listing`): refuse
+  only when the field is Claude Code's exact `says it was <value>` phrase and
+  either it stands on the target row, `<value>` equals the requested name or
+  starts with `<name> [`, or `<value>` is cut short (`…` / `...`).
 
-Every other unfamiliar JSON field is ignored (subject on non-target rows to the
-former-name and target-mention guard below). This is a known boundary: an
-unfamiliar field whose name gives no sign of its meaning is ignored, and only
-the recorded field list shows that it appeared. Once listing begins, the sender
-records the deduplicated outer names of ignored unfamiliar JSON fields—never
-their values—in `ignored_fields` in both the CLI result and the mailbox's
-`possible_submission` or `not_delivered` evidence (capped at 32 field names of
-at most 64 characters each). When an unfamiliar field (including a nested key)
-causes refusal, the `refused` observation detail names the refusing field or
-dotted field path without echoing its value.
+Every other unfamiliar JSON field is ignored. Known limits: a name shortened
+in the middle (such as `al…ha`) and a completeness field whose name gives no
+sign of it (such as `limitReached`) are not detected, and only the recorded
+field list shows that an unfamiliar field appeared. Once listing begins, the
+sender records the deduplicated outer names of ignored unfamiliar JSON
+fields—never their values—in `ignored_fields` in both the CLI result and the
+mailbox's `possible_submission` or `not_delivered` evidence (capped at 32 field
+names of at most 64 characters each). When an unfamiliar field (including a
+nested key) causes refusal, the `refused` observation detail names the refusing
+field or dotted field path without echoing its value.
 
 An altered, missing, or repeated required part, extra line, blank line, caller
 line, footer, other section, note, pagination or truncation field, title block,
@@ -273,20 +277,21 @@ missing-status text layout—is skipped only when all six conditions hold:
 2. The text row and structured row agree on the label and on any six-digit
    reference present on both sides (any disagreement refuses as
    `listing_incomplete`).
-3. Its structured name neither equals the requested name, starts with the
-   requested name followed by a space and `[`, nor ellipsis-truncates (`…` or
-   `...`) a prefix of the requested name.
+3. Its structured name neither equals the requested name nor starts with the
+   requested name followed by a space and `[`.
 4. Its text first field and parsed label satisfy the same non-collision check.
 5. No identity contradiction appears between text and structured fields.
-6. The requested name appears in none of the row's other text fields or
-   unfamiliar structured values, none of them ellipsis-truncates a prefix of
-   the requested name, and no former-name field is cut short. This sixth
-   condition applies to every non-target row, normal rows included.
+6. Whole-value checks pass on unfamiliar JSON fields (no whole string equals
+   the requested name or starts with `<name> [`, and no changed-name field
+   matches or cut-short-prefixes the requested name), and no text field after
+   the first carries Claude Code's `says it was <value>` phrase naming the
+   requested name or cut short. This sixth condition applies to every
+   non-target row, normal rows included.
 
 Otherwise the sender refuses the whole send as `unrecognized_listing`. On the
-target row itself, a former-name field refuses wherever it stands, including in
-a trailing segment. Skipped rows count toward the peer total. Once listing
-begins, `unreadable_rows` records how many rows were skipped and
+target row itself, a `says it was ...` field refuses wherever it stands,
+including in a trailing segment. Skipped rows count toward the peer total. Once
+listing begins, `unreadable_rows` records how many rows were skipped and
 `ignored_fields` records which unfamiliar field names were ignored, in both the
 sender result and the possible-submission or `not_delivered` record. A refusal
 retains only the skips and ignored field names already recorded.
