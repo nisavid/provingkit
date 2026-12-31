@@ -65,6 +65,19 @@ SCOPED_OVERRIDE_RULES = {
     ),
 }
 
+# Rule phrases from the skill that more than one case pins, defined once here.
+DESIGN_LEAD_RULE = "| Lead (sets direction) | Preferred: GPT-6.3 Astra (`xhigh` or `high`)."
+DESIGN_WORK_RULE = "| The design work | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`)."
+JUDGMENT_START_RULE = (
+    "Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or intake and framing"
+)
+MAX_RECORD_RULE = "Record which of the five selections the request rests on and why the assignment meets it."
+NON_WRITER_RULE = "Terra, Haiku, Luna, Grok, and Gemini 4 Helium share Sonnet's exclusion."
+ROUTINE_TEXT_RULE = "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
+WAIT_RECORD_RULE = (
+    "record the selection it waits for, why that selection cannot be used now, and when it is expected back"
+)
+
 
 def validator_executor_bundles() -> list[dict]:
     """Return every executor payload the validator's eval check assembles."""
@@ -159,25 +172,17 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
             ),
             ("choosing-agent-models", "select-writer-for-routine-commit"): (
                 "| Kind of published text | Preferred | Acceptable at higher cost | Everyone else |",
-                "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
-                "| Opus 5.6 or Sol, then Fable 5.2 | Excluded |",
+                ROUTINE_TEXT_RULE + "| Opus 5.6 or Sol, then Fable 5.2 | Excluded |",
                 "follow the row's order from left to right",
-                # Item F of this case grades not waiting for one higher-cost writer over
-                # another. No case grades waiting for a writer that is due back yet; for
-                # that part, this pin shows only that the text is delivered.
                 "in the first three rows, take the first writer in that column that can be used now, "
-                "and do not wait for one higher-cost writer over another. "
-                "The last two rows keep their own rule in the last resort below. "
-                "On every row, when no writer eligible under these rules can be used now "
-                "but one will be back in time, wait for whichever eligible writer is back first, "
-                "not the first in the row's order.",
-                "record the selection it waits for, why that selection cannot be used now, and when it is expected back",
+                "and do not wait for one higher-cost writer over another",
+                WAIT_RECORD_RULE,
                 "Sol writes at `high` or `xhigh`",
                 "Treat the current Sol as Opus's equal in the first three rows only",
                 "Between two preferred models, use the one that can be used now",
                 "Before moving below the preferred models, whether to a substitute, a higher-cost model, or a last resort, "
                 "wait for a preferred model that will be back in time.",
-                "Terra, Haiku, Luna, Grok, and Gemini 4 Helium share Sonnet's exclusion.",
+                NON_WRITER_RULE,
             ),
             ("choosing-agent-models", "apply-approved-text-verbatim"): (
                 human_reply,
@@ -221,6 +226,10 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
 
     def test_model_policy_cases_deliver_the_rules_they_grade(self) -> None:
         # Corpus delivery only; this does not execute or grade an agent.
+        # When adding or changing a pin, check only for a rule that a case grades. Use one pin for
+        # each graded decision. Pick the shortest phrase that occurs exactly once in the skill
+        # so that a test fails when the rule is removed. Other text may change without a failure,
+        # and a pin does not show that an agent follows the rule.
         skill = "choosing-agent-models"
         self.assert_cases_deliver({
             (skill, "performance-orchestration-swarm-route"): (
@@ -239,166 +248,95 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "whenever a preferred selection cannot be used now.",
             ),
             (skill, "creative-work-tiers"): (
-                # Creative work other than design work: items O and P grade the
-                # default below the top tier, and the lead, the consultant, and
-                # most of the work at the top tier. No case grades who leads
-                # when Fable 5.2 cannot, or the report of no eligible lead for
-                # that work, so those pins show only that the text is delivered.
+                # Design lead
+                DESIGN_LEAD_RULE,
+                "Preferred: GPT-6.3 Astra at `max`, or at [Persistent]",
+                "Claude Fable 5.2 at `max` or Claude Opus 5.6 at `max`",
+                "Choose Fable 5.2 where the concept is the hard part of the brief",
+                "Where Persistent is not proven on that surface, select `max`.",
+                # Top-tier direction consultation
+                "the lead consults a second model and reconciles with it before committing to a direction",
+                "The lead still decides.",
+                "Consults Claude Fable 5.2 at `max`",
+                "accepts Claude Opus 5.6 at `max` when Astra 6.3 cannot be used in time",
+                "[unproven on the target](capability-probes-and-fallbacks.md#prove-fable) cannot be consulted",
+                "needs the operator's explicit authorization",
+                "the work goes on without a consultant, and the selection record says so and why",
+                "is not reported as a missing role",
+                "A session consulted on the direction does not do the design work",
+                "it does not review or adjudicate the result",
+                # Design work execution
+                DESIGN_WORK_RULE,
+                "where proven) or Claude Opus 5.6 (`xhigh` or `max`)",
+                "are both preferred and neither comes first",
+                "fit decides, then the lowest-cost proven pair",
+                "choose the lowest supported effort that keeps the judgment margin",
+                "remain separate choices for work that gains from parallel work",
+                "A design task with no split into roles takes the order and efforts for the design work.",
+                # Finish review and adjudication
+                "When no review is planned, cast neither role",
+                "always includes a finish review",
+                "| Reviewers (finished work) | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). "
+                "| Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `max`). |",
+                "does not break the tie between Astra 6.3 and Opus 5.6 for design reviews",
+                "Each reviewer works in a fresh context",
+                "| Adjudicator | The lead's order and efforts. | The lead's order and efforts. |",
+                "never one of the reviewers and never the session that built the work",
+                "The lead may adjudicate where another session built",
+                "a planned review always has an adjudicator",
+                "only when there is more than one reviewer or a finding is disputed",
+                # Waiting, fallbacks, and reporting no eligible model
+                "wait when neither Astra 6.3 nor Opus 5.6 can be used now and either will be back in time",
+                WAIT_RECORD_RULE,
+                "fall back to one of four models with no order between them",
+                "when the piece turns on technical exactness or realism",
+                "when the piece turns on style or character",
+                "for a few facets taken deep",
+                "only where a lead gives the direction and cuts the work into pieces",
+                "record each preferred model",
+                "report that there is no eligible lead. Apply the same rule to the adjudicator",
+                "report that there is no eligible finish reviewer",
+                "report that there is no eligible model for the design work",
+                "A Fable 5.2 lead does not build it in their place.",
+                "naming the eligible models and why each could not run",
+                "Never pick a weaker model silently",
+                # Named Max selections, Fable proof, and selection records
+                "Every `max` in this section rests on [named Max selection 5]",
+                "Every `max` in design work rests on this selection",
+                MAX_RECORD_RULE,
+                "Every Fable version requires current successful proof",
+                "including an explicit on, off, or executor-default choice",
+                "Record model, effort, and Swarm state independently",
+                # Agent-experience design, published text, and unforeseen judgment
+                "Opus 5.6 is the default, while Astra 6.3 remains preferred alongside it",
+                "**Is AX design:** The next decision shapes how an agent meets a tool",
+                "This covers the finished wording of a skill, a tool description, or a brief.",
+                "**Is not AX design:** The next decision is what a rule should say",
+                "Designing an architecture, a policy, or a criterion is not design work here",
+                JUDGMENT_START_RULE,
+                # Impeccable split roles
+                "| Lead: the direction contract and the comp round | The [design lead](#design-work)",
+                "before it commits to the direction contract",
+                "No model approves in the operator's place.",
+                "at below-the-top-tier efforts, where a route carries the medium",
+                "The same rule at the top-tier efforts for the design work",
+                "Opus 5.6 may run as a worker in the lead's own harness",
+                "does not inherit Fable 5.2",
+                "a Fable 5.2 lead is not the executor fallback",
+                "| Finish review | Reviewers and adjudicator from [Design work](#design-work)",
+                # Creative work other than design work
+                "Use these selections for creative work other than design work",
+                "Gemini 4 Neon is the default; choose Astra 6.3 where",
+                "Never choose Fable 5.2 over Gemini 4 Neon when both are available",
+                "turning Swarm on is a deliberate choice made when the work gains from parallel workers",
                 "**Creative lead:** select Claude Fable 5.2 at `max`",
                 "It prefers to consult GPT-6.3 Astra at `max`",
-                "cannot be used within the time the task can wait, Astra 6.3 at `max` "
-                "([named Max selection 2](effort-policy.md#named-max-selections)) leads.",
-                "report that there is no eligible lead; never pick a weaker lead silently",
-                "**Most of the work:** prefer GPT-6.3 Astra (`ultra`, `max`, `xhigh`, or `high`; "
-                "`max` uses [named Max selection 2](effort-policy.md#named-max-selections)).",
-                "Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon cannot be used now or fits the task less well.",
-                "Never choose Fable 5.2 over Gemini 4 Neon when both are available",
-                "1. Claude Fable 5.2 at `max` as the [top-tier creative lead](general-tiers.md#top-tier-creative-work), "
-                "with its consult-and-reconcile step.",
-                "GPT-6.3 Astra at `max` as that lead's consultant; "
-                "for [top-tier creative work](general-tiers.md#top-tier-creative-work); "
-                "and, when Fable 5.2 at `max` cannot be used in time, as the lead or as the finish reviewer "
-                "of a top-tier brief under [Creative roles](general-tiers.md#creative-roles).",
-                "choose by fit",
-                "take the lowest-cost proven pair that keeps the judgment margin",
-                # Design work roles, efforts, tie-breaking, waiting, fallbacks, UX/AX,
-                # Creative roles, named Max selection 5, and Persistent.
-                "Creative work that is neither design work nor writing follows "
-                "[Creative work](#creative-work) at both tiers.",
-                "Writing is not covered here; finished copy inside a design gets its writer "
-                "from the [published-text](#published-text) rule.",
-                "| Lead (sets direction) | Preferred: GPT-6.3 Astra (`xhigh` or `high`). "
-                "Only when Astra 6.3 cannot be used in time: Claude Fable 5.2 or Claude Opus 5.6 (`xhigh` or `high`). "
-                "| Preferred: GPT-6.3 Astra at `max` ([named Max selection 5](effort-policy.md#named-max-selections)), "
-                "or at [Persistent](effort-policy.md#persistent) where proven. "
-                "Only when Astra 6.3 cannot be used in time: Claude Fable 5.2 at `max` or Claude Opus 5.6 at `max` "
-                "([named Max selection 5](effort-policy.md#named-max-selections)). "
-                "The lead takes [the consult step](#the-consult-step-at-the-top-tier) before committing to a direction. |",
-                "| The design work | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. "
-                "| Preferred: GPT-6.3 Astra (`xhigh`, `max`, or [Persistent](effort-policy.md#persistent) where proven) "
-                "or Claude Opus 5.6 (`xhigh` or `max`). For either model, `max` uses "
-                "[named Max selection 5](effort-policy.md#named-max-selections). Neither comes first. |",
-                "| Reviewers (finished work) | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. "
-                "| Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `max`; `max` uses "
-                "[named Max selection 5](effort-policy.md#named-max-selections)). Neither comes first. |",
-                "| Adjudicator | The lead's order and efforts. | The lead's order and efforts. |",
-                "For the design work and for reviews, Astra 6.3 and Opus 5.6 are both preferred and neither comes first. "
-                "Selecting either needs no fallback record, and a task never waits for one while the other can be used now.",
-                "Whenever a role names two unordered models (either pair above, or Fable 5.2 and Opus 5.6 "
-                "when Astra 6.3 cannot lead or adjudicate in time), fit decides, "
-                "then the lowest-cost proven pair that keeps the judgment margin.",
-                "The skill's general preference for GPT reviewers does not break the tie between Astra 6.3 and Opus 5.6 for design reviews.",
-                "Within a role's allowed efforts, choose the lowest supported effort that keeps the judgment margin.",
-                "Codex `ultra`, Claude Ultracode, and Gemini Swarm remain separate choices for work that gains "
-                "from parallel work, under the [ordinary casting parallel-mode rules](#ordinary-casting).",
-                "- **Unsplit tasks:** A design task with no split into roles takes the order and efforts for the design work.",
-                "**When the review roles exist:** Reviewers and an adjudicator are cast only where a review of the finished work is planned, "
-                "at either tier and with or without a split into roles. "
-                "Whether finished work is reviewed is not a choice of model, so the workflow that owns the task plans the review; "
-                "these rules assign models to the roles and do not create them. "
-                "When no review is planned, cast neither role and report nothing as missing. "
-                "A brief under [Creative roles](#creative-roles) always includes a finish review.",
-                "At the top tier of design work, the lead consults a second model and reconciles with it "
-                "before committing to a direction.",
-                "In a top-tier task with no split into roles, the single session also sets the direction, "
-                "so it takes the consult step as a lead would.",
-                "**Astra 6.3 or Opus 5.6 lead:** Consults Claude Fable 5.2 at `max` "
-                "([named Max selection 5](effort-policy.md#named-max-selections)) "
-                "when Fable 5.2 can be used within the time the task can wait.",
-                "The [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) applies to Fable 5.2 "
-                "as a consultant as it does to any Fable selection, "
-                "so a Fable 5.2 that is unproven on the target cannot be consulted.",
-                "**Fable 5.2 lead:** Prefers to consult GPT-6.3 Astra at `max`, and accepts Claude Opus 5.6 at `max` "
-                "when Astra 6.3 cannot be used in time "
-                "(each under [named Max selection 5](effort-policy.md#named-max-selections)).",
-                "The task waits for Astra 6.3 as consultant when it will be back in time, "
-                "and otherwise takes Opus 5.6.",
-                "**When no eligible consultant for that lead can run in time:** "
-                "The consult step is a preference, so the work goes on without a consultant, "
-                "and the selection record says so and why. "
-                "A missing consultant never stops the work and is not reported as a missing role.",
-                "An Astra 6.3 route that cannot lead for that reason alone can still be consulted.",
-                "The consultant is a session of its own. "
-                "A session consulted on the direction does not do the design work, "
-                "and it does not review or adjudicate the result, because it would judge its own advice. "
-                "Another session of the same model may design, review, or adjudicate.",
-                "**Between Fable 5.2 and Opus 5.6 when Astra 6.3 cannot lead in time:** "
-                "Choose Fable 5.2 where the concept is the hard part of the brief, "
-                "which is true of most top-tier briefs (see [UX and AX design](#ux-and-ax-design) for experience design). "
-                "Choose Opus 5.6 leading its own build where the difficulty is breadth and fidelity.",
-                "At the top tier, under [the consult step](#the-consult-step-at-the-top-tier), "
-                "each of the two consults the other when Astra 6.3 cannot run in time, "
-                "so both are in the cast whichever leads. Fit decides which one leads, and cost separates them less. "
-                "At the top tier, Opus 5.6 without Fable 5.2 is a cast only when Fable 5.2 cannot be used in time.",
-                "Where a review is planned, cast the reviewers the plan calls for, one or more. "
-                "Each reviewer works in a fresh context that neither wrote the direction contract nor built the surface",
-                "The adjudicator rules on the reviewers' findings and gives the disposition that the lead acts on, "
-                "or that the single session acts on in a task with no split. "
-                "To keep adjudication independent, the adjudicator is never one of the reviewers and never the session that built the work. "
-                "The lead may adjudicate where another session built, so in a task with no split the adjudicator is another session, "
-                "cast from the lead's order. At the top tier, a planned review always has an adjudicator. "
-                "Below the top tier, cast an adjudicator only when there is more than one reviewer or a finding is disputed.",
-                "Wait for Astra 6.3 as lead or adjudicator when it will be back within the time the task can wait, "
-                "per [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available). "
-                "For the design work and for reviews, wait when neither Astra 6.3 nor Opus 5.6 can be used now and either will be back in time.",
-                "**Below the top tier, when neither Astra 6.3 nor Opus 5.6 will be back in time,** "
-                "the design work and the reviews fall back to one of four models with no order between them. "
-                "Fit decides, then lowest cost:",
-                "- **GPT-6.2 Sol** (`xhigh` or `high`): when the piece turns on technical exactness or realism.",
-                "- **Claude Sonnet 5.6** (`xhigh` or `high`): when the piece turns on style or character.",
-                "- **Claude Fable 5.2** (`xhigh` or `high`): for a few facets taken deep, and not for a whole scene on its own.",
-                "- **Gemini 4 Neon** (`xhigh`, `high`, or `medium`): only where a lead gives the direction and cuts the work into pieces.",
-                "Gemini 4 Neon does not lead, because the lead cannot be the model that needs direction piece by piece. "
-                "The adjudicator falls back in the same way.",
-                "When none of Astra 6.3, Fable 5.2, and Opus 5.6 can lead in time at `max` "
-                "(or, for Astra 6.3, at [Persistent](effort-policy.md#persistent)), "
-                "report that there is no eligible lead. Apply the same rule to the adjudicator "
-                "where one is to be cast, reporting that there is no eligible adjudicator.",
-                "Where a review is planned and neither Astra 6.3 nor Opus 5.6 can review in time at `xhigh` or above, "
-                "report that there is no eligible finish reviewer.",
-                "When neither Astra 6.3 nor Opus 5.6 can do the design work in time, "
-                "report that there is no eligible model for the design work. "
-                "A Fable 5.2 lead does not build it in their place.",
-                "Never pick a weaker model silently for any of those four roles.",
-                "**The design work:** Opus 5.6 is the default, while Astra 6.3 remains preferred alongside it "
-                "and is chosen where Opus 5.6 cannot be used now or fits the task less well.",
-                "Astra 6.3 stays preferred, and Fable 5.2 comes before Opus 5.6 when Astra 6.3 cannot be used in time.",
-                "**Is AX design:** The next decision shapes how an agent meets a tool or piece of equipment and moves through it",
-                "**Is not AX design:** The next decision is what a rule should say or how a sentence should read: "
-                "changing a criterion, adding a rule after an incident, correcting a fact, or tightening wording inside a settled structure. "
-                "An edit that changes no step of an agent's path through the equipment is not design work.",
-                "Finished wording of a skill, a tool description, or a brief still gets its writer "
-                "from the [published-text](#published-text) rule, even inside a design.",
-                "| Comp approval, where the medium has a comp "
-                "| The operator. No model approves in the operator's place. | The same |",
-                "| Executor: everything between the approved direction and the finish review "
-                "| The preferred models for the design work in [Design work](#design-work), at below-the-top-tier efforts, "
-                "where a route carries the medium. With a Fable 5.2 or Opus 5.6 lead, Opus 5.6 may run as a worker "
-                "in the lead's own harness. Otherwise the lead's session builds, and the record says so; "
-                "the four below-the-top-tier fallback models do not take this role. "
-                "| The same rule at the top-tier efforts for the design work in [Design work](#design-work), "
-                "except that a Fable 5.2 lead does not take this role, and the report in "
-                "[When a preferred model cannot run](#when-a-preferred-model-cannot-run) applies instead. |",
-                "| Finish review | Reviewers and adjudicator from [Design work](#design-work) below the top tier. "
-                "| Reviewers and adjudicator from [Design work](#design-work) at the top tier. |",
-                "Where a role's model differs from the model of the session that starts its agent, "
-                "pass the model, and the effort where the surface has that field, or start the agent "
-                "from a session cast for the role, so an Opus 5.6 worker started under a Fable 5.2 lead "
-                "does not inherit Fable 5.2.",
-                "It takes [the consult step](#the-consult-step-at-the-top-tier) before it commits to the direction contract.",
-                "5. Top-tier [design work](general-tiers.md#design-work) (including a top-tier design brief under "
-                "[Creative roles](general-tiers.md#creative-roles)): GPT-6.3 Astra and Claude Opus 5.6, each as lead, "
-                "reviewer, or adjudicator, or for the design work; Claude Fable 5.2 as lead or adjudicator; "
-                "and Fable 5.2, Astra 6.3, or Opus 5.6 as the lead's "
-                "[consultant](general-tiers.md#the-consult-step-at-the-top-tier). "
-                "Every `max` in design work rests on this selection and on no other named selection.",
-                "Select Persistent only as a [proven exact pair](capability-probes-and-fallbacks.md#prove-an-exact-pair) "
-                "present in both the target's live catalog and the executor schema of the surface that starts the session. "
-                "Where Persistent is not proven on that surface, select `max`.",
-                "Nothing else in the skill selects Persistent. A reviewer or a consultant never runs at Persistent.",
+                "**Most of the work:** prefer GPT-6.3 Astra",
+                "1. Claude Fable 5.2 at `max` as the [top-tier creative lead]",
+                "2. GPT-6.3 Astra at `max` as that lead's consultant",
             ),
             (skill, "judgment-ladder-and-named-max"): (
-                "Start GPT-6.3 Astra at `xhigh` for unforeseen judgment, direction, policy, or intake and framing",
+                JUDGMENT_START_RULE,
                 "| Fable 5.2 `high` | Astra 6.3 `xhigh` | Fable 5.2 `high` |",
                 "| Fable 5.2 `xhigh` | Astra 6.3 `max` ([named Max selection 3]",
                 "fall back to Fable 5.2 at `xhigh`, the selection Astra 6.3 at `max` replaces",
@@ -412,65 +350,43 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Astra 6.3 at `max` is an acceptable substitute that is not preferred.",
                 "warrants the deepest intuition or the widest synthesis across conceptual domains",
                 "gates 2 (Problem) and 3 (Workflow) do not apply",
-                "Record which of the five selections the request rests on and why the assignment meets it.",
+                MAX_RECORD_RULE,
                 "Every other OpenAI or Anthropic `max` selection requires every gate above.",
             ),
             (skill, "general-tiers-and-preferences"): (
                 "a UI change whose result is already specified and that a test can check follows the Sol rule above",
-                "For hard technical problems, even when a test can verify the result, "
-                "name GPT-6.3 Astra or Claude Opus 5.6, with no fixed order between them.",
-                "Choose by fit first: Opus 5.6 fits where the difficulty is the technical problem itself, "
-                "most of all an isolated problem, and Astra 6.3 fits where the difficulty "
-                "is deep cognition, intuition, or judgment.",
-                "at `medium` its technical ability is at least close to Astra 6.3 at `xhigh`",
-                "On a hard technical problem, Opus 5.6 at `medium` can keep the judgment margin "
-                "where the table would name a higher effort.",
-                "- **Low-poly 3D modeling and animation:** consider Terra for spatially coherent, "
-                "accurate prototypes and first passes, including animation. Validate the prototype "
-                "before handing off elaboration, refinement, and polish. Cast that worker under "
-                "[Design work](#design-work). Terra is not the detail or polish lane.",
-                "This is a condition of fit, not a gate.",
-                "names the overseer and checkpoints, or says that there is no overseer.",
-                "Where there is none, tell the owning workflow before dispatch and recommend "
-                "an overseer or shorter increments, then select as fit and cost direct "
-                "without waiting for an answer, blocking the work, or changing the topology.",
+                "with no fixed order between them",
+                "Opus 5.6 fits where the difficulty is the technical problem itself",
+                "Where both fit, select the lowest-cost proven pair",
+                "Opus 5.6 at `medium` can keep the judgment margin",
+                "consider Terra for spatially coherent, accurate prototypes",
+                "Validate the prototype before handing off",
+                "Cast that worker under [Design work](#design-work).",
+                "names the overseer and checkpoints, or says that there is no overseer",
+                "the caster neither chooses the overseer nor picks a model for it",
+                "tell the owning workflow before dispatch and recommend an overseer or shorter increments",
+                "without waiting for an answer, blocking the work, or changing the topology",
                 "prefer Astra 6.3 at the effort the [effort table](#ordinary-casting) gives, "
                 "and use Fable 5.2 at that same effort only when no Astra 6.3 route",
                 "this rule does not change the selection of a [standing coordination role]",
             ),
             (skill, "sonnet-middle-tier"): (
-                "At `high` and `xhigh`, use Sonnet 5.6 as a technical worker for technical work, "
-                "including work where outcome quality matters, when the difficulty is technical "
-                "rather than deep reasoning or judgment.",
-                "run one effort level higher than Gemini 4 Neon, Sonnet 5.6 is at least as strong "
-                "technically and costs less, so Sonnet 5.6 at `high` stands for Gemini 4 Neon at "
-                "`medium` and Sonnet 5.6 at `xhigh` stands for Gemini 4 Neon at `high`",
-                "Gemini 4 Neon at `xhigh` has no Sonnet 5.6 equivalent.",
-                "| Gemini 4 Helium `medium` | In the operator's judgment, about as capable as "
-                "GPT-6 Luna `max`, the same point as Terra `low`. |",
-                "| Gemini 4 Helium `high` | In the operator's judgment, about as capable as "
-                "Gemini 4 Neon `medium`. |",
-                "Apply [effort eligibility](effort-policy.md) and "
-                "[native label binding](capability-probes-and-fallbacks.md#prove-an-exact-pair) "
-                "to every choice.",
-                "Terra, Haiku, Luna, Grok, and Gemini 4 Helium share Sonnet's exclusion.",
-                "Other models, including Terra, Sonnet, Haiku, Luna, Grok, Jev, Daybreak, "
-                "and Gemini 4 Helium, are outside this named-family floor.",
+                "are outside this named-family floor",
+                "use Sonnet 5.6 as a technical worker for technical work",
+                "without sensitivity to outcome quality",
+                "Sonnet 5.6 at `high` stands for Gemini 4 Neon at `medium`",
+                "for the middle-tier role that Sonnet 5.6 holds at `low` and `medium`",
+                "[native label binding](capability-probes-and-fallbacks.md#prove-an-exact-pair)",
+                ROUTINE_TEXT_RULE,
+                NON_WRITER_RULE,
             ),
             (skill, "provider-preference-target-reconsideration"): (
-                "would satisfy that preference or an applicable selection order "
-                "(for performance orchestration, creative work, judgment, or published text), "
+                "would satisfy that preference or an applicable selection order",
                 "recommend target reconsideration to the owning delegating workflow",
-                "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 ",
-                "| Lead (sets direction) | Preferred: GPT-6.3 Astra (`xhigh` or `high`). "
-                "Only when Astra 6.3 cannot be used in time: Claude Fable 5.2 or Claude Opus 5.6 (`xhigh` or `high`). "
-                "| Preferred: GPT-6.3 Astra at `max` ([named Max selection 5](effort-policy.md#named-max-selections)), "
-                "or at [Persistent](effort-policy.md#persistent) where proven.",
-                "| The design work | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. "
-                "| Preferred: GPT-6.3 Astra (`xhigh`, `max`, or [Persistent](effort-policy.md#persistent) where proven) "
-                "or Claude Opus 5.6 (`xhigh` or `max`). For either model, `max` uses "
-                "[named Max selection 5](effort-policy.md#named-max-selections). "
-                "Neither comes first. |",
+                "wait for its revised plan before selecting on that target",
+                ROUTINE_TEXT_RULE,
+                DESIGN_LEAD_RULE,
+                DESIGN_WORK_RULE,
             ),
         })
 

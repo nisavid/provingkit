@@ -12,6 +12,10 @@
   tier, restricting Sol to the first three text kinds and Opus 5.6 `xhigh` to
   a last resort on person-addressed comments and high-impact prose.
 
+- On every published-text row, when no eligible writer can be used now but one
+  will be back in time, wait for whichever eligible writer is back first, not
+  the first in the row's order.
+
 - Require an agent to choose the writer under the published-text rules before
   writing or substantially rewriting finished prose for publication or
   operator approval itself when no writer is chosen, handing off when that
@@ -32,7 +36,7 @@
 - Cast design work to GPT-6.3 Astra or Claude Opus 5.6 with no order: for
   either model, `xhigh` or `high` below the top tier; at the top tier, `xhigh`
   or `max` (or Persistent for Astra 6.3). Impeccable executors fall back to
-  the lead's session, though a Fable 5.2 lead does not take that role at the
+  the lead's session, except that a Fable 5.2 lead is not that fallback at the
   top tier.
 
 - Cast design reviewers and adjudicators only where a review is planned:
