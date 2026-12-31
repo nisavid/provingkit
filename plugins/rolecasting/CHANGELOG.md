@@ -18,8 +18,10 @@
 
 - Require an agent to choose the writer under the published-text rules before
   writing or substantially rewriting finished prose for publication or
-  operator approval itself when no writer is chosen, handing off when that
-  writer is another model.
+  operator approval itself when no writer is chosen. The check also runs when
+  the operator questions who is writing, even if a writer is already chosen.
+  When the rules choose another model, the agent hands the writing off,
+  except on a writer choice made in the operator's own words.
 
 - Require an agent to check whether its model and effort fit before doing
   covered work itself with no model chosen for it: finished prose, other
@@ -33,23 +35,31 @@
   The operator's question triggers the check even when the agent believes a
   model was chosen. Appointed duties need no check.
 
-- When the operator questions a choice made in the operator's own words and
-  the agent does not fit, the agent holds the covered work, says which model
-  and effort the rules select, and lets the operator choose. A choice that
-  the agent only believes was made, or that a brief reports, gets no such
-  hold.
+- When the operator questions a choice made in the operator's own words,
+  including a choice of writer for finished prose, and the agent does not
+  fit, the agent does not hand the work over. Instead, the agent holds the
+  covered work or writing, says which model and effort the rules select, and
+  lets the operator choose. A choice that the agent only believes was made,
+  or that a brief reports, gets no such hold.
 
 - Routine work needs no check. The routine test separates routine from hard
-  and high-stakes work only; finished prose keeps its exemptions, and other
-  covered kinds are never routine. Specified, testable UI changes are not
-  design work; 3D work is. This check never sends routine work away, though
-  other rules may still delegate it.
+  and high-stakes work only. Finished prose keeps its exemptions, except that
+  an already chosen writer does not exempt the work when the operator
+  questions who is writing. Other covered kinds are never routine. Specified,
+  testable UI changes are not design work; 3D work is. This check never sends
+  routine work away, though other rules may still delegate it.
 
-- An agent that does not fit covered work hands that part over (at the next
-  clean point if under way) or returns it as `NEEDS_CONTEXT` or `BLOCKED` if
-  unable. The selected model makes a handed-over decision; the agent keeps
-  the goal, other decisions, and acceptance. Resolve differently cast parts
-  at kickoff; state models and owners in the brief.
+- An agent that does not fit covered work or a covered decision hands that
+  part over (at the next clean point if under way) or returns it as
+  `NEEDS_CONTEXT` or `BLOCKED` if unable, unless holding it for the operator
+  to choose. When a decision or work is handed over, the selected model
+  decides. The agent keeps the goal and other decisions, checking the result
+  against the goal. In `delegating-cross-agent-work`, these handovers are an
+  exception to the rule that a leader keeps consequential judgment,
+  ambiguity, and architecture local, and to Leader Integration. Coordination
+  stays local in every case. The word limit for the main page of
+  `delegating-cross-agent-work` is now 533. Resolve differently cast parts at
+  kickoff; state models and owners in the brief.
 
 - Cast 3D work by medium rather than purpose: technical work in a 3D tool
   (simulations, test benches, and scripts that make or change 3D content) is

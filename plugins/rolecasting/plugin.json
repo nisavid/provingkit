@@ -16,7 +16,7 @@
       "interface": {
         "displayName": "Rolecasting",
         "shortDescription": "Choose agent roles, models, and delegation topology.",
-        "longDescription": "Rolecasting keeps consequential decisions with the leader, delegates bounded work, and selects an available model suitable for each settled role.",
+        "longDescription": "Rolecasting delegates bounded work and selects an available model suitable for each settled role. The leader keeps each consequential decision when its own model fits it; otherwise, the selected model decides and the leader checks the result against the goal.",
         "developerName": "Ivan D Vasin",
         "category": "Developer Tools",
         "capabilities": ["Orchestration"],
