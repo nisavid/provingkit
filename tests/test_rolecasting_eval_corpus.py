@@ -206,6 +206,10 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
             "| Comments addressing or replying to a person | Gemini 4 Neon, then Astra 6.3 "
             "| Fable 5.2; Opus 5.6 only as the last resort below | Excluded |"
         )
+        operator_question_pins = (
+            "with the same exception for the operator's question",
+            "which model and effort these rules choose, and let the operator choose",
+        )
         self.assert_cases_deliver({
             ("delegating-cross-agent-work", "delegate-pull-request-description"): (
                 "A coordinator assigns, tracks, and verifies the work.",
@@ -250,11 +254,13 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "hand the writing to the chosen model under authority you already hold ([delegating-cross-agent-work]",
                 "supply the facts, and check the draft against them",
                 # The operator's question reaches prose with a writer already chosen. The covered-work
-                # list, the three conditions, and the exemption each say so, and they must agree.
+                # list, the Not covered paragraph, the three conditions, and the exemption each say so,
+                # and they must agree. For a writer the operator chose, the agent holds and the operator decides.
                 "this check runs even if a writer is already chosen",
                 "no writer has been chosen, or the operator questions who is writing",
                 "work where a writer is already chosen, including the chosen writer doing the work, "
                 "unless the operator questions who is writing",
+                *operator_question_pins,
                 "not for a choice that you only believe was made or that a brief reports",
                 "do not hand the writing over",
                 "Never run a model merely to prove a route",
@@ -263,6 +269,15 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "and the published-text effort list applies when a writer is being chosen",
             ),
         })
+        # A second copy in the skill would keep a pin passing after its rule is removed.
+        skill_root = PLUGIN_ROOT / "skills" / "choosing-agent-models"
+        skill_text = " ".join(
+            " ".join(path.read_text().split())
+            for path in (skill_root / "SKILL.md", *sorted((skill_root / "references").glob("*.md")))
+        )
+        for pin in operator_question_pins:
+            with self.subTest(pin=pin):
+                self.assertEqual(skill_text.count(pin), 1)
 
     def assert_cases_deliver(self, case_rules: dict[tuple[str, str], tuple[str, ...]]) -> None:
         """Assert that each case's executor receives the rule text its grading needs."""
