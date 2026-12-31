@@ -1820,6 +1820,13 @@ class ClaudeNameSendTests(unittest.TestCase):
             desktop_row("alpha", "aa12bc", age="2w"),
             "  " + DOT.join(("alpha [aa12bc]", "interactive", "idle", "Claude Desktop session")),
             alpha + DOT + 'titled "draft" in Claude Desktop',
+            # Free text that only mentions a place or a former name is ignored.
+            alpha + DOT + "remote host",
+            alpha + DOT + "cloud session",
+            alpha + DOT + "formerly beta",
+            alpha + DOT + "renamed from beta",
+            alpha + DOT + "previous beta",
+            alpha + DOT + "alias beta",
         ):
             with self.subTest(row=row), self.name_consumer(
                     name="alpha", pages=(serve_listing(row),)) as (_, _, send, _, calls, _):
@@ -1828,16 +1835,11 @@ class ClaudeNameSendTests(unittest.TestCase):
                 self.assertEqual(result["unreadable_rows"], 0)
                 self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
         # Trailing display segments on the target row still refuse control text,
-        # place words, and changed-name/former-name fields.
+        # a whole-value place word, and Claude Code's `says it was` phrase.
         for bad_trailing in (
             "one session hidden",
-            "remote host",
-            "cloud session",
+            "remote",
             "says it was beta until 1m ago",
-            "formerly beta",
-            "renamed from beta",
-            "previous beta",
-            "alias beta",
         ):
             with self.subTest(bad_trailing=bad_trailing):
                 self.assert_listing_refuses(
@@ -1909,7 +1911,9 @@ class ClaudeNameSendTests(unittest.TestCase):
                 self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
 
     def test_unrelated_bracketed_and_parenthesized_titles_are_skipped_and_counted(self):
-        for title in ("other [draft]", "(draft) other", "[draft] other"):
+        # The last two contain the requested name, but each whole title is another name.
+        for title in ("other [draft]", "(draft) other", "[draft] other",
+                      "(alpha)", "[draft] alpha"):
             with self.subTest(title=title):
                 listing = serve_listing(desktop_row("alpha", "aa12bc"),
                                           desktop_row(title, "bb34cd"))
@@ -1926,9 +1930,7 @@ class ClaudeNameSendTests(unittest.TestCase):
 
     def test_an_unreadable_title_that_could_carry_the_requested_name_refuses(self):
         for title, selection in (("alpha [draft]", None),
-                                 ("alpha [aa12bc]", {"ref": "aa12bc"}),
-                                 ("(alpha)", None),
-                                 ("[draft] alpha", None)):
+                                 ("alpha [aa12bc]", {"ref": "aa12bc"})):
             with self.subTest(title=title, selection=selection):
                 self.assert_listing_refuses(serve_listing(
                     desktop_row("other [draft]", "cc56de"),
@@ -2161,8 +2163,13 @@ class ClaudeNameSendTests(unittest.TestCase):
             mutations["\n".join((*lines[:index], "", *lines[index:]))] = (index, "add blank line")
         # Peer row order carries no meaning.
         del mutations["\n".join((lines[0], lines[2], lines[1]))]
+        # Both leave a row that no longer carries the target's name, so it is skipped:
+        # the bare `[aa12bc]`, and `alpha aa12bc]` once its opening bracket is gone.
+        skipped_targets = {
+            (1, "delete target name"), (1, ("target punctuation", lines[1].index("["))),
+        }
         cases = [
-            (listing, description, 1 if description == (1, "delete target name") else 0, False)
+            (listing, description, 1 if description in skipped_targets else 0, False)
             for listing, description in mutations.items()
         ]
         skipped = desktop_row("other [draft]", "bb34cd")

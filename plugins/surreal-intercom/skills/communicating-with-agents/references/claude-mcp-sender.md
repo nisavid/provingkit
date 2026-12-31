@@ -227,16 +227,14 @@ refused listing has exactly one reason:
    `type`, and `status` members are strings or `null`. Anything else records
    `unsupported_listing_result`.
 2. Any entry in top-level `notes`, or any non-empty unfamiliar completeness
-   field (including nested keys) or incomplete `complete` field at top level,
-   records `listing_incomplete`. Any non-empty unfamiliar place field,
-   non-`peers` `source`, or non-local `local` field at top level records
-   `unrecognized_listing`.
+   field (including nested keys) at top level, records `listing_incomplete`.
+   Any non-empty unfamiliar place field or non-`peers` `source` at top level
+   records `unrecognized_listing`.
 3. A second section, a section whose `kind` is not `sessions`, or a section
    whose `source` is present and not `peers` records `unrecognized_listing`.
    Any non-empty unfamiliar completeness field (including section `notes` and
-   nested keys) or incomplete `complete` field in the section records
-   `listing_incomplete`; any non-empty unfamiliar place field or non-local
-   `local` field in the section records `unrecognized_listing`.
+   nested keys) in the section records `listing_incomplete`; any non-empty
+   unfamiliar place field in the section records `unrecognized_listing`.
 4. A verified empty `nobodyListed` payload records `no_matching_local_row`; a
    contradictory or embellished `nobodyListed` payload records
    `listing_incomplete`. Otherwise, a missing section or a section `total` that
@@ -251,14 +249,13 @@ refused listing has exactly one reason:
    between the text row and its paired structured row (on exact name parity
    when a six-hex reference is present, label alignment otherwise, both-present
    reference, normal-row `interactive` type, or both-present non-empty status)
-   records `listing_incomplete`. Any row that could carry or ellipsis-truncate
-   the requested name must be an exact addressable match for the requested name
-   and satisfy every place and changed-name check, or it records
-   `unrecognized_listing` (even if its layout otherwise looks normal). Any
-   other row whose non-core text fields, odd structured `ref`/`type`/`status`,
-   or unfamiliar structured keys or values mention the requested name, contain
-   an ellipsis-truncated prefix of it, or carry a cut-short or
-   truncation-flagged former-name field records `unrecognized_listing`.
+   records `listing_incomplete`. Any row whose text label or structured name
+   equals the requested name, or starts with it followed by ` [`, must be an
+   exact addressable match for the requested name and pass every check above
+   for the target row, or it records `unrecognized_listing` (even if its layout
+   otherwise looks normal). Any other row records `unrecognized_listing` only
+   when a text field after the first or an unfamiliar JSON field refuses under
+   the rules above.
 8. A heading total or structured row count that differs from the text row count
    records `listing_incomplete`.
 
