@@ -522,11 +522,13 @@ class ValidateRolecastingTests(unittest.TestCase):
     def test_rejects_model_role_semantic_loss(self) -> None:
         path = self.plugin / "skills" / "choosing-agent-models" / "SKILL.md"
         original = path.read_text()
+        # Swap five words to reach the lock check without exceeding the invocation budget.
         mutated = original.replace(
             "cast by the next decision",
-            "default to Sol for demanding work",
+            "always default to GPT-6.2 Sol",
         )
         self.assertNotEqual(mutated, original)
+        self.assertEqual(len(mutated.split()), len(original.split()))
         path.write_text(mutated)
         self.assert_rejected("semantic content lock mismatch")
 

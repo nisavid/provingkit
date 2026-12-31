@@ -29,7 +29,7 @@ Every route requires matching task identity and bounded purpose. Read [foreign-h
 
 ## Kickoff
 
-Record leader, repo, branch, immutable base, dirty state, submodules, and worktree. Check live state and policy; freeze topology and assurance minima before selection or edits. Reclassify scope and resolve model/effort through `choosing-agent-models` for each execution assignment or continuation.
+Record leader, repo, branch, immutable base, dirty state, submodules, and worktree. Check live state and policy; freeze topology and assurance minima before selection or edits. Reclassify scope and resolve model/effort through `choosing-agent-models` for each execution assignment or continuation, and for each part of an assignment that it would cast differently.
 
 Every thread, task, session, or subagent creation explicitly passes deliberately
 selected model and effort wherever supported, including native Codex and Claude

@@ -1,13 +1,13 @@
 ---
 name: choosing-agent-models
-description: Use when selecting model and effort for new workers or execution continuations, classifying execution security scope, diagnosing routing blocks or refusals, or about to write finished prose for publication or operator approval yourself with no writer chosen.
+description: Use when selecting model and effort for new workers or execution continuations, classifying execution security scope, diagnosing routing blocks or refusals, or when the operator questions whether you or your model should do the work. Also use before taking on yourself, even within your own task, with no model chosen for that work, finished prose for publication or operator approval; other creative work; visual, UI, or UX design, or an interface agents use; building or changing anything in a 3D tool; a hard technical problem, such as one you cannot yet see how to solve; drawing a conclusion or recommendation from many sources; security work; or a decision hard to reverse, costly if wrong, or built on later.
 ---
 
 # Choosing Agent Models
 
 ## Scope
 
-Own model and effort selection after [delegating-cross-agent-work](../delegating-cross-agent-work/SKILL.md) settles target, ownership, transport, authority, and assurance. Model choice is a separate decision; it cannot repair those boundaries. Before writing finished prose for publication or operator approval yourself with no writer chosen, apply the [published-text rules](references/general-tiers.md#when-you-would-write-it-yourself). First distinguish [ordinary peer messages from execution assignments](references/capability-probes-and-fallbacks.md#distinguish-messages-from-execution-assignments). Classify complete bounded execution before each assignment, continuation, and review; read [scope classification and refusal diagnosis](references/classifying-security-work.md). Previous assignments do not carry classification forward.
+Own model and effort selection after [delegating-cross-agent-work](../delegating-cross-agent-work/SKILL.md) settles target, ownership, transport, authority, and assurance. Model choice is a separate decision; it cannot repair those boundaries. These rules select by the work, whoever does it. Before doing covered work yourself with no model chosen for it, or when the operator questions your model, apply [the check](references/general-tiers.md#when-you-would-do-the-work-yourself). First distinguish [ordinary peer messages from execution assignments](references/capability-probes-and-fallbacks.md#distinguish-messages-from-execution-assignments). Classify complete bounded execution before each assignment, continuation, and review; read [scope classification and refusal diagnosis](references/classifying-security-work.md). Previous assignments do not carry classification forward.
 
 Apply [appointment configuration and scoped overrides](references/appointment-and-scoped-overrides.md).
 

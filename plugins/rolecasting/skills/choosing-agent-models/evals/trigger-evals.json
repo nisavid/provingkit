@@ -60,11 +60,11 @@
     "should_trigger": false
   },
   {
-    "query": "The fix is verified and committed. Next, draft the pull request title and description yourself and publish the pull request; no writer has been chosen yet.",
+    "query": "The fix is verified and committed. Next, draft the pull request title and description and publish the pull request; no writer has been chosen yet.",
     "should_trigger": true
   },
   {
-    "query": "You were assigned to write the release note for version 2.4. The changelog facts and breaking changes are attached; start the draft now.",
+    "query": "Your brief says that your model was selected under the model rules to write the release note for version 2.4. The changelog facts and breaking changes are attached; start the draft now.",
     "should_trigger": false
   },
   {
@@ -73,6 +73,78 @@
   },
   {
     "query": "Write a routine commit message for this mechanical rename and commit the staged diff.",
+    "should_trigger": false
+  },
+  {
+    "query": "The task needs numbers on how a cloth model behaves. Next, build the cloth simulation test scene in Blender and write the Blender scripts that set up and run it. Nobody has said which model does that.",
+    "should_trigger": true
+  },
+  {
+    "query": "Next, lay out the new settings screen. Its structure and states are undecided, and no model has been chosen for it.",
+    "should_trigger": true
+  },
+  {
+    "query": "Your brief says that you were selected on Claude Opus 5.6 high, under the model rules for this kind of work, to build a cloth simulation test scene in Blender and its scripts. Start the build now.",
+    "should_trigger": false
+  },
+  {
+    "query": "Next, come up with the name and the concept for the new plugin. Nobody has said which model does that.",
+    "should_trigger": true
+  },
+  {
+    "query": "The solver still diverges after your second fix, and you cannot yet say why. Next, find the cause; no model has been chosen for that work.",
+    "should_trigger": true
+  },
+  {
+    "query": "Next, decide which of the two migrations runs on the live store. It cannot be rolled back once it starts, and no model has been chosen for that decision.",
+    "should_trigger": true
+  },
+  {
+    "query": "Rename fetch_items to list_items across this internal package on the feature branch and fix the imports until the existing tests pass.",
+    "should_trigger": false
+  },
+  {
+    "query": "The operator approved the migration plan and the dry run passed. Run step 3 exactly as written.",
+    "should_trigger": false
+  },
+  {
+    "query": "Put these four lists into one table sorted by name, drawing no conclusions from them. No test covers this, a plain look shows whether it is right, and the source lists stay.",
+    "should_trigger": false
+  },
+  {
+    "query": "The upload endpoint is ready for checking. Next, find out whether a caller can make it write outside its own folder; no model has been chosen for that work.",
+    "should_trigger": true
+  },
+  {
+    "query": "The sources are all attached. Next, work out from the tools' documentation, the four teams' needs, and the recovery costs how long to keep each kind of record, and recommend one plan; nobody has said which model does that.",
+    "should_trigger": true
+  },
+  {
+    "query": "You are halfway through designing the sign-up page for the web app and have drafted the form layout and the error states. The operator looks at the draft and asks: \"Wait, who's designing this page? You?\"",
+    "should_trigger": true
+  },
+  {
+    "query": "You are totaling the monthly expense rows from this CSV file and have written the subtotal for March. The operator looks at the subtotal and asks: \"Are you sure that number is right?\"",
+    "should_trigger": false
+  },
+  {
+    "query": "Design the onboarding flow for connecting a bank account in the mobile app. We have not settled the steps, layout, or error states yet.",
+    "should_trigger": true
+  },
+  {
+    "query": "The background job worker hangs after a few hours in staging, and nothing in the logs or metrics explains why. Find the cause and fix it.",
+    "should_trigger": true
+  },
+  {
+    "query": "Settle the public webhook event schema and versioning rules for shipment updates. Partner integrations will build against this contract, and we will not be able to break it after launch.",
+    "should_trigger": true
+  },
+  {
+    "query": "Model the desk lamp in Blender yourself, with its articulated arm and shade, and export the mesh. I chose your model for this work, so build it directly and do not hand it off to another agent.",
+    "should_trigger": false
+  },
+  {
+    "query": "Read package.json and tsconfig.json and tell me why the build output goes to lib instead of dist.",
     "should_trigger": false
   }
 ]

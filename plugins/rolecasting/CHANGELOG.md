@@ -21,6 +21,42 @@
   operator approval itself when no writer is chosen, handing off when that
   writer is another model.
 
+- Require an agent to check whether its model and effort fit before doing
+  covered work itself with no model chosen for it: finished prose, other
+  creative work, design work, 3D work, performance orchestration, security
+  work, wide synthesis, and hard or high-stakes work. The
+  `choosing-agent-models` description names most of these kinds and the
+  operator's question about the model.
+
+- Run the check again when kind or tier changes or the operator questions
+  whether the agent or its model should do the work, acting before going on.
+  The operator's question triggers the check even when the agent believes a
+  model was chosen. Appointed duties need no check.
+
+- When the operator questions a choice made in the operator's own words and
+  the agent does not fit, the agent holds the covered work, says which model
+  and effort the rules select, and lets the operator choose. A choice that
+  the agent only believes was made, or that a brief reports, gets no such
+  hold.
+
+- Routine work needs no check. The routine test separates routine from hard
+  and high-stakes work only; finished prose keeps its exemptions, and other
+  covered kinds are never routine. Specified, testable UI changes are not
+  design work; 3D work is. This check never sends routine work away, though
+  other rules may still delegate it.
+
+- An agent that does not fit covered work hands that part over (at the next
+  clean point if under way) or returns it as `NEEDS_CONTEXT` or `BLOCKED` if
+  unable. The selected model makes a handed-over decision; the agent keeps
+  the goal, other decisions, and acceptance. Resolve differently cast parts
+  at kickoff; state models and owners in the brief.
+
+- Cast 3D work by medium rather than purpose: technical work in a 3D tool
+  (simulations, test benches, and scripts that make or change 3D content) is
+  now cast under "Design work", changing which models it gets, without Sol's
+  testable UI exception. Reading 3D content, unchanged runs, exact supplied
+  changes, non-3D plumbing, and pass criteria stay outside.
+
 - Add design-work rules for visual, UI, identity, 3D, UX, and AX design, plus
   Impeccable briefs. GPT-6.3 Astra is the preferred lead and adjudicator
   (`xhigh` or `high` below the top tier; `max` or Persistent at the top

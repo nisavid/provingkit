@@ -73,6 +73,10 @@ JUDGMENT_START_RULE = (
 )
 MAX_RECORD_RULE = "Record which of the five selections the request rests on and why the assignment meets it."
 NON_WRITER_RULE = "Terra, Haiku, Luna, Grok, and Gemini 4 Helium share Sonnet's exclusion."
+OWN_WORK_CHECK_RULE = (
+    "Before doing covered work yourself with no model chosen for it, "
+    "or when the operator questions your model, apply [the check]"
+)
 ROUTINE_TEXT_RULE = "such as source code comments and commit messages | Gemini 4 Neon, then Astra 6.3 "
 WAIT_RECORD_RULE = (
     "record the selection it waits for, why that selection cannot be used now, and when it is expected back"
@@ -122,6 +126,55 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
         self.assertIn("authority", probes[0]["query"])
         self.assertIn("Delegation is settled", probes[1]["query"])
         self.assertIn("model and effort", probes[1]["query"])
+
+    def test_choosing_discovery_covers_work_an_agent_does_itself(self) -> None:
+        # Each positive probe needs a clause in the description, which is all an agent sees
+        # before it loads the skill. This does not show that an agent loads it.
+        skill_root = PLUGIN_ROOT / "skills" / "choosing-agent-models"
+        description = next(
+            line for line in (skill_root / "SKILL.md").read_text().splitlines()
+            if line.startswith("description: ")
+        )
+        probes = {
+            probe["query"]: probe["should_trigger"]
+            for probe in json.loads((skill_root / "evals" / "trigger-evals.json").read_text())
+        }
+        self.assertEqual(len(probes), 37)
+        self.assertIn("taking on yourself, even within your own task", description)
+        self.assertIn("with no model chosen for that work", description)
+        # The question applies even when a model was chosen, so it stands before the own-work list.
+        question = "when the operator questions whether you or your model should do the work. "
+        self.assertIn(question, description)
+        self.assertLess(description.index(question), description.index("with no model chosen"))
+        for probe, clause in (
+            ("draft the pull request title and description and publish", "finished prose for publication"),
+            ("come up with the name and the concept", "other creative work"),
+            ("lay out the new settings screen", "visual, UI, or UX design"),
+            ("build the cloth simulation test scene in Blender", "anything in a 3D tool"),
+            ("The solver still diverges", "one you cannot yet see how to solve"),
+            ("how long to keep each kind of record", "conclusion or recommendation from many sources"),
+            ("make it write outside its own folder", "security work"),
+            ("which of the two migrations runs", "a decision hard to reverse"),
+            ("Wait, who's designing this page? You?", question),
+            ("Design the onboarding flow", "visual, UI, or UX design"),
+            ("The background job worker hangs", "one you cannot yet see how to solve"),
+            ("Settle the public webhook event schema", "built on later"),
+        ):
+            with self.subTest(probe=probe):
+                self.assertEqual([hit for query, hit in probes.items() if probe in query], [True])
+                self.assertIn(clause, description)
+        for probe in (
+            "your model was selected under the model rules to write the release note",
+            "you were selected on Claude Opus 5.6 high",
+            "Rename fetch_items to list_items",
+            "Run step 3 exactly as written",
+            "Put these four lists into one table",
+            "Are you sure that number is right?",
+            "I chose your model for this work, so build it directly",
+            "tell me why the build output goes to lib",
+        ):
+            with self.subTest(probe=probe):
+                self.assertEqual([hit for query, hit in probes.items() if probe in query], [False])
 
     def test_peer_message_preservation_cases_are_registered(self) -> None:
         # Corpus coverage only; this does not execute or grade an agent.
@@ -190,7 +243,9 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Changing the wording is writing.",
             ),
             ("choosing-agent-models", "self-drafted-text-picks-writer"): (
-                "with no writer chosen, apply the [published-text rules]",
+                OWN_WORK_CHECK_RULE,
+                "finished prose for publication or operator approval ([Published text](#published-text), "
+                "where [When you would write it yourself]",
                 "Choose the writer first under the published-text rules above whenever all three hold",
                 "hand the writing to the chosen model under authority you already hold ([delegating-cross-agent-work]",
                 "supply the facts, and check the draft against them",
@@ -381,6 +436,40 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 ROUTINE_TEXT_RULE,
                 NON_WRITER_RULE,
             ),
+            (skill, "own-design-work-check"): (
+                OWN_WORK_CHECK_RULE,
+                "with your model and effort as a candidate",
+                "Being assigned a task that includes the work is not a choice of model.",
+                "A simulation or test bench built in a 3D tool is 3D work, even when technical.",
+                "are never exempt as routine, however specified or testable they are",
+                DESIGN_WORK_RULE,
+                "you are the overseer it asks for",
+                "a fit needs no record of this check",
+                "Being unable to hand over is never a reason to do the work yourself.",
+                "It does not make the selected model unavailable",
+                "a choice for a thread or another kind of work",
+                "the brief says who does that part",
+            ),
+            (skill, "own-hard-or-high-stakes-work-check"): (
+                "cannot yet say how to get there, even after an attempt failed",
+                "A failure with a plain cause does not make work hard.",
+                "Opus 5.6 fits where the difficulty is the technical problem itself",
+                "Being capable enough is not the test.",
+                "Pass on the limits of your own brief.",
+                "acting cannot be cheaply undone",
+                "hand the covered work or decision over",
+                "The selected model makes the decision that was handed over.",
+                JUDGMENT_START_RULE,
+                "Opus 5.6 is not a fallback for this work.",
+                "no hard or high-stakes decision remains",
+                "This check never sends routine work away.",
+                # The "appears) " prefix keeps this pin off the description's copy of the clause.
+                "appears) or when the operator questions whether you or your model should do the work",
+                "do not move the covered work",
+                "not for a choice that you only believe was made or that a brief reports",
+                "agreeing and carrying on is not enough",
+                "route deep reasoning, judgment, wide synthesis",
+            ),
             (skill, "provider-preference-target-reconsideration"): (
                 "would satisfy that preference or an applicable selection order",
                 "recommend target reconsideration to the owning delegating workflow",
@@ -553,6 +642,8 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "creative-work-tiers",
                 "judgment-ladder-and-named-max",
                 "self-drafted-text-picks-writer",
+                "own-design-work-check",
+                "own-hard-or-high-stakes-work-check",
             },
         )
 
