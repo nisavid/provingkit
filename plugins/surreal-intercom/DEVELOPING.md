@@ -272,53 +272,56 @@ By-name Claude sends use a disposable stdio child that serves a catalog with
 documents. Build fixtures from that structure with invented names and
 references only. Cover exactly one `ListAgents` call and one `SendMessage`
 call, with the send reply retained as `unknown`. Cover both legacy listings
-without section `source` (2.1.330 through 2.1.353) and listings carrying
-`source: "peers"` (2.1.358 and later), optional or new status tokens, optional
-or extended trailing display metadata, verified `nobodyListed` empty listings,
-and benign unfamiliar JSON fields whose names—never values—are recorded in
-`ignored_fields` in both CLI output and durable records. Check that every
-listing hazard still refuses before `SendMessage`, including unfamiliar
-completeness fields at top level and in the section, and unfamiliar place
-fields and a non-`peers` `source` there and on the target row (including nested
-objects and lists, while empty or effectively empty values for the completeness
-and place keys pass); a changed-name field or a whole-value place word on the
-target row; an unfamiliar JSON value at top level, in the section, or on
-another row that equals the requested name or starts with it followed by ` [`;
-a changed-name field on another row whose value, nested or not, is a cut-short
-beginning of the requested name; Claude Code's `says it was` phrase in any
-position on the target row (trailing included), or on another row when it names
-the requested name or is cut short; contradictory or multi-sentence
-`nobodyListed`; and embedded control text, pagination, a caller line or footer,
-blank or extra lines, a peer total that differs from its row count, text rows
-that contradict the structured rows (including exact `name` parity when a
-six-hex reference is present), notes, other sections, and text outside the JSON
-listing object. Show that the `claude mcp serve` layout names no caller to
-refuse as `self_destination` and that a `waiting` or `shell` row is an ordinary
-peer. Exercise no matching row,
+without section `source` (recorded through Claude Code 2.1.347) and listings
+carrying `source: "peers"` (recorded from 2.1.353 on), optional or new status
+tokens, optional or extended trailing display metadata, verified
+`nobodyListed` empty listings, and benign unfamiliar JSON fields whose
+names—never values—are recorded in `ignored_fields` in both CLI output and
+durable records. Check that every listing hazard still refuses before
+`SendMessage`, including unfamiliar completeness fields at top level and in the
+section, and unfamiliar place fields and a non-`peers` `source` there and on the
+target row (including nested objects and lists, while empty or effectively empty
+values for the completeness and place keys pass, except an empty `source`); a
+changed-name field or a whole-value place word on the target row; an unfamiliar
+JSON value at top level, in the section, or on another row that equals the
+requested name or starts with it followed by ` [`; a changed-name field on
+another row whose value, nested or not, is a cut-short beginning of the
+requested name; a `says it was <name>` phrase, with and without its
+` until <age> ago` ending, in any position on the target row (trailing
+included), or on another row when `<name>` is the requested name or a cut-short
+beginning of it; contradictory or multi-sentence `nobodyListed`; and embedded
+control text, a caller line or footer, blank or extra lines, a peer total that
+differs from its row count, text rows that contradict the structured rows
+(including exact `name` parity when a six-hex reference is present), notes,
+other sections, and text outside the JSON listing object. Show that the
+`claude mcp serve` layout names no caller to refuse as `self_destination` and
+that a `waiting` or `shell` row is an ordinary peer. Exercise no matching row,
 ambiguous name, ambiguous selection, and a selected reference absent from the
-listing. Check that a matching singleton selection sends the bare name and that
-selection qualifies an address when several rows carry the name. Cover the
-300-UTF-16-unit name and the 4,096-byte bare frame that grows to 4,105 bytes
-with a reference. Check unrelated unreadable titles and unrelated odd rows, the
-exact skipped-row counts and ignored field names in results and durable
-records, and refusal when an odd or unreadable row's name equals the requested
-name or starts with it followed by ` [`. Check that ordinary titles, folders,
-previews, and summaries that only mention the requested name, a place, or a
-former name still send.
-Check every parsed field of the example rows and restore the initialized
-mailbox before each listing mutation. Show that the sender and `prepare` refuse
-a name the profile cannot address before any claim. Show that a planned
-recipient whose `thread_id` is not the
-requested name is refused by the sender and by `prepare` before any listing,
-and that a reply through an unchanged route of either kind still reaches the
-original sender when the outbound message went by name. Show that a refusal
-before possible submission records `not_delivered` on both paths, including the
-frame-size refusal, that an ambiguous name's refusal lists only the rows that
-carry the name, and that a later attempt with the selection and both
-`after_attempt` and `decision_ref` writes one send call and the mailbox keeps
-its reconciliation. Show that one of those fields without the other is refused before
-any claim, in the sender and in `prepare`, and that an attempt that recorded
-possible submission is not followed by another. Show that a
+listing. Check that a singleton row with no trailing text but
+`started <age> ago` sends the bare name, with and without a selection; that any
+other trailing text on it sends `name [ref]`; that the same text on another row
+changes nothing; and that selection qualifies an address when several rows carry
+the name. Cover the 300-UTF-16-unit name and the 4,096-byte bare frame that
+grows to 4,105 bytes with a reference, and refusal before `SendMessage` when
+trailing text calls for a reference that does not fit. Check unrelated
+unreadable titles and unrelated odd rows, the exact skipped-row counts and
+ignored field names in results and durable records, and refusal when an odd or
+unreadable row's name equals the requested name or starts with it followed by
+` [`. Check that ordinary titles, folders, previews, and summaries that only
+mention the requested name, a place, or a former name still send. Check every
+parsed field of the example rows and restore the initialized mailbox before each
+listing mutation. Show that the sender and `prepare` refuse a name the profile
+cannot address before any claim. Show that a planned recipient whose `thread_id`
+is not the requested name is refused by the sender and by `prepare` before any
+listing, and that a reply through an unchanged route of either kind still
+reaches the original sender when the outbound message went by name. Show that a
+refusal before possible submission records `not_delivered` on both paths,
+including the frame-size refusal, that an ambiguous name's refusal lists only
+the rows that carry the name, and that a later attempt with the selection and
+both `after_attempt` and `decision_ref` writes one send call and the mailbox
+keeps its reconciliation. Show that one of those fields without the other is
+refused before any claim, in the sender and in `prepare`, and that an attempt
+that recorded possible submission is not followed by another. Show that a
 supplied route is sent by that route with no listing, and that a refused name
 request tries no second path. Cover the close: a child that exits on closed
 input takes no signal, one that outlives it is terminated rather than killed,

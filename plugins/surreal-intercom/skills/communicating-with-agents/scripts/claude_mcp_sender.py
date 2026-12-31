@@ -160,7 +160,7 @@ def sendmessage_call(message, actor, target, identity=3):
 
 
 def name_destination(name, ref=None):
-    """The SendMessage `to` for a name: bare, or `name [ref]` for a selected row."""
+    """The SendMessage `to` for a name: bare, or `name [ref]` with a reference."""
     return name if ref is None else f"{name} [{ref}]"
 
 
@@ -316,7 +316,6 @@ ROW_UNSAFE_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\ud
 KNOWN_LISTING_STATUSES = frozenset({"idle", "busy", "waiting", "shell"})
 STARTED_AGE_PATTERN = re.compile(rf"started (?:0s|{LISTING_COUNT}[a-z]+) ago")
 KEY_WORD_PATTERN = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+")
-SAYS_IT_WAS_PATTERN = re.compile(r"^says it was (.+)$")
 EMPTY_LISTING_TEXT = "No reachable agents."
 
 # Unfamiliar listing field-name words that refuse before SendMessage.
@@ -457,10 +456,6 @@ def whole_value_matches_target(value, target):
     return isinstance(value, str) and (value == target or value.startswith(target + " ["))
 
 
-def is_cut_short(value):
-    return isinstance(value, str) and (value.endswith("…") or value.endswith("..."))
-
-
 def is_place_word_value(value):
     return isinstance(value, str) and value.strip().lower() in PLACE_FIELD_WORDS
 
@@ -535,11 +530,17 @@ def check_container_extra_fields(mapping, known_keys, scope_label, ignored_field
 
 
 def check_says_it_was_field(text_value, target, *, is_target_row):
-    match = SAYS_IT_WAS_PATTERN.fullmatch(text_value)
-    if match is None:
+    former = text_value.removeprefix("says it was ")
+    if former == text_value:
         return
-    former = match.group(1)
-    if is_target_row or former == target or former.startswith(target + " [") or is_cut_short(former):
+    # The recorded form ends in ` until <age> ago`. A name can contain " until ", so compare it
+    # with and without that ending, and allow for a cut inside the ending.
+    name, _, age = former.rpartition(" until ")
+    names = (former, name) if age.endswith((" ago", "…", "...")) else (former,)
+    if is_target_row or any(
+        whole_value_matches_target(value, target)
+        or is_truncated_prefix_of(value, target + " until ") for value in names
+    ):
         raise PathRefusal(
             "unrecognized_listing",
             "A row's former-name field refuses this send; no SendMessage was sent.",
@@ -587,10 +588,7 @@ def check_target_row(name, text_status, trailing_fields, s_row, s_status, ignore
         record_ignored_field(ignored_fields, key)
 
 
-def check_other_row(
-    name, fields, text_normal, text_ref, text_status, trailing_fields,
-    s_row, s_ref, s_type, s_status, ignored_fields,
-):
+def check_other_row(name, fields, text_normal, text_status, trailing_fields, s_row, ignored_fields):
     if text_normal:
         for seg in trailing_fields:
             check_says_it_was_field(seg, name, is_target_row=False)
@@ -610,7 +608,7 @@ def check_other_row(
             # The path's words include every enclosing key, so a changed-name key covers
             # the values nested under it.
             if (field_name_words(subpath) & CHANGED_NAME_FIELD_WORDS) and isinstance(subval, str):
-                if is_truncated_prefix_of(subval, name) or whole_value_matches_target(subval, name):
+                if is_truncated_prefix_of(subval, name):
                     raise PathRefusal(
                         "unrecognized_listing",
                         f"Another row carries changed-name field {bounded_field_name(subpath)!r} "
@@ -833,18 +831,14 @@ def parse_listing(listing, name, structured_rows=None, *, ignored_fields=None):
                     "no SendMessage was sent.",
                 )
             check_target_row(name, text_status, trailing_fields, s_row, s_status, ignored_fields)
-            yield {"section": "Peer sessions", "name": text_name, "ref": text_ref,
-                   "kind": "interactive", "local": True}
         else:
             check_other_row(
-                name, fields, text_normal, text_ref, text_status, trailing_fields,
-                s_row, s_ref, s_type, s_status, ignored_fields,
-            )
-            if normal_addressable:
-                yield {"section": "Peer sessions", "name": text_name, "ref": text_ref,
-                       "kind": "interactive", "local": True}
-            else:
-                yield None
+                name, fields, text_normal, text_status, trailing_fields, s_row, ignored_fields)
+        yield {
+            "section": "Peer sessions", "name": text_name, "ref": text_ref,
+            "kind": "interactive", "local": True,
+            "extra_text": any(not STARTED_AGE_PATTERN.fullmatch(seg) for seg in trailing_fields),
+        } if normal_addressable else None
 
     if int(section["total"]) != len(peer_lines):
         raise PathRefusal("listing_incomplete", "The declared peer total differs from the row count; "
@@ -859,7 +853,7 @@ def candidate_view(row):
 
 
 def select_row(rows, name, selection):
-    """Bind a local listing row and use its reference only to disambiguate."""
+    """Bind a local listing row, and address it by reference when its name may not be enough."""
     named = [row for row in rows if row["name"] == name]
     candidates = [candidate_view(row) for row in named]
     if selection is not None:
@@ -886,7 +880,9 @@ def select_row(rows, name, selection):
             "selection was supplied; no SendMessage was sent.", candidates)
     else:
         row = named[0]
-    return row, name_destination(row["name"], row["ref"] if len(named) > 1 else None)
+    # Extra text on a row can say that its name alone is not enough, in wording that varies.
+    needs_ref = len(named) > 1 or row["extra_text"]
+    return row, name_destination(row["name"], row["ref"] if needs_ref else None)
 
 
 def has_actionable_selection(candidates, message, actor, identity):
@@ -1244,7 +1240,10 @@ def main():
                     identity += 1
                     row, to = select_row(rows, request["name"], request.get("selection"))
                     bound["to"] = to
-                    # Check the frame with the address resolved from the listing.
+                    # Check the address resolved from the listing, and its frame.
+                    if violation := destination_violation(to):
+                        raise PathRefusal("destination_constraint_violation",
+                                          violation + " No SendMessage was sent.")
                     if not frame_fits(sendmessage_call(message, request["actor"], to, identity)):
                         raise PathRefusal(
                             "control_frame_limit",

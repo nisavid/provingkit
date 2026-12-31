@@ -42,13 +42,22 @@
   value kept from the log or the transcript holds the signed-in account.
 - Read the listing that the sender's own `claude mcp serve` child returns: a
   JSON object whose listing text is the peer heading and rows, with no caller
-  line, blank lines, or footer, whose rows must equal its one structured
-  sessions section, and whose notes are empty. Accept the `waiting` and `shell`
-  statuses beside `idle` and `busy`, the session-registry status domain of
-  Claude Code 2.1.330 through 2.1.332. That layout names no caller, so it
-  refuses nothing as `self_destination`. Text outside that object, a caller
-  line or footer, and every other count, row, line, section, or note, still
-  refuses before any `SendMessage` call.
+  line, blank lines, or footer, whose rows must agree with its one structured
+  sessions section, and whose notes are empty. That layout names no caller, so
+  it refuses nothing as `self_destination`. Text outside that object, a caller
+  line or footer, a wrong count, and any other line, section, or note still
+  refuse before any `SendMessage` call.
+- Send by name again on current Claude Code versions. The sender accepts a
+  section with `source: "peers"`, a missing or new status, trailing text on a
+  row, and unfamiliar JSON fields, whose names it records in `ignored_fields`.
+  It skips an unrelated row in an unfamiliar layout, and reports an empty
+  listing as `no_matching_local_row`. It still refuses a listing that says it
+  is incomplete in a way the sender knows, or that puts the requested session
+  in doubt.
+- Address the recipient as `name [ref]` when its row carries trailing text
+  other than `started <age> ago`, because Claude Code can say there that the
+  name alone is not enough. Refuse before sending when that longer address does
+  not fit.
 
 ## 0.1.0-alpha.8
 
