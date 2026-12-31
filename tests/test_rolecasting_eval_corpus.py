@@ -466,6 +466,8 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "acting cannot be cheaply undone",
                 "hand the covered work or decision over",
                 "The selected model makes the decision that was handed over.",
+                # A leader takes the returned decision as made and only accepts it against the goal.
+                "the check of the result against the goal (task acceptance, not a design review)",
                 JUDGMENT_START_RULE,
                 "Opus 5.6 is not a fallback for this work.",
                 "no hard or high-stakes decision remains",
