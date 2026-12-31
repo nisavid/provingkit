@@ -7,33 +7,33 @@ description: Use when choosing delegation, worker topology, authority, or execut
 
 ## Scope
 
-Keep consequential judgment, ambiguity, architecture, and coordination local. Delegate bounded parallel, specialist, or waiting work.
+Keep consequential judgment, ambiguity, architecture, and coordination local. Exception, also to Leader Integration: when [the own-work check](../choosing-agent-models/references/general-tiers.md#when-you-would-do-the-work-yourself) hands a decision or work to another model, that model decides and the leader checks the result against the goal; coordination always stays local. Delegate bounded parallel, specialist, or waiting work.
 
 Own target, topology, authority, execution handoffs, assurance, and integration.
-Apply the [message/execution boundary](../choosing-agent-models/references/capability-probes-and-fallbacks.md#distinguish-messages-from-execution-assignments) first;
+Apply [message/execution boundary](../choosing-agent-models/references/capability-probes-and-fallbacks.md#distinguish-messages-from-execution-assignments) first;
 [choosing-agent-models](../choosing-agent-models/SKILL.md) owns model/effort selection.
 
-## Choose the Worker Contract
+## Worker Contract
 
 Choose each axis independently:
 
 - target: exact family, surface, version, and executor;
 - relationship: `child`, `peer`, or `external`;
 - ownership: `leader-owned` or `user-owned`;
-- transport: `native-tool`, `task-api`, `cli`, `app-server`, or `remote-api`; and
+- transport: `native-tool`, `task-api`, `cli`, `app-server`, or `remote-api`;
 - required assurance: `product-attested`, `controller-observed`, or `self-reported`.
 
-Keep axes independent. Use a leader-owned child for bounded work the leader creates and ends. A leader-owned peer keeps an independent leader-controlled session. User-owned peers or tasks require explicit consent to create or steer. Cross the product or control boundary only when materially helpful.
+Use a leader-owned child for bounded work the leader creates and ends. A leader-owned peer keeps an independent leader-controlled session. User-owned peers or tasks require explicit consent to create or steer. Cross the product or control boundary only when materially helpful.
 
 Every route requires matching task identity and bounded purpose. Read [foreign-harness-peers.md](references/foreign-harness-peers.md) before probing non-native or separately owned surfaces. For absent or rejected selectors, invoke [choosing-agent-models](../choosing-agent-models/SKILL.md) before reprobing.
 
 ## Kickoff
 
-Record leader, repo, branch, immutable base, dirty state, submodules, and worktree. Check live state and policy; freeze topology and assurance minima before selection or edits. Reclassify scope and resolve model/effort through `choosing-agent-models` for each execution assignment or continuation, and for each part of an assignment that it would cast differently.
+Record leader, repo, branch, immutable base, dirty state, submodules, and worktree. Check live state and policy; freeze topology and assurance minima before selection or edits. Reclassify scope and resolve model/effort through `choosing-agent-models` for each execution assignment or continuation, and for each part it would cast differently.
 
 Every thread, task, session, or subagent creation explicitly passes deliberately
 selected model and effort wherever supported, including native Codex and Claude
-Code Agent tools. Apply the
+Code Agent tools. Apply
 [field and continuation rules](../choosing-agent-models/references/capability-probes-and-fallbacks.md#pass-every-supported-selection-field)
 for absent controls and continuations. Retain requests before inference;
 global, desktop, and parent defaults never replace supported fields.

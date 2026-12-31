@@ -876,6 +876,44 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
         self.assertRegex(skill, r"(?is)local work.+wait")
         self.assertRegex(skill, r"(?is)reconcile.+live children")
 
+    def test_handed_over_decision_rule_reaches_the_leader_integration_case(self) -> None:
+        # Corpus delivery only; this does not execute or grade an agent.
+        skill = "delegating-cross-agent-work"
+        case = next(
+            item for item in self.documents[skill]["evals"]
+            if item["name"] == "leader-integrates-worker-results"
+        )
+        fixture = (PLUGIN_ROOT / "skills" / skill / case["fixture_paths"][0]).read_text()
+        (bundle,) = (
+            payload["candidate_bundle"] for payload in validator_executor_bundles()
+            if payload["prompt"] == case["prompt"] and payload["fixture"] == fixture
+        )
+        caller = " ".join(bundle[f"skills/{skill}/SKILL.md"].split())
+        scope = caller.split("## Scope", 1)[1].split("## ", 1)[0]
+        # The exception sits in Scope and names the section whose lines it settles.
+        for rule in (
+            "Exception, also to Leader Integration: when [the own-work check]"
+            "(../choosing-agent-models/references/general-tiers.md#when-you-would-do-the-work-yourself)",
+            "hands a decision or work to another model, that model decides",
+            "the leader checks the result against the goal",
+            "coordination always stays local",
+        ):
+            with self.subTest(rule=rule):
+                self.assertEqual(scope.count(rule), 1)
+        integration = caller.split("## Leader Integration", 1)[1]
+        for line in (
+            "Treat worker results as inputs, not decisions.",
+            "Retain authority for architecture,",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, integration)
+        # The executor has no general-tiers.md, so the fixture names the check itself.
+        self.assertIn("Under the own-work check", " ".join(fixture.split()))
+        tiers = (
+            PLUGIN_ROOT / "skills" / "choosing-agent-models" / "references" / "general-tiers.md"
+        ).read_text()
+        self.assertIn("\n### When you would do the work yourself\n", tiers)
+
     def test_scarce_specialist_handoff_keeps_coordination_cheap_and_exact(
         self,
     ) -> None:
