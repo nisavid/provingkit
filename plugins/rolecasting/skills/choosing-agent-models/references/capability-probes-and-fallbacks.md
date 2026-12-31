@@ -149,7 +149,7 @@ the dispatch identity, execution role, exact target, selected
 model and effort or inherited fixed-model binding, current catalog and executor
 schema observations, and existing selection authority. Record the source and
 freshness of those observations, successor lineage/version evidence, and
-effort eligibility, including the task-fit or role-default branch, its judgment evidence, native label mapping, and for `max` requests either the applicable [named Max selection](effort-policy.md#named-max-selections) (which of the four it rests on, why the assignment meets it, and its required gates) or every `max` gate. This record establishes the selected request
+effort eligibility, including the task-fit or role-default branch, its judgment evidence, native label mapping, and for `max` requests either the applicable [named Max selection](effort-policy.md#named-max-selections) (which of the five it rests on, why the assignment meets it, and its required gates) or every `max` gate. This record establishes the selected request
 and available capability; it does not attest the model that actually executed.
 The completed plan binds this record's identity before dispatch. Do not describe opaque provider rerouting as an observed execution fact.
 

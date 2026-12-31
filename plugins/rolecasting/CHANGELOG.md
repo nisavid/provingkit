@@ -17,10 +17,40 @@
   operator approval itself when no writer is chosen, handing off when that
   writer is another model.
 
-- Prefer Claude Opus 5.6 below the top tier for design, 3D modeling, and
-  Impeccable roles, and Gemini 4 Neon or GPT-6.3 Astra for creative writing.
-  In top-tier creative work, Fable 5.2 `max` leads; most of it goes first to
-  Opus 5.6 `xhigh` outside writing and Astra 6.3 for writing.
+- Add design-work rules for visual, UI, identity, 3D, UX, and AX design, plus
+  Impeccable briefs. GPT-6.3 Astra is the preferred lead and adjudicator
+  (`xhigh` or `high` below the top tier; `max` or Persistent at the top
+  tier), with Claude Fable 5.2 or Claude Opus 5.6 when Astra 6.3 cannot run
+  in time.
+
+- Add a top-tier design consult step (UX, AX, and unsplit tasks included).
+  Leads consult and reconcile at `max` as text before deciding: proven Fable
+  5.2 for Astra 6.3 or Opus 5.6; Astra 6.3, then Opus 5.6, for Fable 5.2. If
+  none runs in time, proceed and record why (not a missing role). Consulted
+  sessions never design, review, or adjudicate.
+
+- Cast design work and fresh-context reviews to GPT-6.3 Astra or Claude
+  Opus 5.6 with no order (`xhigh` or `high` below top tier; `xhigh`, `max`,
+  or Persistent for Astra 6.3 design work at top tier). Cast an adjudicator
+  at top tier or on multi-reviewer or disputed reviews; Impeccable executors
+  fall back to the lead's session.
+
+- For UX and AX design, default the design work to Claude Opus 5.6 (with
+  GPT-6.3 Astra alongside it) and put Claude Fable 5.2 before Opus 5.6 when
+  Astra 6.3 cannot lead or adjudicate in time. Limit AX design to changes in
+  an agent's path through equipment, keeping rule edits and finished wording
+  under their own rules.
+
+- Wait for a preferred design model expected back in time. Below the top
+  tier, fall back by fit to GPT-6.2 Sol, Claude Sonnet 5.6, Claude Fable
+  5.2, or directed Gemini 4 Neon (only Sol 6.2 or Sonnet 5.6 leads or
+  adjudicates). At the top tier, report no eligible lead, adjudicator, or
+  reviewer, or let the lead build.
+
+- Route creative work other than design work, including creative writing, to
+  Gemini 4 Neon or GPT-6.3 Astra below the top tier, with Claude Fable 5.2
+  `max` leading top-tier creative work (consulting Astra 6.3 `max`) and
+  Astra 6.3 doing most of it.
 
 - Cast hard technical problems to GPT-6.3 Astra or Claude Opus 5.6 by fit, then
   lowest cost, with no fixed order. For technical work, state the operator's
@@ -47,10 +77,6 @@
   caster tells the owning workflow before dispatch and recommends an overseer
   or shorter increments, without waiting for an answer or blocking the work.
 
-- Remove Terra's low-poly 3D modeling and animation lane so all 3D modeling,
-  first passes included, follows the creative-work rule while keeping Terra's
-  other lanes unchanged.
-
 - Prefer GPT-6.3 Astra one effort level higher for unforeseen judgment and
   other covered Fable 5.2 selections below `max`, without raising selections
   already given to Astra, falling back to Fable 5.2 (not Opus 5.6) when no
@@ -61,10 +87,17 @@
   available within the time the task can wait; a task that can wait for it
   waits for it. Record Gemini model, effort, and Swarm state separately.
 
-- Add four named OpenAI and Anthropic `max` selections for top-tier creative
-  work, the Astra-for-Fable ladder, and deepest intuition or widest
+- Add five named OpenAI and Anthropic `max` selections for top-tier creative
+  work, top-tier design work (including Claude Opus 5.6 and the lead's
+  consultant), the Astra-for-Fable ladder, and deepest intuition or widest
   synthesis, waiving problem and workflow gates while keeping capability,
   Fable proof, authority, and security gates.
+
+- Allow Codex Persistent only as a proven live-catalog and executor-schema
+  exact pair for GPT-6.3 Astra as lead, as adjudicator, or for the design
+  work at the top tier of design work under named Max selection 5, falling
+  back to `max` where unproven and inventing no slug, native label, or
+  budget value.
 
 - Define account-bound availability and fallback recording. Choose the
   preferred model usable now; before moving below the preferred models, wait

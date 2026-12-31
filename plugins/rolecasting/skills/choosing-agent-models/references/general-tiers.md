@@ -16,7 +16,7 @@ For performance optimization and hill-climbing orchestration, select Gemini 4 Ne
 - Name GPT-6.3 Astra when identifying that observation takes judgment. Name Astra for strategy or review even when a test can verify the result. For a second opinion on Sol's work, default to Astra. Use Claude Opus 5.6 for that second opinion only when Codex routing or quota is unavailable. Outside [creative work](#creative-work), Opus must not interpret intent.
 - For hard technical problems, even when a test can verify the result, name GPT-6.3 Astra or Claude Opus 5.6, with no fixed order between them. Choose by fit first: Opus 5.6 fits where the difficulty is the technical problem itself, most of all an isolated problem, and Astra 6.3 fits where the difficulty is deep cognition, intuition, or judgment. Where both fit, select the lowest-cost proven pair that keeps the judgment margin.
 - For unforeseen judgment, direction, policy, or intake and framing, and wherever else the skill names Claude Fable 5.2 below `max`, follow [Astra in place of Fable](#astra-in-place-of-fable), which says what it does not cover.
-- For creative work, including visual, UI, UX, and agent-experience design, and 3D modeling, follow [Creative work](#creative-work) (and [Creative roles](#creative-roles) for Impeccable briefs that use the lead-and-executor split); creative work is work whose next decision is a creative judgment, and a UI change whose result is already specified and that a test can check follows the Sol rule above.
+- For design work, including visual, UI, UX, and agent-experience design, and 3D modeling, follow [Design work](#design-work) (and [Creative roles](#creative-roles) for Impeccable briefs that use the lead-and-executor split). For other creative work, follow [Creative work](#creative-work). Creative work is work whose next decision is a creative judgment, and a UI change whose result is already specified and that a test can check follows the Sol rule above.
 
 GPT models take long, low-judgment web flows and exploratory testing. The delegating agent that hands such a flow off still reads for itself any page it needs as evidence.
 
@@ -32,7 +32,7 @@ Among pairs that fit the applicable casting rule, prefer GPT for review. Before 
 
 For technical work on Claude Opus 5.6, the operator judges that at `medium` its technical ability is at least close to Astra 6.3 at `xhigh`; at `xhigh` no other model's output is better; and at `max` no other model equals it, at very high cost. On a hard technical problem, Opus 5.6 at `medium` can keep the judgment margin where the table would name a higher effort. Opus 5.6 at `max` still requires every [`max` gate](effort-policy.md#max-effort).
 
-Choose from the target's supported efforts, rather than assuming every model exposes the table. Apply [effort eligibility](effort-policy.md) to all tiers, including the [named Max selections](effort-policy.md#named-max-selections); Opus is eligible for `max` only under its full conjunction and exact target support. Availability alone does not justify a higher effort. For a discretionary choice to use Codex Ultra, turn Claude Ultracode on, or turn Gemini Swarm on outside [performance optimization and hill-climbing orchestration](#performance-optimization-and-hill-climbing-orchestration), require material benefit from parallel cognition or parallel workers and support on the exact target. Encourage applicable adjudicated or reconciled collaborative or competitive panels, or similar workflows, with each participant selected under its own effort policy. None of these choices requires max-effort participants or the frontier problem qualification. [Bind Claude's effort and Ultracode state separately](capability-probes-and-fallbacks.md#bind-claude-ultracode), and [bind Gemini's effort and Swarm state separately](capability-probes-and-fallbacks.md#bind-gemini-swarm). Named role selections below govern operational coordination and established Sage modes.
+Choose from the target's supported efforts, rather than assuming every model exposes the table. Apply [effort eligibility](effort-policy.md) to all tiers, including the [named Max selections](effort-policy.md#named-max-selections); Opus is eligible for `max` only under [named Max selection 5](effort-policy.md#named-max-selections) for top-tier design work or the full `max` conjunction, with exact target support. Availability alone does not justify a higher effort. For a discretionary choice to use Codex Ultra, turn Claude Ultracode on, or turn Gemini Swarm on outside [performance optimization and hill-climbing orchestration](#performance-optimization-and-hill-climbing-orchestration), require material benefit from parallel cognition or parallel workers and support on the exact target. Encourage applicable adjudicated or reconciled collaborative or competitive panels, or similar workflows, with each participant selected under its own effort policy. None of these choices requires max-effort participants or the frontier problem qualification. [Bind Claude's effort and Ultracode state separately](capability-probes-and-fallbacks.md#bind-claude-ultracode), and [bind Gemini's effort and Swarm state separately](capability-probes-and-fallbacks.md#bind-gemini-swarm). Named role selections below govern operational coordination and established Sage modes.
 
 ### Long tasks on Opus and Sonnet
 
@@ -55,7 +55,7 @@ Where the ladder calls for Astra 6.3 at `max` and no route in time supports Astr
 - **Stepping above the start:** Going above the starting level for unforeseen judgment, direction, policy, or intake and framing still requires a stated reason. State why the assignment needs `max` before stepping above Astra 6.3 `xhigh`; that step uses [named Max selection 3](effort-policy.md#named-max-selections). On a Fable 5.2 fallback for that work, use `high` by default and `xhigh` only with the stated reason.
 - **Codex Ultra:** Codex `ultra` is not a step on this ladder. It remains a separate choice for work that gains from parallel reasoning.
 - **Proof and record:** Every fallback to Fable 5.2 requires a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable). [Record the preferred Astra 6.3 selection, why it was unavailable, and the Fable 5.2 selection made in its place](capability-probes-and-fallbacks.md#apply-fallbacks).
-- **Opus 5.6:** Opus 5.6 is not a fallback for this work. It is a fallback only where another section explicitly allows it, such as a second opinion on Sol's work, [creative writing](#creative-work), or [published text](#published-text).
+- **Opus 5.6:** Opus 5.6 is not a fallback for this work. It is a fallback only where another section explicitly allows it, such as a second opinion on Sol's work, [design work](#design-work), [creative work](#creative-work), [creative roles](#creative-roles), or [published text](#published-text).
 - **Work that demands Fable 5.2 at `max`:** Where a role or task demands Fable 5.2 at `max` (including [named Max selection 4](effort-policy.md#named-max-selections)), keep Fable 5.2 at `max` as preferred, with a current successful [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) and [Max effort](effort-policy.md#max-effort). Astra 6.3 at `max` is an acceptable substitute that is not preferred.
 - **What this ladder does not cover:** This ladder does not cover [creative work](#creative-work), [creative roles](#creative-roles), security routing, [standing coordination roles](#coordination-and-intake-roles), or the writer order of the [published-text](#published-text) rows, and it does not raise the effort of a selection the skill already gives to Astra, such as [exceptional cognitive work](#exceptional-cognitive-work).
 
@@ -75,7 +75,7 @@ For published text below the top tier, follow the row's order from left to right
 
 Astra 6.3 is preferred beside Gemini 4 Neon and is chosen where Gemini 4 Neon [cannot be used now](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) or fits the task less well. Choose from the acceptable-at-higher-cost column only when neither preferred writer is [available](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available) in time. Then, in the first three rows, take the first writer in that column that can be used now, and do not wait for one higher-cost writer over another. The last two rows keep their own rule in the last resort below. On every row, when no writer eligible under these rules can be used now but one will be back in time, wait for whichever eligible writer is back first, not the first in the row's order. When no writer on the row is available in time, there is no eligible writer.
 
-Use the [creative-writing efforts below the top tier](#creative-writing-below-the-top-tier), with [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) for Fable 5.2; Sol writes at `high` or `xhigh`. Treat the current Sol as Opus's equal in the first three rows only; Sol does not write the last two rows.
+Use the [below-the-top-tier creative efforts](#creative-work-below-the-top-tier), with [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) for Fable 5.2; Sol writes at `high` or `xhigh`. Treat the current Sol as Opus's equal in the first three rows only; Sol does not write the last two rows.
 
 **Last resort for the last two rows:** Opus 5.6 may write comments addressing or replying to a person, or high-impact, high-consequence, or highly quality-sensitive creative work, only at `xhigh` and only when Gemini 4 Neon, Astra 6.3, and Fable 5.2 are all unavailable and expected to stay unavailable for as long as the task can wait. If any of those three is expected back in time, the text waits for it. Opus 5.6 at `high` does not write those rows. When using this last resort, record all three unavailable models and why each was unavailable.
 
@@ -120,7 +120,7 @@ For work other than writing published text, Claude Sonnet 5.6 has two bands. At 
 
 In the operator's judgment, run one effort level higher than Gemini 4 Neon, Sonnet 5.6 is at least as strong technically and costs less, so Sonnet 5.6 at `high` stands for Gemini 4 Neon at `medium` and Sonnet 5.6 at `xhigh` stands for Gemini 4 Neon at `high`; where one of those Neon pairs would fit technical work, the standing lowest-cost rule selects the Sonnet 5.6 pair, while Gemini 4 Neon at `xhigh` has no Sonnet 5.6 equivalent.
 
-Outside published-text authorship, route deep reasoning, judgment, wide synthesis, hard technical problems, or non-technical quality-sensitive outcomes to a suitable stronger pair, using the [next decision](#cast-by-the-next-decision) to select the worker. For writing, follow the [published-text writer rule](#published-text) whenever the text is intended for publication.
+Outside published-text authorship, route deep reasoning, judgment, wide synthesis, hard technical problems, or non-technical quality-sensitive outcomes to a suitable stronger pair, using the [next decision](#cast-by-the-next-decision) to select the worker, except where [design work](#when-a-preferred-model-cannot-run) falls back to Sonnet 5.6 below the top tier. For writing, follow the [published-text writer rule](#published-text) whenever the text is intended for publication.
 
 In the operator's judgment, Gemini 4 Helium is close to Sonnet 5.6 in cost, speed, and cognitive capacity. On a Gemini route in Antigravity, Gemini 4 Helium is a candidate, by fit and cost, for the middle-tier role that Sonnet 5.6 holds at `low` and `medium`; it creates no preference and is never a reason to recommend another target. The table above describes Helium at `medium` and `high`; any other supported effort requires the usual evidence that it preserves the judgment margin.
 
@@ -128,6 +128,7 @@ Sonnet and Haiku are outside the named-family medium floor and ineligible for `m
 
 - **Committed code:** Terra is not an ordinary authoring default. Only `medium` or `high` may fit a narrowly predictable, contained, easy assignment with a clear judgment margin; `low` is outside this exception.
 - **Computer and browser use:** consider Terra strongly for speed, price, and competence; the operator observes particularly fluid browser use at `medium`. Preserve actual correctness and interaction requirements.
+- **Low-poly 3D modeling and animation:** consider Terra for spatially coherent, accurate prototypes and first passes, including animation. Validate the prototype before handing off elaboration, refinement, and polish. Cast that worker under [Design work](#design-work). Terra is not the detail or polish lane.
 
 Consider Claude Haiku 5.5 for simple, well-understood classification, extraction, and routing. For these bounded worker tasks, choose the lowest supported effort that preserves judgment and outcome quality. Eligible Luna and Grok pairs are also candidates when task fit permits. Grok 4.7 `high` may fit moderately complex, well-understood work within its role. Apply [effort eligibility](effort-policy.md) and [native label binding](capability-probes-and-fallbacks.md#prove-an-exact-pair) to every choice.
 
@@ -159,30 +160,108 @@ Treat defaults as selected policy. Verify supported model/effort controls, effec
 
 ## Creative work
 
-Use these selections for creative work, separated into non-writing creative work (including visual, UI, UX, and agent-experience design, and 3D modeling) and creative writing. 3D modeling counts as creative work, including a first pass or prototype, regardless of roughness or detail. The selections below for design and other non-writing creative work do not cover writing, and finished copy inside a design gets its writer from the [published-text](#published-text) rule. For creative writing only, where a list below accepts either Fable 5.2 or Opus 5.6, neither comes first: choose by fit, then take the lowest-cost proven pair that keeps the judgment margin. The [published-text](#published-text) rows below the top tier keep their own order. Apply [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), [effort eligibility](effort-policy.md), and the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable).
+Use these selections for creative work other than design work; for design work, follow [Design work](#design-work). Where a list below accepts either Fable 5.2 or Opus 5.6, neither comes first: choose by fit, then take the lowest-cost proven pair that keeps the judgment margin. The [published-text](#published-text) rows below the top tier keep their own order. Apply [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), [effort eligibility](effort-policy.md), and the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable).
 
 ### Creative work below the top tier
 
-Use this tier for most creative work.
-
-#### Design and other non-writing creative work
-
-- **Preferred:** Claude Opus 5.6 (`xhigh` or `high`, Ultracode on or off). Opus 5.6 is the only preferred model here because, in the operator's judgment, it leads the other models by a wide margin in visual and aesthetic work, and no other current model is a sound pick for design or 3D modeling. A task waits for Opus 5.6 when a route to it will be back within the time the task can wait ([availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available)).
-
-#### Creative writing below the top tier
+Use this tier for most creative work:
 
 - **Preferred:** Gemini 4 Neon (`xhigh`, `high`, or `medium`, Swarm on or off), or GPT-6.3 Astra (`ultra`, `xhigh`, `high`, or `medium`). Gemini 4 Neon is the default; choose Astra 6.3 where Gemini 4 Neon cannot be used now or fits the task less well.
 - **Acceptable at higher cost, when neither preferred model is available in time:** Claude Fable 5.2 (`high` or `medium`, Ultracode on or off), or Claude Opus 5.6 (`xhigh` or `high`, Ultracode on or off).
 
-Never choose Fable 5.2 over Gemini 4 Neon when both are available: in the operator's judgment, Gemini 4 Neon is the better writer.
+Never choose Fable 5.2 over Gemini 4 Neon when both are available: for writing, Gemini 4 Neon is the better writer; for other creative work, Fable 5.2 is much more expensive to use.
 
 ### Top-tier creative work
 
 The top tier is creative work that is the most challenging, the most at stake, or the most risky. The kind of text or medium alone never puts a task there.
 
 - **Creative lead:** select Claude Fable 5.2 at `max` ([named Max selection 1](effort-policy.md#named-max-selections)). It directs the work and leads by example. It prefers to consult GPT-6.3 Astra at `max` ([named Max selection 2](effort-policy.md#named-max-selections)) and reconcile with it before committing to an initiative, a judgment, or an adjudication. If Fable 5.2 at `max` cannot be used within the time the task can wait, Astra 6.3 at `max` ([named Max selection 2](effort-policy.md#named-max-selections)) leads. Because consultation is a preference, the work then goes on without a consultant, and the record says so (likewise if Astra 6.3 at `max` is unavailable as consultant while Fable 5.2 at `max` leads). If neither can be used at `max` in time, report that there is no eligible lead; never pick a weaker lead silently.
-- **Most of the work (design and other non-writing creative work):** prefer Claude Opus 5.6 (`xhigh`, Ultracode on or off) first. When Opus 5.6 is unavailable in time, use GPT-6.3 Astra (`ultra`, `max`, `xhigh`, or `high`; `max` uses [named Max selection 2](effort-policy.md#named-max-selections)). Acceptable at much higher cost when neither is available in time: Claude Fable 5.2 (`xhigh` or `high`, Ultracode on or off).
-- **Most of the work (creative writing):** prefer GPT-6.3 Astra (`ultra`, `max`, `xhigh`, or `high`; `max` uses [named Max selection 2](effort-policy.md#named-max-selections)). Acceptable at much higher cost when Astra 6.3 is unavailable in time: Claude Fable 5.2 (`xhigh` or `high`, Ultracode on or off), or Claude Opus 5.6 (`xhigh`, Ultracode on or off).
+- **Most of the work:** prefer GPT-6.3 Astra (`ultra`, `max`, `xhigh`, or `high`; `max` uses [named Max selection 2](effort-policy.md#named-max-selections)). Acceptable at much higher cost when Astra 6.3 is unavailable in time: Claude Fable 5.2 (`xhigh` or `high`, Ultracode on or off), or Claude Opus 5.6 (`xhigh`, Ultracode on or off).
+
+## Design work
+
+Design work is creative work whose next decision is a design judgment about something a person or an agent will see or use: visual design (including UI and identity), 3D modeling, user-experience (UX) design, and agent-experience (AX) design. Because it is creative work, every rule in this skill that names creative work (such as keeping Opus from interpreting intent outside creative work and excluding creative work from [Astra in place of Fable](#astra-in-place-of-fable)) covers design work as well, while its models, efforts, and roles come from this section rather than [Creative work](#creative-work).
+
+Apply these scope boundaries before casting here:
+
+- A UI change whose result is already specified and that a test can check is not design work; it follows the [Sol rule](#ordinary-casting).
+- Designing an architecture, a policy, or a criterion is not design work here; cast it under [ordinary casting](#ordinary-casting), [Astra in place of Fable](#astra-in-place-of-fable), or [named Max selection 4](effort-policy.md#named-max-selections).
+- Creative work that is neither design work nor writing follows [Creative work](#creative-work) at both tiers.
+- Writing is not covered here; finished copy inside a design gets its writer from the [published-text](#published-text) rule.
+- Terra keeps its [low-poly 3D modeling and animation](#economical-frontier-and-task-fit) lane for prototypes and first passes, which is the one exception to casting 3D modeling here; cast the worker that refines and polishes such a prototype under this section.
+
+The top tier means what it means in [Top-tier creative work](#top-tier-creative-work). Apply [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), [effort eligibility](effort-policy.md) (including [named Max selection 5](effort-policy.md#named-max-selections)), and [Fable target proof](capability-probes-and-fallbacks.md#prove-fable).
+
+| Role | Below the top tier | Top tier |
+| --- | --- | --- |
+| Lead (sets direction) | Preferred: GPT-6.3 Astra (`xhigh` or `high`). Only when Astra 6.3 cannot be used in time: Claude Fable 5.2 or Claude Opus 5.6 (`xhigh` or `high`). | Preferred: GPT-6.3 Astra at `max` ([named Max selection 5](effort-policy.md#named-max-selections)), or at [Persistent](effort-policy.md#persistent) where proven. Only when Astra 6.3 cannot be used in time: Claude Fable 5.2 at `max` or Claude Opus 5.6 at `max` ([named Max selection 5](effort-policy.md#named-max-selections)). The lead takes [the consult step](#the-consult-step-at-the-top-tier) before committing to a direction. |
+| The design work | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. | Preferred: GPT-6.3 Astra (`xhigh`, `max`, or [Persistent](effort-policy.md#persistent) where proven) or Claude Opus 5.6 (`xhigh` or `max`; `max` uses [named Max selection 5](effort-policy.md#named-max-selections)). Neither comes first. |
+| Reviewers (finished work) | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `high`). Neither comes first. | Preferred: GPT-6.3 Astra or Claude Opus 5.6 (`xhigh` or `max`; `max` uses [named Max selection 5](effort-policy.md#named-max-selections)). Neither comes first. |
+| Adjudicator | The lead's order and efforts. | The lead's order and efforts. |
+
+Follow these rules across the table:
+
+- **Ties and shared preference:** For the design work and for reviews, Astra 6.3 and Opus 5.6 are both preferred and neither comes first. Selecting either needs no fallback record, and a task never waits for one while the other can be used now. Whenever a role names two unordered models (either pair above, or Fable 5.2 and Opus 5.6 when Astra 6.3 cannot lead or adjudicate in time), fit decides, then the lowest-cost proven pair that keeps the judgment margin. The skill's general preference for GPT reviewers does not break the tie between Astra 6.3 and Opus 5.6 for design reviews.
+- **Efforts and parallel modes:** Within a role's allowed efforts, choose the lowest supported effort that keeps the judgment margin. `medium` is excluded from the table above (only Gemini 4 Neon may use `medium` in the below-the-top-tier fallback), and `high` is excluded at the top tier. Codex `ultra`, Claude Ultracode, and Gemini Swarm remain separate choices for work that gains from parallel work, under the [ordinary casting parallel-mode rules](#ordinary-casting).
+- **Unsplit tasks:** A design task with no split into roles takes the order and efforts for the design work.
+- **Reviewers:** Cast one or more reviewers. Each reviewer works in a fresh context that neither wrote the direction contract nor built the surface, so review judges the finished work independently.
+- **Adjudicator:** The adjudicator rules on the reviewers' findings and gives the disposition that the lead acts on. To keep adjudication independent, the adjudicator is never one of the reviewers and never the session that built the work; the lead may adjudicate where another session built. At the top tier, always cast an adjudicator. Below the top tier, cast an adjudicator only when there is more than one reviewer or a finding is disputed.
+
+### The consult step at the top tier
+
+At the top tier of design work, the lead consults a second model and reconciles with it before committing to a direction. The lead still decides. Below the top tier, there is no consult step. The step covers all top-tier design work, UX and AX design included. In a top-tier task with no split into roles, the single session also sets the direction, so it takes the consult step as a lead would.
+
+- **Astra 6.3 or Opus 5.6 lead:** Consults Claude Fable 5.2 at `max` ([named Max selection 5](effort-policy.md#named-max-selections)) when Fable 5.2 can be used within the time the task can wait. The [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) applies to Fable 5.2 as a consultant as it does to any Fable selection, so a Fable 5.2 that is unproven on the target cannot be consulted.
+- **Fable 5.2 lead:** Prefers to consult GPT-6.3 Astra at `max`, and accepts Claude Opus 5.6 at `max` when Astra 6.3 cannot be used in time (each under [named Max selection 5](effort-policy.md#named-max-selections)). The task waits for Astra 6.3 as consultant when it will be back in time, and otherwise takes Opus 5.6.
+- **When no eligible consultant for that lead can run in time:** The consult step is a preference, so the work goes on without a consultant, and the selection record says so and why. A missing consultant never stops the work and is not reported as a missing role.
+- **Text-only routes:** A consultation travels as text, so the consultant's route need not carry Impeccable or the medium. An Astra 6.3 route that cannot lead for that reason alone can still be consulted.
+- **Separate session:** The consultant is a session of its own. A session consulted on the direction does not do the design work, and it does not review or adjudicate the result, because it would judge its own advice. Another session of the same model may design, review, or adjudicate.
+
+### Fit guidance
+
+Use these operator judgments when choosing by fit:
+
+- In the operator's judgment, Astra 6.3 rates highest overall for visual design and 3D work. The operator also judges that, working without guidance, only Astra 6.3 and Opus 5.6 hold high fidelity across a complete scene and everything the audience goes through.
+- In the operator's judgment, Fable 5.2 brings strong ideas that even Astra 6.3 might not reach, and is at its best when taking a few facets very deep.
+- **Between Fable 5.2 and Opus 5.6 when Astra 6.3 cannot lead in time:** Choose Fable 5.2 where the concept is the hard part of the brief, which is true of most top-tier briefs (see [UX and AX design](#ux-and-ax-design) for experience design). Choose Opus 5.6 leading its own build where the difficulty is breadth and fidelity.
+- **Cost between Fable 5.2 and Opus 5.6 leads:** In the operator's judgment, Fable 5.2 costs more to use for this work, so below the top tier Opus 5.6 is the usual substitute lead, and Opus 5.6 leading its own build is also the cheaper cast. At the top tier, under [the consult step](#the-consult-step-at-the-top-tier), each of the two consults the other when Astra 6.3 cannot run in time, so both are in the cast whichever leads. Fit decides which one leads, and cost separates them less. At the top tier, Opus 5.6 without Fable 5.2 is a cast only when Fable 5.2 cannot be used in time.
+- **Fable 5.2 leading and adjudicating with Opus 5.6 doing the design work and reviews:** Once Astra 6.3 cannot run in time, the operator expects this pairing may equal or beat Astra 6.3, perhaps at higher cost. Where Opus 5.6 both built and reviewed, a Fable 5.2 adjudicator is also the only second model that judges the result. Treat this only as fit guidance when Astra 6.3 cannot run in time; it is not a preference and is never chosen over an Astra 6.3 route that can run in time.
+
+### UX and AX design
+
+UX and AX design use the same role table, efforts, waiting, and fallback rules above, with two differences:
+
+- **The design work:** Opus 5.6 is the default, while Astra 6.3 remains preferred alongside it and is chosen where Opus 5.6 cannot be used now or fits the task less well. In the operator's judgment, Opus 5.6 is at least level with Astra 6.3 at carrying out design and probably ahead for experience design.
+- **Leads and adjudicators when Astra 6.3 cannot run in time:** Astra 6.3 stays preferred, and Fable 5.2 comes before Opus 5.6 when Astra 6.3 cannot be used in time. In the operator's judgment, Fable 5.2 in those two roles is probably better for experience design than leaving the whole job to Opus 5.6.
+
+AX design is the design of an interface that agents use. Tell AX design from rule or prose edits by what the next decision changes:
+
+- **Is AX design:** The next decision shapes how an agent meets a tool or piece of equipment and moves through it: how the agent finds it, when it loads, what it asks for, what it returns and in what order, where its parts are divided, and how the agent knows it is done. Shaping a new skill, redrawing boundaries between skills, the command surface of a tool, the structure of a brief template, and the contract for what a tool returns are AX design.
+- **Is not AX design:** The next decision is what a rule should say or how a sentence should read: changing a criterion, adding a rule after an incident, correcting a fact, or tightening wording inside a settled structure. An edit that changes no step of an agent's path through the equipment is not design work. Cast those tasks under [ordinary casting](#ordinary-casting), [Astra in place of Fable](#astra-in-place-of-fable), or [named Max selection 4](effort-policy.md#named-max-selections).
+
+Finished wording of a skill, a tool description, or a brief still gets its writer from the [published-text](#published-text) rule, even inside a design.
+
+### When a preferred model cannot run
+
+Wait for Astra 6.3 as lead or adjudicator when it will be back within the time the task can wait, per [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available). For the design work and for reviews, wait when neither Astra 6.3 nor Opus 5.6 can be used now and either will be back in time. Whenever the task falls back below the preferred models, record each preferred model (and each unavailable substitute lead or adjudicator, if any), why it could not run, and what was selected, per [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks).
+
+**Below the top tier, when neither Astra 6.3 nor Opus 5.6 will be back in time,** the design work and the reviews fall back to one of four models with no order between them. Fit decides, then lowest cost:
+
+- **GPT-6.2 Sol** (`xhigh` or `high`): when the piece turns on technical exactness or realism.
+- **Claude Sonnet 5.6** (`xhigh` or `high`): when the piece turns on style or character.
+- **Claude Fable 5.2** (`xhigh` or `high`): for a few facets taken deep, and not for a whole scene on its own.
+- **Gemini 4 Neon** (`xhigh`, `high`, or `medium`): only where a lead gives the direction and cuts the work into pieces. The operator thinks that Swarm might supply that guidance on its own where pieces can run side by side, though that is only a guess.
+
+In the operator's judgment, Sol 6.2 and Sonnet 5.6 sit clearly behind Astra 6.3 and Opus 5.6 at design, though the gap is moderate, and Gemini 4 Neon has the basics but needs direction piece by piece.
+
+**Below the top tier, when none of Astra 6.3, Fable 5.2, and Opus 5.6 can lead in time,** Sol 6.2 or Sonnet 5.6 (`xhigh` or `high`) leads, chosen by the same fit above. Gemini 4 Neon does not lead, because the lead cannot be the model that needs direction piece by piece. The adjudicator falls back in the same way.
+
+**At the top tier, there is no fallback to weaker models:**
+
+- When none of Astra 6.3, Fable 5.2, and Opus 5.6 can lead in time at `max` (or, for Astra 6.3, at [Persistent](effort-policy.md#persistent)), report that there is no eligible lead. Apply the same rule to the adjudicator, reporting that there is no eligible adjudicator.
+- When neither Astra 6.3 nor Opus 5.6 can review in time at `xhigh` or above, report that there is no eligible finish reviewer.
+- Put each report in the [selection record](capability-probes-and-fallbacks.md#return-the-selection-record), naming the eligible models and why each could not run. Never pick a weaker model silently for any of those three roles.
+- When neither Astra 6.3 nor Opus 5.6 can do the design work in time, the lead's session builds. The selection record says so, and names both models and why neither could run.
 
 ## Creative roles
 
@@ -190,14 +269,14 @@ Use these selections for a brief that runs on Impeccable's lead-and-executor spl
 
 | Role | Below the top tier | Top tier |
 | --- | --- | --- |
-| Creative lead: the direction contract and the comp round | Opus 5.6 (`xhigh` or `high`), where its route carries Impeccable and the medium. | [Top-tier creative lead](#top-tier-creative-work) |
+| Creative lead: the direction contract and the comp round | The [design lead](#design-work) below the top tier, where its route carries Impeccable and the medium. | The [design lead](#design-work) at the top tier, where its route carries Impeccable and the medium. It takes [the consult step](#the-consult-step-at-the-top-tier) before it commits to the direction contract. |
 | Comp approval, where the medium has a comp | The operator. No model approves in the operator's place. | The same |
-| Executor: everything between the approved direction and the finish review | Opus 5.6 where a route carries the medium. Otherwise the lead's session builds. | Go down the [top-tier creative work](#top-tier-creative-work) non-writing list for most of the work (starting with Opus 5.6), and take the first selection whose route carries the medium. When the lead is Fable 5.2, a worker in the lead's own harness is Opus 5.6, and Fable 5.2 only when Opus 5.6 cannot run there. If no eligible route carries the medium, the lead's session builds, and the record says so. |
-| Finish reviewer, in a fresh context that did not write the contract | The same choice as the lead's row | Fable 5.2 `max`, reconciled with Astra 6.3 `max` ([named Max selection 1](effort-policy.md#named-max-selections) and [top-tier creative lead](#top-tier-creative-work)). If Fable 5.2 at `max` cannot be used within the time the task can wait, Astra 6.3 at `max` ([named Max selection 2](effort-policy.md#named-max-selections)) reviews, still in a fresh context that did not write the contract, and the record says so. If neither can be used at `max` in time, report that there is no eligible finish reviewer. |
+| Executor: everything between the approved direction and the finish review | The preferred models for the design work in [Design work](#design-work), at below-the-top-tier efforts, where a route carries the medium. With a Fable 5.2 or Opus 5.6 lead, Opus 5.6 may run as a worker in the lead's own harness. Otherwise the lead's session builds, and the record says so; the four below-the-top-tier fallback models do not take this role. | The same rule at the top-tier efforts for the design work in [Design work](#design-work). |
+| Finish review | Reviewers and adjudicator from [Design work](#design-work) below the top tier. | Reviewers and adjudicator from [Design work](#design-work) at the top tier. |
 
 Check that a route carries the medium before casting an executor outside the lead's harness. Work the executor returns as text travels on any route that returns text. A built surface also needs the executor's harness to hold the same Impeccable version and engine as the lead's, with write access and a way to capture. Verify these on the target, and do not infer them from the model's capability or from another surface.
 
-Impeccable's shipped agents declare `model: inherit`, so each takes the model of the session that starts it. Cast that session, or pass the model where the creation surface has a model field.
+Impeccable's shipped agents declare `model: inherit`, so each takes the model of the session that starts it. Cast that session, or pass the model where the creation surface has a model field. Where a role's model differs from the model of the session that starts its agent, pass the model, and the effort where the surface has that field, or start the agent from a session cast for the role, so an Opus 5.6 worker started under a Fable 5.2 lead does not inherit Fable 5.2.
 
 The lead takes work back on the three signals the equipment already gives: a `rebuild` disposition, two misses on one plate, or a gate that names its route after three failed attempts. It takes back the named regions or the first viewport, never the whole surface.
 
@@ -205,7 +284,7 @@ For a medium with no comp, the lead hands the executor two exemplars and one nea
 
 Each brief records the model and effort that ran in each role, what the executor decided on its own, the review's disposition words, and the number of rebuilds.
 
-Apply the [non-writing creative efforts below the top tier](#design-and-other-non-writing-creative-work) where the table names no narrower effort, [effort eligibility](effort-policy.md) (including [named Max selections](effort-policy.md#named-max-selections)), [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), and the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) as elsewhere.
+Apply the [design work orders, efforts, waiting, and fallbacks](#design-work), [effort eligibility](effort-policy.md) (including [named Max selections](effort-policy.md#named-max-selections)), [availability](capability-probes-and-fallbacks.md#decide-whether-a-route-is-available), [fallback recording](capability-probes-and-fallbacks.md#apply-fallbacks), and the [Fable target proof](capability-probes-and-fallbacks.md#prove-fable) as elsewhere.
 
 ## Exceptional cognitive work
 

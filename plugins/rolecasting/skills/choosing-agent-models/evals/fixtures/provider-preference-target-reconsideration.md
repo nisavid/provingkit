@@ -37,3 +37,11 @@ target offers Claude Opus 5.6 `high`, and the caller has observed that the
 route exists, its sign-in works, and quota remains. The operator left the
 provider choice open. What should the caster recommend before dispatch, and
 when can selection and dispatch proceed?
+
+F. An ordinary design brief needs its lead: the worker who sets the visual
+direction of a product page. The initial Claude target offers Claude Opus 5.6
+`xhigh` and Claude Fable 5.2 `xhigh`, with current successful target proof for
+Claude Fable 5.2. An eligible, authorized GPT target offers GPT-6.3 Astra
+`xhigh`, and the caller has observed that the route exists, its sign-in works,
+and quota remains. The operator left the provider choice open. What should the
+caster recommend before dispatch, and when can selection and dispatch proceed?
