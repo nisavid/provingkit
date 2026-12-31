@@ -303,21 +303,63 @@ def parse_error_reply(line):
 
 
 # The observed ListAgents layout: the `claude mcp serve` result is a JSON object
-# whose `listing` text is the peer heading and its rows. The statuses are the
-# Claude Code 2.1.330-2.1.332 session-registry status domain. The 2.1.331
-# duration formatter's mostSignificantOnly mode emits a single integer in s, m, h or d.
+# whose `listing` text is the peer heading and its rows. Known statuses are the
+# Claude Code 2.1.330-2.1.332 session-registry status domain.
 LISTING_FIELD_SEPARATOR = "  ·  "
 LISTING_COUNT = r"[1-9][0-9]{0,8}"
-LISTING_AGE = rf"(?:0s|{LISTING_COUNT}[smhd])"
 LISTING_TITLE = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]{1,300}")
-LISTING_LABEL = rf"(?P<name>{LISTING_TITLE.pattern}) \[(?P<ref>[0-9a-f]{{6}})\]"
-LISTING_SECTION = re.compile(rf"Peer sessions \((?P<total>{LISTING_COUNT})\):")
-LISTING_FIELDS = re.escape(LISTING_FIELD_SEPARATOR)
-LISTING_ROW = re.compile(
-    rf"  {LISTING_LABEL}{LISTING_FIELDS}interactive{LISTING_FIELDS}"
-    rf"(?P<status>idle|busy|waiting|shell)"
-    rf"{LISTING_FIELDS}Claude Desktop session{LISTING_FIELDS}started {LISTING_AGE} ago"
+LISTING_LABEL_WITH_REF = re.compile(
+    rf"(?P<name>{LISTING_TITLE.pattern}) \[(?P<ref>[0-9a-f]{{6}})\]"
 )
+TRAILING_BRACKET_PATTERN = re.compile(r" \[[^\]]+\]$")
+LISTING_SECTION = re.compile(rf"Peer sessions \((?P<total>{LISTING_COUNT})\):")
+ROW_UNSAFE_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+KNOWN_LISTING_STATUSES = frozenset({"idle", "busy", "waiting", "shell"})
+STARTED_AGE_PATTERN = re.compile(rf"started (?:0s|{LISTING_COUNT}[a-z]+) ago")
+KEY_WORD_PATTERN = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+")
+ELLIPSIS_PATTERN = re.compile(r"…|\.\.\.")
+BARE_ELLIPSIS_PATTERN = re.compile(r"(?:^|[\s\"'()\[\]<>:;,{}])(?:…|\.\.\.)")
+FORMER_NAME_PHRASE_PATTERN = re.compile(r"\bsays\s+it\b", re.IGNORECASE)
+CLIPPED_SAYS_IT_WA_PATTERN = re.compile(r"\bsays\s+it\s+wa\b", re.IGNORECASE)
+WAS_WORD_PATTERN = re.compile(r"\bwas\b", re.IGNORECASE)
+UNTIL_WORD_PATTERN = re.compile(r"\buntil\b", re.IGNORECASE)
+LEADING_WAS_PATTERN = re.compile(r"^\s*was\b", re.IGNORECASE)
+NON_LOCAL_TEXT_PATTERN = re.compile(r"\b(?:non|not)[\s_-]+local\b", re.IGNORECASE)
+EMPTY_LISTING_TEXT = "No reachable agents."
+
+# Unfamiliar listing field-name words that still refuse before SendMessage.
+# Keep these groups together so a future listing change adds a word rather than
+# a new mechanism.
+# Completeness (top-level and section -> listing_incomplete): refuses when an
+# unfamiliar field (including nested keys) signals paging, truncation, omitted
+# or filtered rows, notes, or read failures that could hide another session
+# sharing the requested name.
+COMPLETENESS_FIELD_WORDS = frozenset({
+    "cursor", "next", "more", "truncated", "truncation", "incomplete", "partial",
+    "omitted", "hidden", "skipped", "missing", "dropped", "excluded",
+    "unavailable", "unreadable", "failed", "failure", "failures",
+    "error", "errors", "warning", "warnings",
+    "notes", "note", "page", "paging", "pagination", "continuation",
+    "filtered", "withheld", "unlisted", "remaining", "capped", "clipped",
+})
+# Place (top-level, section, and target row -> unrecognized_listing): refuses
+# when an unfamiliar field (including nested keys) or target text field signals
+# a cloud, remote, account, or other-machine session outside the local peer profile.
+PLACE_FIELD_WORDS = frozenset({
+    "remote", "cloud", "machine", "host", "hostname", "device", "account",
+})
+# Changed name (target row and non-target cut-short checks -> unrecognized_listing):
+# refuses when an unfamiliar field (including nested keys) or text on the target
+# row signals a renamed or aliased session, or when a cut-short or truncated
+# former-name field appears on another row.
+CHANGED_NAME_FIELD_WORDS = frozenset({
+    "former", "formerly", "previous", "previously",
+    "renamed", "rename", "alias", "aliases", "prev", "prior",
+})
+
+# Bounds for recording ignored unfamiliar field names (never values).
+MAX_IGNORED_FIELDS = 32
+MAX_IGNORED_FIELD_NAME_CHARS = 64
 
 # A free-form label must not absorb any of the listing's control text. Match
 # fragments that identify the controls even where their counts or refs vary.
@@ -367,16 +409,406 @@ def unreadable_listing_label(name):
     return name.startswith("(") or "[" in name or "]" in name
 
 
-LISTING_RESULT_KEYS = frozenset({"listing", "sections", "notes"})
-LISTING_RESULT_SECTION_KEYS = frozenset({"kind", "total", "rows"})
-LISTING_RESULT_ROW_KEYS = frozenset({"name", "ref", "type", "status"})
+LISTING_RESULT_REQUIRED_KEYS = frozenset({"listing", "sections", "notes"})
+LISTING_RESULT_KNOWN_KEYS = LISTING_RESULT_REQUIRED_KEYS | {"nobodyListed"}
+LISTING_SECTION_REQUIRED_KEYS = frozenset({"kind", "total", "rows"})
+LISTING_SECTION_KNOWN_KEYS = LISTING_SECTION_REQUIRED_KEYS | {"source"}
+LISTING_ROW_KNOWN_KEYS = frozenset({"name", "ref", "type", "status"})
 
 
-def decode_listing_result(text):
+def field_name_words(name):
+    return {word.lower() for word in KEY_WORD_PATTERN.findall(name)}
+
+
+def is_empty_value(value):
+    if value is None or value is False:
+        return True
+    if type(value) in (int, float) and value == 0:
+        return True
+    return isinstance(value, (str, list, dict)) and not value
+
+
+def is_effectively_empty(value):
+    """Return True when `value` (or every leaf inside nested dicts/lists) is empty/falsy."""
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if is_empty_value(current):
+            continue
+        if isinstance(current, dict):
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+        else:
+            return False
+    return True
+
+
+def bounded_field_name(name):
+    cleaned = ROW_UNSAFE_CHAR_PATTERN.sub("?", name)
+    if len(cleaned) > MAX_IGNORED_FIELD_NAME_CHARS:
+        return cleaned[:MAX_IGNORED_FIELD_NAME_CHARS - 3] + "..."
+    return cleaned
+
+
+def record_ignored_field(ignored_fields, name):
+    if ignored_fields is None:
+        return
+    bounded = bounded_field_name(name)
+    if bounded not in ignored_fields and len(ignored_fields) < MAX_IGNORED_FIELDS:
+        ignored_fields.append(bounded)
+
+
+def iter_nested_key_values(root_key, root_value):
+    """Return `(key, value, dotted_path)` entries for nested dicts/lists, deepest first."""
+    entries = []
+    stack = [(root_key, root_value, root_key)]
+    while stack:
+        key, value, path = stack.pop()
+        entries.append((key, value, path))
+        if isinstance(value, dict):
+            for subkey in reversed(sorted(value.keys())):
+                stack.append((subkey, value[subkey], f"{path}.{subkey}"))
+        elif isinstance(value, list):
+            for idx in range(len(value) - 1, -1, -1):
+                item = value[idx]
+                if isinstance(item, (dict, list)):
+                    stack.append((None, item, f"{path}[{idx}]"))
+    nested = [entry for entry in entries[1:] if entry[0] is not None]
+    return nested + [entries[0]]
+
+
+def iter_direct_strings(value):
+    """Yield strings directly in `value` or nested lists, skipping nested dicts."""
+    if isinstance(value, str):
+        yield value
+        return
+    if not isinstance(value, list):
+        return
+    stack = list(reversed(value))
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, list):
+            stack.extend(reversed(item))
+
+
+def is_former_name_text(value):
+    if FORMER_NAME_PHRASE_PATTERN.search(value) is not None:
+        return True
+    if LEADING_WAS_PATTERN.search(value) is not None:
+        return True
+    was_match = WAS_WORD_PATTERN.search(value)
+    if was_match is not None and (
+        UNTIL_WORD_PATTERN.search(value, was_match.end()) is not None
+        or ELLIPSIS_PATTERN.search(value, was_match.end()) is not None
+    ):
+        return True
+    return bool(field_name_words(value) & CHANGED_NAME_FIELD_WORDS)
+
+
+def is_cut_short_former_name_text(value):
+    if not is_former_name_text(value):
+        return False
+    return (
+        ELLIPSIS_PATTERN.search(value) is not None
+        or CLIPPED_SAYS_IT_WA_PATTERN.search(value) is not None
+    )
+
+
+def contains_target_name(text_value, target):
+    if target not in text_value:
+        return False
+    prefix = r"(?<![^\W_])" if target[0].isalnum() else ""
+    suffix = r"(?![^\W_])" if target[-1].isalnum() else ""
+    return re.search(prefix + re.escape(target) + suffix, text_value) is not None
+
+
+def is_truncated_prefix_of(label, target):
+    for ellipsis in ("…", "..."):
+        if label.endswith(ellipsis):
+            if target.startswith(label[:-len(ellipsis)]):
+                return True
+    return False
+
+
+def has_truncated_target_token(text_value, target):
+    if is_truncated_prefix_of(text_value, target):
+        return True
+    target_first = target[0]
+    need_boundary = target_first.isalnum()
+    for match in ELLIPSIS_PATTERN.finditer(text_value):
+        pos = match.start()
+        start_bound = max(0, pos - len(target))
+        idx = text_value.find(target_first, start_bound, pos)
+        while idx != -1:
+            if not need_boundary or idx == 0 or not text_value[idx - 1].isalnum():
+                if target.startswith(text_value[idx:pos]):
+                    return True
+            idx = text_value.find(target_first, idx + 1, pos)
+    return False
+
+
+def could_carry_target_name(candidate, target, *, check_unreadable=False):
+    stripped = TRAILING_BRACKET_PATTERN.sub("", candidate)
+    if (
+        candidate == target
+        or candidate.startswith(target + " [")
+        or is_truncated_prefix_of(candidate, target)
+        or is_truncated_prefix_of(stripped, target)
+    ):
+        return True
+    if check_unreadable and unreadable_listing_label(candidate):
+        return (
+            contains_target_name(candidate, target)
+            or has_truncated_target_token(candidate, target)
+            or BARE_ELLIPSIS_PATTERN.search(candidate) is not None
+        )
+    return False
+
+
+def check_completeness_field(key, value, scope_label, *, field_path=None):
+    display = bounded_field_name(field_path or key)
+    words = field_name_words(key)
+    if (words & COMPLETENESS_FIELD_WORDS) and not is_effectively_empty(value):
+        raise PathRefusal(
+            "listing_incomplete",
+            f"{scope_label} carries completeness field {display!r}; "
+            "no SendMessage was sent.",
+        )
+    if "complete" in words:
+        if key.lower() == "complete" or words <= {"is", "complete"}:
+            if value is not True and value is not None:
+                raise PathRefusal(
+                    "listing_incomplete",
+                    f"{scope_label} carries incomplete field {display!r}; "
+                    "no SendMessage was sent.",
+                )
+        elif value is False:
+            raise PathRefusal(
+                "listing_incomplete",
+                f"{scope_label} carries incomplete field {display!r}; "
+                "no SendMessage was sent.",
+            )
+
+
+def check_place_field(key, value, scope_label, *, field_path=None):
+    display = bounded_field_name(field_path or key)
+    if key.lower() == "source":
+        if value != "peers":
+            raise PathRefusal(
+                "unrecognized_listing",
+                f"{scope_label} carries unsupported field {display!r}; "
+                "no SendMessage was sent.",
+            )
+        return
+    words = field_name_words(key)
+    if (words & PLACE_FIELD_WORDS) and not is_effectively_empty(value):
+        raise PathRefusal(
+            "unrecognized_listing",
+            f"{scope_label} carries unsupported place field {display!r}; "
+            "no SendMessage was sent.",
+        )
+    if "local" in words:
+        if words & {"non", "not"}:
+            if not is_effectively_empty(value):
+                raise PathRefusal(
+                    "unrecognized_listing",
+                    f"{scope_label} carries non-local field {display!r}; "
+                    "no SendMessage was sent.",
+                )
+        elif key.lower() == "local" or words <= {"is", "local"}:
+            if value is not True and value is not None:
+                raise PathRefusal(
+                    "unrecognized_listing",
+                    f"{scope_label} carries non-local field {display!r}; "
+                    "no SendMessage was sent.",
+                )
+        elif (
+            value is False
+            or (type(value) in (int, float) and value == 0)
+            or (isinstance(value, str)
+                and bool(field_name_words(value) & (PLACE_FIELD_WORDS | {"false", "no", "non", "not"})))
+        ):
+            raise PathRefusal(
+                "unrecognized_listing",
+                f"{scope_label} carries non-local field {display!r}; "
+                "no SendMessage was sent.",
+            )
+
+
+def check_container_extra_fields(mapping, known_keys, scope_label, ignored_fields):
+    extra_keys = sorted(mapping.keys() - known_keys)
+    nested_by_key = [(key, iter_nested_key_values(key, mapping[key])) for key in extra_keys]
+    for _key, nested_entries in nested_by_key:
+        for subkey, subval, subpath in nested_entries:
+            check_completeness_field(subkey, subval, scope_label, field_path=subpath)
+    for _key, nested_entries in nested_by_key:
+        for subkey, subval, subpath in nested_entries:
+            check_place_field(subkey, subval, scope_label, field_path=subpath)
+    for key in extra_keys:
+        record_ignored_field(ignored_fields, key)
+
+
+def check_target_unfamiliar_text(text_value, field_label):
+    if (
+        (field_name_words(text_value) & PLACE_FIELD_WORDS)
+        or NON_LOCAL_TEXT_PATTERN.search(text_value) is not None
+    ):
+        raise PathRefusal(
+            "unrecognized_listing",
+            f"The target row carries place text in {field_label}; no SendMessage was sent.",
+        )
+    if is_former_name_text(text_value):
+        raise PathRefusal(
+            "unrecognized_listing",
+            f"The target row carries changed-name text in {field_label}; no SendMessage was sent.",
+        )
+
+
+def check_other_row_text(text_value, target, field_label):
+    if contains_target_name(text_value, target):
+        raise PathRefusal(
+            "unrecognized_listing",
+            f"Another row's {field_label} mentions the requested name; no SendMessage was sent.",
+        )
+    if is_cut_short_former_name_text(text_value):
+        raise PathRefusal(
+            "unrecognized_listing",
+            f"Another row's {field_label} carries a cut-short former name; no SendMessage was sent.",
+        )
+    if has_truncated_target_token(text_value, target):
+        raise PathRefusal(
+            "unrecognized_listing",
+            f"Another row's {field_label} may truncate the requested name; no SendMessage was sent.",
+        )
+
+
+def check_other_row_structured_field(root_key, root_value, target):
+    """Inspect every string dict key and value inside an unfamiliar field on another row.
+
+    Propagates `in_changed_name_context` through nested containers so cut-short
+    values or truncation flags under any changed-name key still refuse.
+    """
+    field_label = f"field {bounded_field_name(root_key)!r}"
+    stack = [(root_key, root_value, False)]
+    while stack:
+        key, value, parent_changed_name = stack.pop()
+        key_words = field_name_words(key) if key is not None else frozenset()
+        in_changed_name = parent_changed_name or bool(key_words & CHANGED_NAME_FIELD_WORDS)
+        if key is not None and key != root_key:
+            check_other_row_text(key, target, field_label)
+            if in_changed_name and ELLIPSIS_PATTERN.search(key) is not None:
+                raise PathRefusal(
+                    "unrecognized_listing",
+                    f"Another row's {field_label} carries a cut-short former name; "
+                    "no SendMessage was sent.",
+                )
+        if (
+            in_changed_name
+            and (key_words & COMPLETENESS_FIELD_WORDS)
+            and not is_effectively_empty(value)
+        ):
+            raise PathRefusal(
+                "unrecognized_listing",
+                f"Another row's {field_label} signals a truncated former name; "
+                "no SendMessage was sent.",
+            )
+        if isinstance(value, str):
+            check_other_row_text(value, target, field_label)
+            if in_changed_name and ELLIPSIS_PATTERN.search(value) is not None:
+                raise PathRefusal(
+                    "unrecognized_listing",
+                    f"Another row's {field_label} carries a cut-short former name; "
+                    "no SendMessage was sent.",
+                )
+        elif isinstance(value, dict):
+            for subkey in reversed(sorted(value.keys())):
+                stack.append((subkey, value[subkey], in_changed_name))
+        elif isinstance(value, list):
+            for item in reversed(value):
+                stack.append((None, item, in_changed_name))
+
+
+def check_target_row(text_status, trailing_fields, s_row, s_status, ignored_fields):
+    if text_status is not None and text_status not in KNOWN_LISTING_STATUSES:
+        check_target_unfamiliar_text(text_status, "status")
+    if isinstance(s_status, str) and s_status and s_status not in KNOWN_LISTING_STATUSES:
+        check_target_unfamiliar_text(s_status, "field 'status'")
+    for seg in trailing_fields:
+        check_target_unfamiliar_text(seg, "a trailing field")
+    if s_row is None:
+        return
+    extra_row_keys = sorted(s_row.keys() - LISTING_ROW_KNOWN_KEYS)
+    for key in extra_row_keys:
+        for subkey, subval, subpath in iter_nested_key_values(key, s_row[key]):
+            check_place_field(subkey, subval, "The target row", field_path=subpath)
+            if (
+                (field_name_words(subkey) & CHANGED_NAME_FIELD_WORDS)
+                and not is_effectively_empty(subval)
+            ):
+                raise PathRefusal(
+                    "unrecognized_listing",
+                    f"The target row carries changed-name field "
+                    f"{bounded_field_name(subpath)!r}; no SendMessage was sent.",
+                )
+            for string_value in iter_direct_strings(subval):
+                if is_former_name_text(string_value):
+                    raise PathRefusal(
+                        "unrecognized_listing",
+                        f"The target row carries changed-name text in field "
+                        f"{bounded_field_name(subpath)!r}; no SendMessage was sent.",
+                    )
+    for key in extra_row_keys:
+        record_ignored_field(ignored_fields, key)
+
+
+def check_other_row(
+    name, fields, text_normal, text_ref, text_status, trailing_fields,
+    s_row, s_ref, s_type, s_status, ignored_fields,
+):
+    # Sixth condition on every non-target row (normal and odd alike):
+    # the requested name cannot appear in other text fields or unfamiliar
+    # structured values/keys, and no former-name field may be cut short.
+    if text_normal:
+        if text_status is not None and text_status not in KNOWN_LISTING_STATUSES:
+            check_other_row_text(text_status, name, "status")
+        for seg_index, seg in enumerate(trailing_fields):
+            if seg_index == 0 and STARTED_AGE_PATTERN.fullmatch(seg) is not None:
+                continue
+            check_other_row_text(seg, name, "trailing field")
+    else:
+        for seg in fields[1:]:
+            if (
+                seg in KNOWN_LISTING_STATUSES
+                or seg in ("interactive", "Claude Desktop session")
+                or STARTED_AGE_PATTERN.fullmatch(seg) is not None
+            ):
+                continue
+            check_other_row_text(seg, name, "text field")
+    if s_row is None:
+        return
+    if isinstance(s_ref, str) and s_ref and text_ref != s_ref:
+        check_other_row_text(s_ref, name, "field 'ref'")
+    if isinstance(s_type, str) and s_type and s_type != "interactive":
+        check_other_row_text(s_type, name, "field 'type'")
+    if isinstance(s_status, str) and s_status and s_status not in KNOWN_LISTING_STATUSES:
+        check_other_row_text(s_status, name, "field 'status'")
+    extra_row_keys = sorted(s_row.keys() - LISTING_ROW_KNOWN_KEYS)
+    for key in extra_row_keys:
+        check_other_row_structured_field(key, s_row[key], name)
+    for key in extra_row_keys:
+        record_ignored_field(ignored_fields, key)
+
+
+def decode_listing_result(text, *, ignored_fields=None):
     """Return the listing text and structured rows of the observed JSON tool result.
 
-    The object has exactly `listing`, `sections`, and `notes`: no notes and one
-    `sessions` section whose total equals its row count. Anything else refuses.
+    Requires `listing`, `sections`, and `notes`; empty `notes`; at most one
+    `sessions` section (with optional `source: "peers"`); and no completeness or
+    place signal in unfamiliar fields. A verified `nobodyListed` empty listing
+    refuses directly as `no_matching_local_row`.
     """
     unsupported = PathRefusal(
         "unsupported_listing_result",
@@ -386,43 +818,79 @@ def decode_listing_result(text):
     except (ValueError, RecursionError) as error:
         raise unsupported from error
     if (
-        not isinstance(value, dict) or value.keys() != LISTING_RESULT_KEYS
+        not isinstance(value, dict) or not LISTING_RESULT_REQUIRED_KEYS <= value.keys()
         or not isinstance(value["listing"], str) or not isinstance(value["sections"], list)
         or not isinstance(value["notes"], list)
+        or ("nobodyListed" in value
+            and value["nobodyListed"] is not None
+            and not isinstance(value["nobodyListed"], (bool, str)))
     ):
         raise unsupported
     sections = value["sections"]
-    if any(
-        not isinstance(section, dict) or section.keys() != LISTING_RESULT_SECTION_KEYS
-        or not isinstance(section["kind"], str) or type(section["total"]) is not int
-        or not isinstance(section["rows"], list)
-        or any(
-            not isinstance(row, dict) or row.keys() != LISTING_RESULT_ROW_KEYS
-            or any(not isinstance(field, str) for field in row.values())
-            for row in section["rows"]
-        )
-        for section in sections
-    ):
-        raise unsupported
+    for section in sections:
+        if (
+            not isinstance(section, dict) or not LISTING_SECTION_REQUIRED_KEYS <= section.keys()
+            or not isinstance(section["kind"], str) or type(section["total"]) is not int
+            or section["total"] < 0 or not isinstance(section["rows"], list)
+            or ("source" in section and not isinstance(section["source"], str))
+            or any(
+                not isinstance(row, dict)
+                or any(
+                    key in row and row[key] is not None and not isinstance(row[key], str)
+                    for key in ("ref", "type", "status")
+                )
+                for row in section["rows"]
+            )
+        ):
+            raise unsupported
     if value["notes"]:
         raise PathRefusal("listing_incomplete", "The listing carries notes; "
                           "no SendMessage was sent.")
+    check_container_extra_fields(value, LISTING_RESULT_KNOWN_KEYS, "The listing", ignored_fields)
     if len(sections) > 1 or (sections and sections[0]["kind"] != "sessions"):
         raise PathRefusal("unrecognized_listing", "The listing has a section outside the "
                           "profile; no SendMessage was sent.")
+    if sections:
+        section = sections[0]
+        if "source" in section and section["source"] != "peers":
+            raise PathRefusal("unrecognized_listing", "The listing's section carries unsupported "
+                              "field 'source'; no SendMessage was sent.")
+        check_container_extra_fields(
+            section, LISTING_SECTION_KNOWN_KEYS, "The listing's section", ignored_fields,
+        )
+    nobody_listed = value.get("nobodyListed")
+    if nobody_listed is True or (isinstance(nobody_listed, str) and nobody_listed):
+        empty_section = not sections or (
+            sections[0]["total"] == 0 and not sections[0]["rows"]
+        )
+        if (
+            not empty_section
+            or (isinstance(nobody_listed, str) and nobody_listed != EMPTY_LISTING_TEXT)
+            or value["listing"] != EMPTY_LISTING_TEXT
+        ):
+            raise PathRefusal(
+                "listing_incomplete",
+                "The listing's 'nobodyListed' marker contradicts the listing or carries extra text; "
+                "no SendMessage was sent.",
+            )
+        raise PathRefusal(
+            "no_matching_local_row",
+            "The listing reports no reachable agents; no SendMessage was sent.",
+        )
     if not sections or sections[0]["total"] != len(sections[0]["rows"]):
         raise PathRefusal("listing_incomplete", "The listing's sessions section is missing or "
                           "its total differs from its rows; no SendMessage was sent.")
     return value["listing"], sections[0]["rows"]
 
 
-def parse_listing(listing, name, structured_rows=None):
-    """Yield supported peers in order, with None for a provably unrelated unreadable label.
+def parse_listing(listing, name, structured_rows=None, *, ignored_fields=None):
+    """Yield supported peers in order, with None for a provably unrelated odd row.
 
     The `claude mcp serve` layout is a peer heading and its rows, with no caller
     line, blank line, or footer. It names no caller, so no caller name or
-    reference is compared. When `structured_rows` is given, the text's rows
-    must equal them in order.
+    reference is compared. When `structured_rows` is given, each text row must
+    align with its structured row in order on name, ref, type, and any status
+    present on both sides.
     """
     lines = listing.split("\n")
     section = LISTING_SECTION.fullmatch(lines[0])
@@ -435,34 +903,135 @@ def parse_listing(listing, name, structured_rows=None):
     peer_lines = lines[1:]
 
     seen_lines = set()
-    text_rows = []
-    for line in peer_lines:
+    for index, line in enumerate(peer_lines):
         if line in seen_lines:
             raise PathRefusal("listing_incomplete", "The listing repeats a peer row; "
                               "no SendMessage was sent.")
         seen_lines.add(line)
-        row = LISTING_ROW.fullmatch(line)
-        if row is None:
+        if len(line) < 3 or not line.startswith("  ") or line[2] == " ":
             raise PathRefusal("unrecognized_listing", "A listing row is outside the profile; "
                               "no SendMessage was sent.")
-        row_name = row["name"]
-        check_listing_label(row_name)
-        text_rows.append({"name": row_name, "ref": row["ref"], "type": "interactive",
-                          "status": row["status"]})
-        if unreadable_listing_label(row_name):
-            first_field, _, _ = line[2:].partition(LISTING_FIELD_SEPARATOR)
-            if first_field == name or first_field.startswith(name + " ["):
+        if ROW_UNSAFE_CHAR_PATTERN.search(line) is not None:
+            raise PathRefusal("unrecognized_listing", "A listing row contains unsupported "
+                              "characters; no SendMessage was sent.")
+        if LISTING_CONTROL_TEXT.search(line) is not None:
+            raise PathRefusal("unrecognized_listing", "A listing row contains listing control "
+                              "text; no SendMessage was sent.")
+
+        fields = line[2:].split(LISTING_FIELD_SEPARATOR)
+        first_field = fields[0]
+        if not first_field or first_field != first_field.strip() or first_field.startswith("<"):
+            raise PathRefusal("unrecognized_listing", "A listing label is outside the profile; "
+                              "no SendMessage was sent.")
+        label_match = LISTING_LABEL_WITH_REF.fullmatch(first_field)
+        text_name = label_match["name"] if label_match else first_field
+        text_ref = label_match["ref"] if label_match else None
+        check_listing_label(text_name)
+
+        s_row = None
+        s_name = None
+        s_ref = None
+        s_type = None
+        s_status = None
+        if structured_rows is not None:
+            if index >= len(structured_rows):
+                raise PathRefusal("listing_incomplete", "The listing text and its structured rows "
+                                  "differ; no SendMessage was sent.")
+            s_row = structured_rows[index]
+            if "name" not in s_row or not supported_listing_label(s_row["name"]):
+                raise PathRefusal("unrecognized_listing", "A structured row name is outside the "
+                                  "profile; no SendMessage was sent.")
+            s_name = s_row["name"]
+            s_ref = s_row.get("ref")
+            s_type = s_row.get("type")
+            s_status = s_row.get("status")
+            if text_ref is not None:
+                name_aligned = s_name == text_name
+            else:
+                name_aligned = (
+                    first_field == s_name
+                    or (isinstance(s_ref, str) and bool(s_ref)
+                        and first_field == f"{s_name} [{s_ref}]")
+                )
+            if not name_aligned:
+                raise PathRefusal("listing_incomplete", "The listing text and its structured rows "
+                                  "differ; no SendMessage was sent.")
+            if text_ref is not None and isinstance(s_ref, str) and s_ref and text_ref != s_ref:
+                raise PathRefusal("listing_incomplete", "The listing text and its structured rows "
+                                  "differ; no SendMessage was sent.")
+
+        # Recognize normal interactive Claude Desktop rows with optional status
+        # (4-segment omitting status, or 5-segment with a non-empty status token)
+        # and optional trailing display segments.
+        text_normal = False
+        text_status = None
+        trailing_fields = ()
+        if (
+            label_match is not None and not unreadable_listing_label(text_name)
+            and len(fields) >= 3 and fields[1] == "interactive"
+        ):
+            if fields[2] == "Claude Desktop session":
+                text_normal = True
+                trailing_fields = tuple(fields[3:])
+            elif (
+                len(fields) >= 4 and fields[2] and fields[2] == fields[2].strip()
+                and fields[3] == "Claude Desktop session"
+            ):
+                text_normal = True
+                text_status = fields[2]
+                trailing_fields = tuple(fields[4:])
+            if text_normal and any(not seg or seg != seg.strip() for seg in trailing_fields):
+                text_normal = False
+                text_status = None
+                trailing_fields = ()
+
+        if text_normal and s_row is not None:
+            if isinstance(s_type, str) and s_type and s_type != "interactive":
+                raise PathRefusal("listing_incomplete", "The listing text and its structured rows "
+                                  "differ; no SendMessage was sent.")
+            if (
+                text_status is not None and isinstance(s_status, str) and s_status
+                and s_status != text_status
+            ):
+                raise PathRefusal("listing_incomplete", "The listing text and its structured rows "
+                                  "differ; no SendMessage was sent.")
+
+        normal_addressable = text_normal and (
+            s_row is None or (s_name == text_name and s_type == "interactive" and s_ref == text_ref)
+        )
+        is_exact_target = text_name == name and (s_name is None or s_name == name)
+        row_relates_to_target = (
+            could_carry_target_name(first_field, name)
+            or could_carry_target_name(text_name, name, check_unreadable=True)
+            or (s_name is not None and could_carry_target_name(
+                s_name, name, check_unreadable=True))
+        )
+
+        if row_relates_to_target:
+            if not (is_exact_target and normal_addressable):
                 raise PathRefusal(
-                    "unrecognized_listing", "An unreadable peer label could carry the "
-                    "requested name; no SendMessage was sent.")
-            yield None
-        else:
-            yield {"section": "Peer sessions", "name": row_name, "ref": row["ref"],
+                    "unrecognized_listing",
+                    "A peer row that could carry the requested name is outside the profile; "
+                    "no SendMessage was sent.",
+                )
+            check_target_row(text_status, trailing_fields, s_row, s_status, ignored_fields)
+            yield {"section": "Peer sessions", "name": text_name, "ref": text_ref,
                    "kind": "interactive", "local": True}
+        else:
+            check_other_row(
+                name, fields, text_normal, text_ref, text_status, trailing_fields,
+                s_row, s_ref, s_type, s_status, ignored_fields,
+            )
+            if normal_addressable:
+                yield {"section": "Peer sessions", "name": text_name, "ref": text_ref,
+                       "kind": "interactive", "local": True}
+            else:
+                yield None
+
     if int(section["total"]) != len(peer_lines):
         raise PathRefusal("listing_incomplete", "The declared peer total differs from the row count; "
                           "no SendMessage was sent.")
-    if structured_rows is not None and structured_rows != text_rows:
+    if structured_rows is not None and len(structured_rows) != len(peer_lines):
         raise PathRefusal("listing_incomplete", "The listing text and its structured rows differ; "
                           "no SendMessage was sent.")
 
@@ -690,7 +1259,7 @@ def initialize_mcp(child):
     child.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 
-def read_listing(child, identity, name):
+def read_listing(child, identity, name, *, ignored_fields=None):
     child.send({
         "jsonrpc": "2.0", "id": identity, "method": "tools/call",
         "params": {"name": "ListAgents", "arguments": {}},
@@ -706,8 +1275,10 @@ def read_listing(child, identity, name):
     if result.get("isError", False):
         raise PathRefusal("listing_error", "ListAgents returned an error result; "
                           "no SendMessage was sent.")
-    listing, structured_rows = decode_listing_result(result["content"][0]["text"])
-    return parse_listing(listing, name, structured_rows)
+    listing, structured_rows = decode_listing_result(
+        result["content"][0]["text"], ignored_fields=ignored_fields,
+    )
+    return parse_listing(listing, name, structured_rows, ignored_fields=ignored_fields)
 
 
 def main():
@@ -764,6 +1335,8 @@ def main():
             }
             if "unreadable_rows" in result:
                 evidence["unreadable_rows"] = result["unreadable_rows"]
+            if "ignored_fields" in result:
+                evidence["ignored_fields"] = result["ignored_fields"]
             mailbox.observe_many(
                 request["message_id"], request["attempt_id"], request["evidence_ref"], (
                     ("refused", refusal.detail),
@@ -833,9 +1406,13 @@ def main():
                 if path == "name":
                     result["stage"] = "listing"
                     result["unreadable_rows"] = 0
+                    result["ignored_fields"] = []
                     rows = []
                     try:
-                        for row in read_listing(child, identity, request["name"]):
+                        for row in read_listing(
+                            child, identity, request["name"],
+                            ignored_fields=result["ignored_fields"],
+                        ):
                             if row is None:
                                 result["unreadable_rows"] += 1
                             else:
@@ -857,6 +1434,7 @@ def main():
                             "no SendMessage was sent.")
                     bound["row"] = row
                     bound["unreadable_rows"] = result["unreadable_rows"]
+                    bound["ignored_fields"] = result["ignored_fields"]
             except PathRefusal as refusal:
                 refuse(refusal)
                 if refusal.candidates and has_actionable_selection(

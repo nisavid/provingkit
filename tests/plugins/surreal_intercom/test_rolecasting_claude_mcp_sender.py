@@ -1258,7 +1258,8 @@ class ClaudeNameSendTests(unittest.TestCase):
                             # The fixture's pipe holder already exited.
                             pass
 
-    def assert_refused_without_send(self, result, reason, calls, bookkeeping, unreadable_rows=0):
+    def assert_refused_without_send(self, result, reason, calls, bookkeeping, unreadable_rows=0,
+                                    ignored_fields=()):
         self.assertEqual(result["path"], "name")
         self.assertEqual(result["reason"], reason)
         self.assertEqual(result["peer_input"], "not_attempted")
@@ -1271,10 +1272,12 @@ class ClaudeNameSendTests(unittest.TestCase):
         # The sender's own phase record is the evidence that the attempt did not deliver.
         evidence = json.loads(observations[2]["detail"])
         self.assertEqual(result["unreadable_rows"], unreadable_rows)
+        self.assertEqual(result["ignored_fields"], list(ignored_fields))
         self.assertEqual(evidence, {
             "evidence": "sender_phase_record", "path": "name",
             "phase": "refused_before_possible_submission", "reason": reason,
-            "unreadable_rows": unreadable_rows})
+            "unreadable_rows": unreadable_rows,
+            "ignored_fields": list(ignored_fields)})
         return observations[1]["detail"]
 
     def test_name_writes_one_send_call_and_closes_without_a_signal(self):
@@ -1296,9 +1299,13 @@ class ClaudeNameSendTests(unittest.TestCase):
             self.assertEqual(retained["state"], "unknown")
             bound = json.loads(retained["attempts"][0]["observations"][1]["detail"])
             # The route path records the same shape without the row.
-            self.assertEqual(set(bound), {"phase", "path", "to", "row", "unreadable_rows"})
+            self.assertEqual(set(bound), {
+                "phase", "path", "to", "row", "unreadable_rows", "ignored_fields",
+            })
             self.assertEqual(result["unreadable_rows"], 0)
             self.assertEqual(bound["unreadable_rows"], 0)
+            self.assertEqual(result["ignored_fields"], [])
+            self.assertEqual(bound["ignored_fields"], [])
             self.assertEqual(bound["phase"], "possible_submission")
             self.assertEqual(bound["path"], "name")
             self.assertEqual(bound["to"], "claude-receiver")
@@ -1561,10 +1568,12 @@ class ClaudeNameSendTests(unittest.TestCase):
             self.assertEqual(result["peer_input"], "not_attempted")
             self.assertEqual(calls(), [])
             self.assertNotIn("unreadable_rows", result)
+            self.assertNotIn("ignored_fields", result)
             observations = bookkeeping("show", "send-1")["attempts"][0]["observations"]
             self.assertEqual([item["kind"] for item in observations],
                              ["unknown", "refused", "not_delivered"])
             self.assertNotIn("unreadable_rows", json.loads(observations[-1]["detail"]))
+            self.assertNotIn("ignored_fields", json.loads(observations[-1]["detail"]))
 
     def test_selected_300_unit_name_refuses_before_listing_in_both_catalog_profiles(self):
         name = "x" * 300
@@ -1697,14 +1706,16 @@ class ClaudeNameSendTests(unittest.TestCase):
                 self.assert_listing_refuses(serve_listing(row), reason="unrecognized_listing")
 
     def assert_listing_refuses(self, *pages, name="alpha", selection=None, reason,
-                               unreadable_rows=0, stdout_bytes=65536):
+                               unreadable_rows=0, ignored_fields=(), stdout_bytes=65536):
         with self.name_consumer(name=name, selection=selection, pages=pages,
                                 stdout_bytes=stdout_bytes) as (
                 _, _, send, bookkeeping, calls, _):
             result = send()
-            self.assert_refused_without_send(result, reason, calls, bookkeeping, unreadable_rows)
+            detail = self.assert_refused_without_send(
+                result, reason, calls, bookkeeping, unreadable_rows, ignored_fields)
             self.assertNotIn("candidates", result)
             self.assertEqual(calls(), [{"name": "ListAgents", "arguments": {}}])
+            return detail
 
     def test_a_clipped_former_name_cannot_hide_a_second_matching_peer(self):
         clipped = "  " + DOT.join(("alpha", "says it wa other until 1m ago", "bg", "idle"))
@@ -1800,30 +1811,43 @@ class ClaudeNameSendTests(unittest.TestCase):
             with self.subTest(page=page):
                 self.assert_listing_refuses(page, reason="unrecognized_listing")
 
-    def test_a_zero_padded_start_age_refuses_the_listing(self):
-        self.assert_listing_refuses(serve_listing(desktop_row("alpha", "aa12bc", age="000000008h")),
-                                    reason="unrecognized_listing")
+    def test_trailing_display_metadata_variations_send_while_hazards_refuse(self):
+        # Trailing display metadata after `Claude Desktop session` (such as a new
+        # duration unit, omitted age, or an extra harmless display segment) is not
+        # used for addressing.
+        alpha = desktop_row("alpha", "aa12bc")
+        for row in (
+            desktop_row("alpha", "aa12bc", age="2w"),
+            "  " + DOT.join(("alpha [aa12bc]", "interactive", "idle", "Claude Desktop session")),
+            alpha + DOT + 'titled "draft" in Claude Desktop',
+        ):
+            with self.subTest(row=row), self.name_consumer(
+                    name="alpha", pages=(serve_listing(row),)) as (_, _, send, _, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["unreadable_rows"], 0)
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+        # Trailing display segments on the target row still refuse control text,
+        # place words, and changed-name/former-name fields.
+        for bad_trailing in (
+            "one session hidden",
+            "remote host",
+            "cloud session",
+            "says it was beta until 1m ago",
+            "formerly beta",
+            "renamed from beta",
+            "previous beta",
+            "alias beta",
+        ):
+            with self.subTest(bad_trailing=bad_trailing):
+                self.assert_listing_refuses(
+                    serve_listing(alpha + DOT + bad_trailing), reason="unrecognized_listing")
 
-    def test_an_unobserved_start_age_spelling_refuses_the_listing(self):
-        for age in ("0h", "1.5s", "1h 2m", "-1h", "+1h", "1w", "١h"):
-            with self.subTest(age=age):
-                self.assert_listing_refuses(serve_listing(desktop_row("alpha", "aa12bc", age=age)),
-                                            reason="unrecognized_listing")
-
-    def test_a_listing_with_any_unsupported_row_is_refused(self):
-        for other in (
-            "  " + DOT.join(("other [bb34cd]", "interactive", "idle")),
-            "  " + DOT.join(("other [bb34cd]", "bg", "idle", "started 8h ago")),
-            "  " + DOT.join(("other [bb34cd]", "Remote Control", "idle")),
-            "  " + DOT.join(("other [bb34cd]", "cloud", "idle")),
-            "  " + DOT.join(("other [bb34cd]", "chat")),
-            desktop_row("other", "bb34cd", status="idle (waiting)"),
-            desktop_row("other", "bb34cd", status="sleeping"),
-            desktop_row("other", "bb34cd") + DOT + 'titled "draft" in Claude Desktop',
-            desktop_row("other", "BB34CD"),
-            desktop_row("other", "b2"),
-            desktop_row("other", "bb34cd").replace(" [bb34cd]", ""),
-            desktop_row("other" + DOT + "draft", "bb34cd"),
+    def test_unsafe_rows_refuse_while_provably_unrelated_odd_rows_skip(self):
+        # Embedded control text, unsafe characters, bad indentation, and structured
+        # names carrying the field separator refuse on any row.
+        alpha = desktop_row("alpha", "aa12bc")
+        for bad in (
             desktop_row("other Peer sessions (9): draft", "bb34cd"),
             desktop_row("other Cloud sessions and other computers are not listed", "bb34cd"),
             desktop_row("other No reachable agents", "bb34cd"),
@@ -1832,9 +1856,57 @@ class ClaudeNameSendTests(unittest.TestCase):
             desktop_row("other\u2028foreign line", "bb34cd"),
             desktop_row("other", "bb34cd").replace("  other", "   other"),
         ):
-            with self.subTest(row=other):
-                self.assert_listing_refuses(serve_listing(desktop_row("alpha", "aa12bc"), other),
+            with self.subTest(bad=bad):
+                self.assert_listing_refuses(serve_listing(alpha, bad),
                                             reason="unrecognized_listing")
+        bad_sep_listing = serve_listing(alpha, desktop_row("other" + DOT + "draft", "bb34cd"))
+        bad_sep_rows = [
+            {"name": "alpha", "ref": "aa12bc", "type": "interactive", "status": "idle"},
+            {"name": "other" + DOT + "draft", "ref": "bb34cd", "type": "interactive",
+             "status": "idle"},
+        ]
+        self.assert_listing_refuses(
+            listing_object(bad_sep_listing, rows=bad_sep_rows), reason="unrecognized_listing")
+
+        # Non-conforming rows on a provably unrelated session skip cleanly and
+        # increment unreadable_rows; the exact same shape on the target refuses.
+        odd_templates = (
+            "  " + DOT.join(("{name} [bb34cd]", "interactive", "idle")),
+            "  " + DOT.join(("{name} [bb34cd]", "bg", "idle", "started 8h ago")),
+            "  " + DOT.join(("{name} [bb34cd]", "Remote Control", "idle")),
+            "  " + DOT.join(("{name} [bb34cd]", "cloud", "idle")),
+            "  " + DOT.join(("{name} [bb34cd]", "chat")),
+            desktop_row("{name}", "BB34CD"),
+            desktop_row("{name}", "b2"),
+            desktop_row("{name}", "bb34cd").replace(" [bb34cd]", ""),
+        )
+        for template in odd_templates:
+            unrelated = template.format(name="other")
+            with self.subTest(unrelated=unrelated), self.name_consumer(
+                    name="alpha", pages=(serve_listing(alpha, unrelated),)) as (
+                    _, _, send, bookkeeping, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["unreadable_rows"], 1)
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+                bound = json.loads(
+                    bookkeeping("show", "send-1")["attempts"][0]["observations"][1]["detail"])
+                self.assertEqual(bound["unreadable_rows"], 1)
+            target_odd = template.format(name="alpha")
+            with self.subTest(target_odd=target_odd):
+                self.assert_listing_refuses(
+                    serve_listing(alpha, target_odd), reason="unrecognized_listing")
+
+        # New non-empty status tokens on a normal row send (unreadable_rows == 0).
+        for status in ("idle (waiting)", "sleeping", "starting", "Busy"):
+            row = desktop_row("other", "bb34cd", status=status)
+            with self.subTest(status=status), self.name_consumer(
+                    name="alpha", pages=(serve_listing(alpha, row),)) as (
+                    _, _, send, _, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["unreadable_rows"], 0)
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
 
     def test_unrelated_bracketed_and_parenthesized_titles_are_skipped_and_counted(self):
         for title in ("other [draft]", "(draft) other", "[draft] other"):
@@ -1854,13 +1926,26 @@ class ClaudeNameSendTests(unittest.TestCase):
 
     def test_an_unreadable_title_that_could_carry_the_requested_name_refuses(self):
         for title, selection in (("alpha [draft]", None),
-                                 ("alpha [aa12bc]", {"ref": "aa12bc"})):
+                                 ("alpha [aa12bc]", {"ref": "aa12bc"}),
+                                 ("(alpha)", None),
+                                 ("[draft] alpha", None)):
             with self.subTest(title=title, selection=selection):
                 self.assert_listing_refuses(serve_listing(
                     desktop_row("other [draft]", "cc56de"),
                     desktop_row("alpha", "aa12bc"),
                     desktop_row(title, "bb34cd"),
                 ), selection=selection, reason="unrecognized_listing", unreadable_rows=1)
+        # A normal readable sibling whose name merely starts with the target
+        # (such as `alpha-2`) does not collide with `alpha`.
+        with self.name_consumer(
+                name="alpha",
+                pages=(serve_listing(desktop_row("alpha", "aa12bc"),
+                                     desktop_row("alpha-2", "bb34cd")),)) as (
+                _, _, send, _, calls, _):
+            result = send()
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual(result["unreadable_rows"], 0)
+            self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
 
     def test_running_subagent_compaction_and_shadowed_teammate_are_refused(self):
         for section, fields in (
@@ -2014,7 +2099,10 @@ class ClaudeNameSendTests(unittest.TestCase):
                 return {"started": True, "reaped": True, "exit_code": 0}
 
         # One target and a second peer exercise both row statuses. Independently
-        # mutate the literal fixture, including its heading and other controls.
+        # mutate safety-invariant parts of the literal fixture (heading, framing,
+        # blank/foreign lines, duplicates, target identity and locality, and
+        # unrelated row indentation/framing), while keeping cosmetic/unused-field
+        # variations in explicit positive resilience checks below.
         lines = serve_listing(desktop_row("alpha", "aa12bc"), desktop_row(
             "other", "bb34cd", status="busy", age="3h")).split("\n")
         mutations = {}
@@ -2031,46 +2119,71 @@ class ClaudeNameSendTests(unittest.TestCase):
                 reordered.insert(destination, reordered.pop(index))
                 if reordered != lines:
                     mutations.setdefault("\n".join(reordered), (index, "move line", destination))
-            for digits in re.finditer(r"[0-9]+", line):
-                changed = line[:digits.start()] + "9" * 4400 + line[digits.end():]
-                replace_line(index, (changed,), ("oversize digits", digits.start()))
-                if not line.startswith("  ") or digits.start() > line.index(DOT):
+            if index == 0:
+                for digits in re.finditer(r"[0-9]+", line):
+                    changed = line[:digits.start()] + "9" * 4400 + line[digits.end():]
+                    replace_line(index, (changed,), ("oversize digits", digits.start()))
                     changed = line[:digits.start()] + line[digits.end():]
                     replace_line(index, (changed,), ("delete digits", digits.start()))
-            for mark in re.finditer(r"[\[\]():;.—]|  ·  ", line):
-                changed = line[:mark.start()] + line[mark.end():]
-                replace_line(index, (changed,), ("delete punctuation", mark.start()))
-            # Names are free text, and ref hex letters and age digits are not
-            # keywords. Word positions are derived from the fixture's fields.
-            if line.startswith("  "):
-                start, end = 0, line.index(DOT)
+                for mark in re.finditer(r"[\[\]():;.—]", line):
+                    changed = line[:mark.start()] + line[mark.end():]
+                    replace_line(index, (changed,), ("delete punctuation", mark.start()))
+                for word in re.finditer(r"[A-Za-z]+", line):
+                    for length in range(len(word[0])):
+                        changed = line[:word.start() + length] + line[word.end():]
+                        replace_line(index, (changed,), ("keyword prefix", word[0], length))
             else:
-                start, end = 0, 0
-            for word in re.finditer(r"[A-Za-z]+", line):
-                if word.start() >= start and word.end() <= end:
-                    continue
-                for length in range(len(word[0])):
-                    changed = line[:word.start() + length] + line[word.end():]
-                    replace_line(index, (changed,), ("keyword prefix", word[0], length))
-            if line.startswith("  "):
-                fields = line.split(DOT)
-                for field in range(len(fields)):
-                    changed = DOT.join(fields[:field] + fields[field + 1:])
-                    replace_line(index, (changed,), ("delete row field", field))
-                for prefix in (line[1:], line[2:], line.replace("  ", "   ", 1),
-                               re.sub(r" \[.+?\]", "", line, count=1),
-                               re.sub(r"^  [^[]+", "  ", line)):
-                    replace_line(index, (prefix,), "delete or alter row framing")
+                # Row framing/indentation mutations refuse on every row.
+                for prefix in (line[1:], line[2:], line.replace("  ", "   ", 1)):
+                    replace_line(index, (prefix,), "alter row indentation")
+                if index == 1:
+                    # Target row identity & local-peer markers (`[ref]`,
+                    # `interactive`, `Claude Desktop session`) must refuse.
+                    for mark in re.finditer(r"[\[\]]|  ·  ", line):
+                        changed = line[:mark.start()] + line[mark.end():]
+                        replace_line(index, (changed,), ("target punctuation", mark.start()))
+                    fields = line.split(DOT)
+                    for field in (0, 1, 3):
+                        changed = DOT.join(fields[:field] + fields[field + 1:])
+                        replace_line(index, (changed,), ("delete target field", field))
+                    for keyword in ("interactive", "Claude", "Desktop", "session"):
+                        match = re.search(rf"\b{keyword}\b", line)
+                        for length in range(len(keyword)):
+                            changed = line[:match.start() + length] + line[match.end():]
+                            replace_line(index, (changed,), ("target keyword", keyword, length))
+                    replace_line(index, (re.sub(r" \[.+?\]", "", line, count=1),),
+                                 "delete target ref")
+                    replace_line(index, (re.sub(r"^  [^[]+", "  ", line),),
+                                 "delete target name")
         for index in range(len(lines) + 1):
             mutations["\n".join((*lines[:index], "Foreign line.", *lines[index:]))] = (
                 index, "add foreign line")
             mutations["\n".join((*lines[:index], "", *lines[index:]))] = (index, "add blank line")
         # Peer row order carries no meaning.
         del mutations["\n".join((lines[0], lines[2], lines[1]))]
-        cases = [(listing, description, 0, False) for listing, description in mutations.items()]
+        cases = [
+            (listing, description, 1 if description == (1, "delete target name") else 0, False)
+            for listing, description in mutations.items()
+        ]
         skipped = desktop_row("other [draft]", "bb34cd")
+        odd_other = "  " + DOT.join(("other [bb34cd]", "bg", "busy", "started 3h ago"))
+        no_status_alpha = "  " + DOT.join((
+            "alpha [aa12bc]", "interactive", "Claude Desktop session", "started 8h ago",
+        ))
         cases.extend((
             (serve_listing(lines[1], skipped), "unrelated unreadable label", 1, True),
+            (serve_listing(lines[1], odd_other), "unrelated odd row", 1, True),
+            (serve_listing(desktop_row("alpha", "aa12bc", age="2w"), lines[2]),
+             "extended trailing age unit", 0, True),
+            (serve_listing(desktop_row("alpha", "aa12bc", status="starting"), lines[2]),
+             "new non-empty status token", 0, True),
+            (listing_object(
+                serve_listing(no_status_alpha, lines[2]),
+                rows=[
+                    {"name": "alpha", "ref": "aa12bc", "type": "interactive"},
+                    {"name": "other", "ref": "bb34cd", "type": "interactive", "status": "busy"},
+                ],
+            ), "missing status 4-segment layout", 0, True),
             (serve_listing(skipped, "Foreign line."), "unknown line after skip", 1, False),
             (serve_listing(skipped).replace("Peer sessions (1):", "Peer sessions (2):"),
              "count mismatch after skip", 1, False),
@@ -2110,8 +2223,10 @@ class ClaudeNameSendTests(unittest.TestCase):
                     else:
                         self.assertEqual(child.calls, ["ListAgents"])
                         self.assertEqual(result["peer_input"], "not_attempted")
-                        self.assertIn(result["reason"], {"unrecognized_listing",
-                                                        "listing_incomplete"})
+                        self.assertIn(result["reason"], {
+                            "unrecognized_listing", "listing_incomplete",
+                            "no_matching_local_row",
+                        })
                         self.assertEqual(record["state"], "refused")
                         self.assertEqual(kinds, ["unknown", "refused", "not_delivered"])
                         evidence = json.loads(observations[-1]["detail"])
@@ -2264,7 +2379,6 @@ class ClaudeNameSendTests(unittest.TestCase):
     def test_an_unrecognized_serve_layout_row_or_heading_refuses(self):
         alpha = desktop_row("alpha", "aa12bc")
         for page in (
-            serve_listing(alpha, desktop_row("other", "bb34cd", status="Busy")),
             serve_listing(alpha) + "\nChats (1):",
             serve_listing(alpha) + "\n" + FOOTER,
             # A first line that is no peer heading is outside the profile.
@@ -2372,8 +2486,6 @@ class ClaudeNameSendTests(unittest.TestCase):
         duplicate = json.dumps(good)[:-1] + ', "notes": []}'
         pair = serve_listing(desktop_row("alpha", "aa12bc"), desktop_row("beta", "bb34cd"))
         for page, reason in (
-            (listing_object(text, rows=[{**structured_rows(text)[0], "id": "x"}]),
-             "unsupported_listing_result"),
             (listing_object(pair, rows=structured_rows(pair)[::-1]), "listing_incomplete"),
             (RawText(text), "unsupported_listing_result"),
             (RawText(in_session_listing(desktop_row("alpha", "aa12bc"))),
@@ -2385,18 +2497,30 @@ class ClaudeNameSendTests(unittest.TestCase):
             (RawText(json.dumps(good).replace('"total": 1', '"total": NaN')),
              "unsupported_listing_result"),
             ({"listing": text}, "unsupported_listing_result"),
-            ({**good, "cursor": "1234abcd"}, "unsupported_listing_result"),
+            ({**good, "cursor": "1234abcd"}, "listing_incomplete"),
             ({**good, "listing": [text]}, "unsupported_listing_result"),
             ({**good, "notes": None}, "unsupported_listing_result"),
+            ({**good, "nobodyListed": 123}, "unsupported_listing_result"),
             (listing_object(text, total="1"), "unsupported_listing_result"),
             (listing_object(text, total=True), "unsupported_listing_result"),
             (listing_object(text, total=1.0), "unsupported_listing_result"),
-            (listing_object(text, rows=[{**structured_rows(text)[0], "local": True}]),
+            (listing_object(text, total=-1), "unsupported_listing_result"),
+            ({**good, "sections": [{**good["sections"][0], "source": 123}]},
+             "unsupported_listing_result"),
+            ({**good, "sections": [{**good["sections"][0], "source": None}]},
+             "unsupported_listing_result"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "ref": 123}]),
+             "unsupported_listing_result"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "type": 123}]),
+             "unsupported_listing_result"),
+            (listing_object(text, rows=[{**structured_rows(text)[0], "status": 123}]),
              "unsupported_listing_result"),
             (listing_object(text, rows=[{**structured_rows(text)[0], "ref": None}]),
-             "unsupported_listing_result"),
+             "unrecognized_listing"),
             ({**good, "sections": [{**good["sections"][0], "cursor": "x"}]},
-             "unsupported_listing_result"),
+             "listing_incomplete"),
+            ({**good, "sections": [{**good["sections"][0], "notes": ["one session hidden"]}]},
+             "listing_incomplete"),
             (listing_object(text, notes=["… and 2 more sessions not shown"]), "listing_incomplete"),
             (listing_object(text, notes=[{}]), "listing_incomplete"),
             (listing_object(text, kind="chats"), "unrecognized_listing"),
@@ -2412,3 +2536,729 @@ class ClaudeNameSendTests(unittest.TestCase):
         ):
             with self.subTest(page=page, reason=reason):
                 self.assert_listing_refuses(page, reason=reason)
+
+    def test_section_source_peers_and_legacy_layout_send_while_non_peers_refuse(self):
+        text = serve_listing(
+            desktop_row("alpha", "aa12bc", status="idle"),
+            desktop_row("other", "bb34cd", status="shell"),
+        )
+        legacy = listing_object(text)
+        with_source = {
+            **legacy,
+            "sections": [{**legacy["sections"][0], "source": "peers"}],
+        }
+        for label, payload in (("legacy_no_source", legacy), ("source_peers", with_source)):
+            with self.subTest(label=label), self.name_consumer(
+                    name="alpha", pages=(payload,)) as (_, _, send, bookkeeping, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["unreadable_rows"], 0)
+                self.assertEqual(result["ignored_fields"], [])
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+                bound = json.loads(
+                    bookkeeping("show", "send-1")["attempts"][0]["observations"][1]["detail"])
+                self.assertEqual(bound["ignored_fields"], [])
+        for bad_source in ("cloud", "remote", "remote-control", "account", ""):
+            payload = {
+                **legacy,
+                "sections": [{**legacy["sections"][0], "source": bad_source}],
+            }
+            with self.subTest(source=bad_source):
+                detail = self.assert_listing_refuses(payload, reason="unrecognized_listing")
+                self.assertIn("source", detail)
+
+    def test_former_name_outside_first_field_refuses_in_all_positions(self):
+        alpha = desktop_row("alpha", "aa12bc")
+        beta = desktop_row("beta", "bb34cd")
+        # Non-target row carrying the requested name in a middle field, trailing
+        # field, structured value, or a cut-short former-name field must refuse.
+        middle_row = "  " + DOT.join((
+            "beta [bb34cd]", "says it was alpha until 1m ago", "interactive", "idle",
+            "Claude Desktop session", "started 5m ago",
+        ))
+        trailing_row = beta + DOT + "says it was alpha until 1m ago"
+        cut_middle_ellipsis = "  " + DOT.join((
+            "beta [bb34cd]", "says it was alp… until 1m ago", "interactive", "idle",
+            "Claude Desktop session", "started 5m ago",
+        ))
+        cut_trailing_dots = beta + DOT + "says it was alp... until 1m ago"
+        cut_empty_prefix = beta + DOT + "says it was … until 1m ago"
+        cut_clipped_wa = "  " + DOT.join((
+            "beta [bb34cd]", "says it wa other until 1m ago", "bg", "idle",
+        ))
+        pair_text = serve_listing(alpha, beta)
+        pair_rows = structured_rows(pair_text)
+        structured_cases = (
+            ("structured_former_name", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "formerName": "alpha"}]),
+             "formerName"),
+            ("structured_nested_value", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "meta": {"old": ["alpha"]}}]),
+             "meta"),
+            ("structured_cut_short_ellipsis", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "formerName": "alp…"}]),
+             "formerName"),
+            ("structured_cut_short_dots", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "formerName": "alp..."}]),
+             "formerName"),
+            ("structured_says_it_was_cut_short", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "note": "says it was alp… until 1m ago"}]),
+             "note"),
+        )
+        for label, listing in (
+            ("middle_field", serve_listing(alpha, middle_row)),
+            ("trailing_field", serve_listing(alpha, trailing_row)),
+            ("cut_middle_ellipsis", serve_listing(alpha, cut_middle_ellipsis)),
+            ("cut_trailing_dots", serve_listing(alpha, cut_trailing_dots)),
+            ("cut_empty_prefix", serve_listing(alpha, cut_empty_prefix)),
+            ("cut_clipped_wa", serve_listing(alpha, cut_clipped_wa)),
+        ):
+            with self.subTest(case=label):
+                self.assert_listing_refuses(listing, reason="unrecognized_listing")
+        for label, payload, field_name in structured_cases:
+            with self.subTest(case=label):
+                detail = self.assert_listing_refuses(payload, reason="unrecognized_listing")
+                self.assertIn(field_name, detail)
+
+    def test_target_row_former_name_field_refuses_in_trailing_and_structured_forms(self):
+        alpha = desktop_row("alpha", "aa12bc")
+        beta = desktop_row("beta", "bb34cd")
+        for trailing in (
+            "says it was beta until 1m ago",
+            "formerly beta",
+            "previous name beta",
+            "renamed from beta",
+            "alias beta",
+        ):
+            with self.subTest(trailing=trailing):
+                self.assert_listing_refuses(
+                    serve_listing(alpha + DOT + trailing, beta), reason="unrecognized_listing")
+        pair_text = serve_listing(alpha, beta)
+        pair_rows = structured_rows(pair_text)
+        for key in ("formerName", "formerlyKnownAs", "previousTitle", "renamedFrom", "alias"):
+            with self.subTest(target_key=key):
+                detail = self.assert_listing_refuses(
+                    listing_object(pair_text, rows=[{**pair_rows[0], key: "beta"}, pair_rows[1]]),
+                    reason="unrecognized_listing",
+                )
+                self.assertIn(key, detail)
+            with self.subTest(target_empty_key=key), self.name_consumer(
+                    name="alpha", pages=(listing_object(
+                        pair_text, rows=[{**pair_rows[0], key: ""}, pair_rows[1]]),)) as (
+                    _, _, send, _, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["ignored_fields"], [key])
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+
+    def test_unfamiliar_completeness_fields_refuse_when_non_empty_and_send_when_empty(self):
+        text = serve_listing(desktop_row("alpha", "aa12bc"))
+        good = listing_object(text)
+        non_empty_cases = (
+            ("omittedCount", 3),
+            ("nextPageToken", "x"),
+            ("hasMoreSessions", True),
+            ("next_cursor", "abc"),
+            ("is-truncated", True),
+            ("warnings", ["partial"]),
+            ("errors", {"read": 1}),
+        )
+        for key, value in non_empty_cases:
+            with self.subTest(scope="top", key=key):
+                detail = self.assert_listing_refuses({**good, key: value},
+                                                     reason="listing_incomplete")
+                self.assertIn(key, detail)
+            with self.subTest(scope="section", key=key):
+                payload = {**good, "sections": [{**good["sections"][0], key: value}]}
+                detail = self.assert_listing_refuses(payload, reason="listing_incomplete")
+                self.assertIn(key, detail)
+        for key in ("omittedCount", "nextPageToken", "hasMoreSessions"):
+            for empty_value in (None, False, 0, "", [], {}):
+                with self.subTest(key=key, empty=repr(empty_value)), self.name_consumer(
+                        name="alpha", pages=({**good, key: empty_value},)) as (
+                        _, _, send, bookkeeping, calls, _):
+                    result = send()
+                    self.assertEqual(result["reason"], "unverified_tool_result")
+                    self.assertEqual(result["ignored_fields"], [key])
+                    self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+                    bound = json.loads(
+                        bookkeeping("show", "send-1")["attempts"][0]["observations"][1]["detail"])
+                    self.assertEqual(bound["ignored_fields"], [key])
+
+    def test_benign_unfamiliar_fields_send_and_record_only_names_bounded(self):
+        text = serve_listing(desktop_row("alpha", "aa12bc"))
+        good = listing_object(text)
+        secret_version = "2.1.358-private-build-tag"
+        secret_generated = "2026-12-31T08:00:00Z-private-stamp"
+        secret_section = "/private/path/Secret Section Heading"
+        secret_cwd = "/private/home/secret-project"
+        payload = {
+            **good,
+            "version": secret_version,
+            "generatedAt": secret_generated,
+            "sections": [{
+                **good["sections"][0],
+                "source": "peers",
+                "sectionLabel": secret_section,
+                "rows": [{
+                    **good["sections"][0]["rows"][0],
+                    "id": "row-id-secret",
+                    "cwd": secret_cwd,
+                    "startedAt": "2026-12-31T07:00:00Z",
+                    "model": "synthetic-model",
+                    "local": True,
+                }],
+            }],
+        }
+        with self.name_consumer(name="alpha", pages=(payload,)) as (
+                _, _, send, bookkeeping, calls, _):
+            result = send()
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+            expected_names = [
+                "generatedAt", "version", "sectionLabel",
+                "cwd", "id", "local", "model", "startedAt",
+            ]
+            self.assertEqual(result["ignored_fields"], expected_names)
+            serialized_result = json.dumps(result)
+            bound_raw = bookkeeping("show", "send-1")["attempts"][0]["observations"][1]["detail"]
+            bound = json.loads(bound_raw)
+            self.assertEqual(bound["ignored_fields"], expected_names)
+            for secret in (secret_version, secret_generated, secret_section,
+                           secret_cwd, "row-id-secret", "synthetic-model"):
+                self.assertNotIn(secret, serialized_result)
+                self.assertNotIn(secret, bound_raw)
+
+        # Count and name length are capped even when many long unfamiliar keys appear.
+        long_key = "customField" + "X" * 80
+        many_keys = {f"extraField{i:02d}": f"secret-{i}" for i in range(40)}
+        capped_payload = {**good, long_key: "secret-long", **many_keys}
+        with self.name_consumer(name="alpha", pages=(capped_payload,)) as (
+                _, _, send, bookkeeping, calls, _):
+            result = send()
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual(len(result["ignored_fields"]), 32)
+            self.assertTrue(all(len(name) <= 64 for name in result["ignored_fields"]))
+            self.assertIn(long_key[:61] + "...", result["ignored_fields"])
+            self.assertNotIn("secret-long", json.dumps(result))
+            bound_raw = bookkeeping("show", "send-1")["attempts"][0]["observations"][1]["detail"]
+            self.assertEqual(json.loads(bound_raw)["ignored_fields"], result["ignored_fields"])
+            self.assertNotIn("secret-long", bound_raw)
+
+    def test_place_and_local_fields_refuse_on_target_scope_but_send_on_unrelated_row(self):
+        pair_text = serve_listing(
+            desktop_row("alpha", "aa12bc"), desktop_row("beta", "bb34cd"),
+        )
+        pair_good = listing_object(pair_text)
+        alpha_row, beta_row = pair_good["sections"][0]["rows"]
+        # Target row with unfamiliar place key (`hostName`, `remote`, etc.) or
+        # non-local `local: False` refuses and names the field.
+        for key, value in (
+            ("hostName", "remote-box-1"),
+            ("remote", True),
+            ("cloudRegion", "us-west"),
+            ("machineId", "machine-2"),
+            ("deviceName", "laptop"),
+            ("accountId", "acct-9"),
+            ("local", False),
+            ("isLocal", False),
+        ):
+            payload = listing_object(pair_text, rows=[{**alpha_row, key: value}, beta_row])
+            with self.subTest(target_key=key):
+                detail = self.assert_listing_refuses(payload, reason="unrecognized_listing")
+                self.assertIn(key, detail)
+                if isinstance(value, str):
+                    self.assertNotIn(value, detail)
+        # Top-level and section place keys also refuse.
+        for key, value in (("hostName", "remote-box-1"), ("cloud", True), ("local", False)):
+            with self.subTest(top_key=key):
+                detail = self.assert_listing_refuses(
+                    {**pair_good, key: value}, reason="unrecognized_listing")
+                self.assertIn(key, detail)
+            with self.subTest(section_key=key):
+                payload = {**pair_good, "sections": [{**pair_good["sections"][0], key: value}]}
+                detail = self.assert_listing_refuses(payload, reason="unrecognized_listing")
+                self.assertIn(key, detail)
+        # Target row unfamiliar text status token carrying a place word refuses.
+        for bad_status in ("remote", "cloud", "host-sync"):
+            with self.subTest(target_status=bad_status):
+                self.assert_listing_refuses(
+                    serve_listing(desktop_row("alpha", "aa12bc", status=bad_status)),
+                    reason="unrecognized_listing",
+                )
+        # Same `hostName` key on an unrelated row sends cleanly and records only its name.
+        unrelated_payload = listing_object(
+            pair_text, rows=[alpha_row, {**beta_row, "hostName": "unrelated-box-9"}],
+        )
+        with self.name_consumer(name="alpha", pages=(unrelated_payload,)) as (
+                _, _, send, bookkeeping, calls, _):
+            result = send()
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual(result["unreadable_rows"], 0)
+            self.assertEqual(result["ignored_fields"], ["hostName"])
+            self.assertNotIn("unrelated-box-9", json.dumps(result))
+            self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+            bound_raw = bookkeeping("show", "send-1")["attempts"][0]["observations"][1]["detail"]
+            self.assertEqual(json.loads(bound_raw)["ignored_fields"], ["hostName"])
+            self.assertNotIn("unrelated-box-9", bound_raw)
+
+    def test_missing_status_and_odd_row_traps(self):
+        alpha_normal = desktop_row("alpha", "aa12bc")
+        alpha_4seg = "  " + DOT.join((
+            "alpha [aa12bc]", "interactive", "Claude Desktop session", "started 5m ago",
+        ))
+        alpha_5seg_unknown = desktop_row("alpha", "aa12bc", status="unknown")
+        other_4seg = "  " + DOT.join((
+            "other [bb34cd]", "interactive", "Claude Desktop session", "started 5m ago",
+        ))
+        other_5seg_unknown = desktop_row("other", "bb34cd", status="unknown")
+        other_unfamiliar = "  " + DOT.join(("other [bb34cd]", "interactive", "started 5m ago"))
+
+        # Unrelated row missing status in 4-seg, 5-seg unknown, and unfamiliar layout.
+        for label, other_line, s_other, expected_skips in (
+            ("unrelated_4seg_absent", other_4seg,
+             {"name": "other", "ref": "bb34cd", "type": "interactive"}, 0),
+            ("unrelated_4seg_null", other_4seg,
+             {"name": "other", "ref": "bb34cd", "type": "interactive", "status": None}, 0),
+            ("unrelated_5seg_unknown", other_5seg_unknown,
+             {"name": "other", "ref": "bb34cd", "type": "interactive"}, 0),
+            ("unrelated_unfamiliar_layout", other_unfamiliar,
+             {"name": "other", "ref": "bb34cd", "type": "interactive"}, 1),
+        ):
+            payload = listing_object(
+                serve_listing(alpha_normal, other_line),
+                rows=[
+                    {"name": "alpha", "ref": "aa12bc", "type": "interactive", "status": "idle"},
+                    s_other,
+                ],
+            )
+            with self.subTest(case=label), self.name_consumer(
+                    name="alpha", pages=(payload,)) as (_, _, send, _, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["unreadable_rows"], expected_skips)
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+
+        # Target row missing status in 4-seg and 5-seg unknown sends cleanly.
+        for label, alpha_line, s_alpha in (
+            ("target_4seg_absent", alpha_4seg,
+             {"name": "alpha", "ref": "aa12bc", "type": "interactive"}),
+            ("target_4seg_null", alpha_4seg,
+             {"name": "alpha", "ref": "aa12bc", "type": "interactive", "status": None}),
+            ("target_5seg_unknown", alpha_5seg_unknown,
+             {"name": "alpha", "ref": "aa12bc", "type": "interactive"}),
+        ):
+            payload = listing_object(serve_listing(alpha_line), rows=[s_alpha])
+            with self.subTest(case=label), self.name_consumer(
+                    name="alpha", pages=(payload,)) as (_, _, send, _, calls, _):
+                result = send()
+                self.assertEqual(result["reason"], "unverified_tool_result")
+                self.assertEqual(result["unreadable_rows"], 0)
+                self.assertEqual(calls()[-1]["arguments"]["to"], "alpha")
+
+        # Target row missing status with unfamiliar text layout refuses.
+        target_unfamiliar = "  " + DOT.join(("alpha [aa12bc]", "interactive", "started 5m ago"))
+        self.assert_listing_refuses(
+            listing_object(
+                serve_listing(target_unfamiliar),
+                rows=[{"name": "alpha", "ref": "aa12bc", "type": "interactive"}],
+            ),
+            reason="unrecognized_listing",
+        )
+
+        # Negative traps: ellipsis-truncated target prefix and mismatched odd-row name.
+        for truncated in ("alp…", "alp...", "…"):
+            with self.subTest(truncated=truncated):
+                self.assert_listing_refuses(
+                    serve_listing(alpha_normal, "  " + DOT.join((truncated, "bg", "idle"))),
+                    reason="unrecognized_listing",
+                )
+        mismatched_odd = listing_object(
+            serve_listing(alpha_normal, other_unfamiliar),
+            rows=[
+                {"name": "alpha", "ref": "aa12bc", "type": "interactive", "status": "idle"},
+                {"name": "different", "ref": "bb34cd", "type": "interactive"},
+            ],
+        )
+        self.assert_listing_refuses(mismatched_odd, reason="listing_incomplete")
+
+    def test_nobody_listed_empty_listing_and_negative_traps(self):
+        # Verified 2.1.353+ empty listing classifies directly as no_matching_local_row.
+        clean_empty = {
+            "listing": "No reachable agents.",
+            "sections": [],
+            "notes": [],
+            "nobodyListed": "No reachable agents.",
+        }
+        empty_section = {
+            "listing": "No reachable agents.",
+            "sections": [{"kind": "sessions", "source": "peers", "total": 0, "rows": []}],
+            "notes": [],
+            "nobodyListed": "No reachable agents.",
+        }
+        bool_marker = {**clean_empty, "nobodyListed": True}
+        with_version = {**clean_empty, "version": "2.1.358"}
+        for label, payload, expected_ignored in (
+            ("exact_2_1_353", clean_empty, ()),
+            ("empty_peers_section", empty_section, ()),
+            ("bool_marker", bool_marker, ()),
+            ("with_benign_version", with_version, ("version",)),
+        ):
+            with self.subTest(case=label):
+                self.assert_listing_refuses(
+                    payload, reason="no_matching_local_row", ignored_fields=expected_ignored)
+
+        # Negative traps: second sentence, control phrases, notes, non-empty sections,
+        # pagination, or missing nobodyListed must refuse as listing_incomplete.
+        alpha_good = listing_object(serve_listing(desktop_row("alpha", "aa12bc")))
+        for label, payload in (
+            ("second_sentence_in_nobody_listed", {
+                **clean_empty,
+                "nobodyListed": "No reachable agents. Some sessions were filtered.",
+            }),
+            ("second_sentence_in_listing", {
+                **clean_empty,
+                "listing": "No reachable agents. Some sessions were filtered.",
+            }),
+            ("second_sentence_control_phrase", {
+                "listing": "No reachable agents. Remote Control is off.",
+                "sections": [],
+                "notes": [],
+                "nobodyListed": "No reachable agents. Remote Control is off.",
+            }),
+            ("read_failure_in_listing", {
+                **clean_empty,
+                "listing": "No reachable agents.\n(other sessions could not be read)",
+            }),
+            ("non_empty_notes", {**clean_empty, "notes": ["Remote Control is off"]}),
+            ("non_empty_sections", {**alpha_good, "nobodyListed": "No reachable agents."}),
+            ("with_cursor", {**clean_empty, "cursor": "1234abcd"}),
+            ("empty_sections_without_nobody_listed", {
+                "listing": "No reachable agents.",
+                "sections": [],
+                "notes": [],
+            }),
+        ):
+            with self.subTest(trap=label):
+                self.assert_listing_refuses(payload, reason="listing_incomplete")
+
+    @contextmanager
+    def in_process_listing_runner(self, sender, *, name="alpha"):
+        """Reuse one initialized SQLite mailbox across cases, restoring it before each."""
+        class SingleListingChild:
+            def __init__(self, page):
+                self.page = page
+                self.calls = []
+
+            def start(self, _command):
+                pass
+
+            def send(self, request):
+                self.request = request
+                if request["method"] == "tools/call":
+                    self.calls.append(request["params"])
+
+            def reply(self, identity, *, strict=False):
+                if self.request["id"] != identity:
+                    raise AssertionError("Mismatched reply ID.")
+                if self.request["method"] == "initialize":
+                    return {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+                if self.request["method"] == "tools/list":
+                    return {"tools": [retained_destination_catalog()["tools"][0], LISTAGENTS_TOOL]}
+                if self.calls[-1]["name"] == "ListAgents":
+                    return {"content": [{"type": "text", "text": listing_text(self.page)}]}
+                return {"content": [{"type": "text", "text": "Synthetic tool reply."}]}
+
+            def close(self):
+                return {"started": True, "reaped": True, "exit_code": 0}
+
+        with self.name_consumer(name=name) as (_, request, _, _, _, trace):
+            store = trace.parent / "mailbox.sqlite3"
+            request_path = trace.parent / "inproc.json"
+            initialized_store = store.read_bytes()
+            request_path.write_text(json.dumps(request), encoding="utf-8")
+
+            def run(payload):
+                store.write_bytes(initialized_store)
+                child = SingleListingChild(payload)
+                output = io.StringIO()
+                with redirect_stdout(output), patch.object(
+                        sender, "StdioMcpChild", return_value=child), patch.object(sys, "argv", [
+                            "claude_mcp_sender.py", "--store", str(store),
+                            "--request", str(request_path)]):
+                    self.assertEqual(sender.main(), 0)
+                result = json.loads(output.getvalue())
+                mailbox = sender.Mailbox(store)
+                try:
+                    record = mailbox.get(request["message_id"])
+                finally:
+                    mailbox.close()
+                return result, record, child.calls
+
+            yield run
+
+    def test_exact_target_identity_truncated_normals_and_name_parity_refuse(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import claude_mcp_sender as sender
+
+        alpha = desktop_row("alpha", "aa12bc")
+        # Normal-shaped rows whose names ellipsis-truncate the requested name
+        # must refuse both alongside the target and solo.
+        with self.in_process_listing_runner(sender, name="alpha") as run:
+            for label, listing in (
+                ("normal_ellipsis_with_target",
+                 serve_listing(alpha, desktop_row("alp…", "bb34cd"))),
+                ("normal_dots_with_target",
+                 serve_listing(alpha, desktop_row("alp...", "bb34cd"))),
+                ("normal_bare_ellipsis_with_target",
+                 serve_listing(alpha, desktop_row("…", "bb34cd"))),
+                ("normal_ellipsis_solo",
+                 serve_listing(desktop_row("alp…", "bb34cd"))),
+                ("normal_dots_solo",
+                 serve_listing(desktop_row("alp...", "bb34cd"))),
+                ("normal_bare_ellipsis_solo",
+                 serve_listing(desktop_row("…", "bb34cd"))),
+                ("unreadable_paren_ellipsis",
+                 serve_listing(alpha, desktop_row("(alp…)", "bb34cd"))),
+                ("unreadable_bracket_ellipsis",
+                 serve_listing(alpha, desktop_row("[draft] alp…", "bb34cd"))),
+            ):
+                with self.subTest(case=label):
+                    result, record, calls = run(listing)
+                    self.assertEqual(result["reason"], "unrecognized_listing")
+                    self.assertEqual(result["peer_input"], "not_attempted")
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+                    self.assertEqual(record["state"], "refused")
+
+            # Structured name including `[ref]` contradicts text_name when text has [6hex].
+            alpha_listing = serve_listing(alpha)
+            bad_name_parity = listing_object(
+                alpha_listing,
+                rows=[{"name": "alpha [aa12bc]", "ref": "aa12bc",
+                       "type": "interactive", "status": "idle"}],
+            )
+            result, record, calls = run(bad_name_parity)
+            self.assertEqual(result["reason"], "listing_incomplete")
+            self.assertEqual(result["peer_input"], "not_attempted")
+            self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+            self.assertEqual(record["state"], "refused")
+
+        with self.in_process_listing_runner(sender, name="Team · Alpha") as run_team:
+            result, record, calls = run_team(serve_listing(
+                desktop_row("Team · Alpha", "aa12bc"),
+                desktop_row("Team · Alp…", "bb34cd"),
+            ))
+            self.assertEqual(result["reason"], "unrecognized_listing")
+            self.assertEqual(result["peer_input"], "not_attempted")
+            self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+            self.assertEqual(record["state"], "refused")
+
+        # Standalone parse_listing catches odd uppercase/non-6hex refs after ellipsis.
+        standalone_odd = serve_listing(alpha, desktop_row("alp…", "BB34CD"))
+        with self.assertRaises(sender.PathRefusal) as caught:
+            list(sender.parse_listing(standalone_odd, "alpha"))
+        self.assertEqual(caught.exception.reason, "unrecognized_listing")
+
+    def test_other_row_nested_keys_truncation_flags_and_embedded_ellipsis_refuse(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import claude_mcp_sender as sender
+
+        alpha = desktop_row("alpha", "aa12bc")
+        beta = desktop_row("beta", "bb34cd")
+        pair_text = serve_listing(alpha, beta)
+        pair_rows = structured_rows(pair_text)
+
+        refusal_cases = (
+            ("dict_key_former_names", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "formerNames": {"alpha": 60}}]),
+             "formerNames"),
+            ("dict_key_aliases", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "aliases": {"alpha": True}}]),
+             "aliases"),
+            ("nested_former_name_ellipsis", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "meta": {"formerName": "alp… (1m ago)"}}]),
+             "meta"),
+            ("nested_history_renamed_from", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "history": [{"renamedFrom": "was alp…"}]}]),
+             "history"),
+            ("multiline_was_until", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "note": "was alp…\nuntil 1m ago"}]),
+             "note"),
+            ("former_name_truncated_flag", listing_object(
+                pair_text, rows=[pair_rows[0], {**pair_rows[1], "formerNameTruncated": True}]),
+             "formerNameTruncated"),
+            ("odd_structured_ref", listing_object(
+                serve_listing(alpha, "  " + DOT.join(("beta", "bg", "idle"))),
+                rows=[pair_rows[0], {"name": "beta", "ref": "says it was alpha until 1m ago",
+                                     "type": "bg", "status": "idle"}]),
+             "ref"),
+            ("middle_was_alp", serve_listing(
+                alpha, "  " + DOT.join(("beta [bb34cd]", "was alp…", "interactive", "idle",
+                                        "Claude Desktop session", "started 5m ago"))),
+             None),
+            ("trailing_was_alp", serve_listing(alpha, beta + DOT + "was alp…"), None),
+            ("says_it_w_ellipsis", serve_listing(alpha, beta + DOT + "says it w…"), None),
+            ("titled_alp_ellipsis",
+             serve_listing(alpha, beta + DOT + 'titled "alp…" in Claude Desktop'), None),
+        )
+        with self.in_process_listing_runner(sender, name="alpha") as run:
+            for label, payload, field_name in refusal_cases:
+                with self.subTest(case=label):
+                    result, record, calls = run(payload)
+                    self.assertEqual(result["reason"], "unrecognized_listing")
+                    self.assertEqual(result["peer_input"], "not_attempted")
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+                    self.assertEqual(record["state"], "refused")
+                    if field_name is not None:
+                        self.assertIn(field_name, record["attempts"][0]["observations"][1]["detail"])
+
+            # Positive control: unrelated trailing ellipsis title still sends cleanly.
+            harmless = serve_listing(
+                alpha, beta + DOT + 'titled "working on docs..." in Claude Desktop')
+            result, record, calls = run(harmless)
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual([c["name"] for c in calls], ["ListAgents", "SendMessage"])
+            self.assertEqual(calls[-1]["arguments"]["to"], "alpha")
+            self.assertEqual(record["state"], "unknown")
+
+    def test_target_row_nested_fields_changed_names_and_non_local_text_refuse(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import claude_mcp_sender as sender
+
+        alpha = desktop_row("alpha", "aa12bc")
+        beta = desktop_row("beta", "bb34cd")
+        pair_text = serve_listing(alpha, beta)
+        pair_rows = structured_rows(pair_text)
+
+        target_cases = (
+            ("note_formerly", listing_object(
+                pair_text, rows=[{**pair_rows[0], "note": "formerly beta"}, pair_rows[1]]),
+             "note"),
+            ("note_renamed_from", listing_object(
+                pair_text, rows=[{**pair_rows[0], "note": "renamed from beta"}, pair_rows[1]]),
+             "note"),
+            ("note_multiline_was_until", listing_object(
+                pair_text, rows=[{**pair_rows[0], "note": "was beta\nuntil 1m ago"}, pair_rows[1]]),
+             "note"),
+            ("key_previously", listing_object(
+                pair_text, rows=[{**pair_rows[0], "previously": "beta"}, pair_rows[1]]),
+             "previously"),
+            ("key_aliases", listing_object(
+                pair_text, rows=[{**pair_rows[0], "aliases": ["beta"]}, pair_rows[1]]),
+             "aliases"),
+            ("key_prev_name", listing_object(
+                pair_text, rows=[{**pair_rows[0], "prevName": "beta"}, pair_rows[1]]),
+             "prevName"),
+            ("trailing_was_beta_ellipsis", serve_listing(alpha + DOT + "was beta…", beta), None),
+            ("trailing_non_local", serve_listing(alpha + DOT + "non-local", beta), None),
+            ("nested_meta_combined", listing_object(
+                pair_text, rows=[{**pair_rows[0], "meta": {
+                    "hostName": "box-2", "local": False, "formerName": "beta",
+                }}, pair_rows[1]]),
+             "meta."),
+            ("nested_meta_host", listing_object(
+                pair_text, rows=[{**pair_rows[0], "meta": {"hostName": "box-2"}}, pair_rows[1]]),
+             "meta.hostName"),
+            ("nested_meta_local_false", listing_object(
+                pair_text, rows=[{**pair_rows[0], "meta": {"local": False}}, pair_rows[1]]),
+             "meta.local"),
+            ("nested_meta_former", listing_object(
+                pair_text, rows=[{**pair_rows[0], "meta": {"formerName": "beta"}}, pair_rows[1]]),
+             "meta.formerName"),
+            ("row_source_cloud", listing_object(
+                pair_text, rows=[{**pair_rows[0], "source": "cloud"}, pair_rows[1]]),
+             "source"),
+        )
+        with self.in_process_listing_runner(sender, name="alpha") as run:
+            for label, payload, expected_detail in target_cases:
+                with self.subTest(case=label):
+                    result, record, calls = run(payload)
+                    self.assertEqual(result["reason"], "unrecognized_listing")
+                    self.assertEqual(result["peer_input"], "not_attempted")
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+                    self.assertEqual(record["state"], "refused")
+                    if expected_detail is not None:
+                        self.assertIn(
+                            expected_detail, record["attempts"][0]["observations"][1]["detail"])
+
+    def test_nested_completeness_place_polarity_and_section_notes(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import claude_mcp_sender as sender
+
+        text = serve_listing(desktop_row("alpha", "aa12bc"))
+        good = listing_object(text)
+
+        completeness_refusals = (
+            ("pagination_cursor", {**good, "pagination": {"cursor": "page2"}},
+             "pagination.cursor"),
+            ("page_info_active", {**good, "pageInfo": {"hasNextPage": True, "endCursor": "abc"}},
+             "pageInfo."),
+            ("section_meta_truncated", {
+                **good,
+                "sections": [{**good["sections"][0], "meta": {"truncated": True, "omittedCount": 5}}],
+            }, "meta."),
+            ("complete_false", {**good, "complete": False}, "complete"),
+            ("is_complete_false", {**good, "isComplete": False}, "isComplete"),
+            ("filtered_count", {**good, "filteredCount": 3}, "filteredCount"),
+            ("withheld_count", {**good, "withheldCount": 2}, "withheldCount"),
+            ("continuation_token", {**good, "continuationToken": "xyz"}, "continuationToken"),
+            ("remaining", {**good, "remaining": 4}, "remaining"),
+            ("truncation", {**good, "truncation": "limit"}, "truncation"),
+            ("section_notes_custom", {
+                **good,
+                "sections": [{**good["sections"][0], "sectionNotes": ["hidden"]}],
+            }, "sectionNotes"),
+        )
+        place_refusals = (
+            ("nonLocal", {**good, "nonLocal": True}, "nonLocal"),
+            ("non_local", {**good, "non_local": True}, "non_local"),
+            ("isLocal_zero", {**good, "isLocal": 0}, "isLocal"),
+            ("isLocal_false_str", {**good, "isLocal": "false"}, "isLocal"),
+            ("Local_remote", {**good, "Local": "remote"}, "Local"),
+            ("hostname_lower", {**good, "hostname": "remote-box"}, "hostname"),
+            ("top_source_cloud", {**good, "source": "cloud"}, "source"),
+        )
+        with self.in_process_listing_runner(sender, name="alpha") as run:
+            for label, payload, expected_detail in completeness_refusals:
+                with self.subTest(case=label):
+                    result, record, calls = run(payload)
+                    self.assertEqual(result["reason"], "listing_incomplete")
+                    self.assertEqual(result["peer_input"], "not_attempted")
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+                    self.assertIn(expected_detail, record["attempts"][0]["observations"][1]["detail"])
+
+            for label, payload, expected_detail in place_refusals:
+                with self.subTest(case=label):
+                    result, record, calls = run(payload)
+                    self.assertEqual(result["reason"], "unrecognized_listing")
+                    self.assertEqual(result["peer_input"], "not_attempted")
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+                    self.assertIn(expected_detail, record["attempts"][0]["observations"][1]["detail"])
+
+            # Effectively empty nested pageInfo, complete: true, and empty section notes
+            # send cleanly and record only outer key names in ignored_fields.
+            benign = {
+                **good,
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                "complete": True,
+                "sections": [{**good["sections"][0], "notes": []}],
+            }
+            result, record, calls = run(benign)
+            self.assertEqual(result["reason"], "unverified_tool_result")
+            self.assertEqual(result["ignored_fields"], ["complete", "pageInfo", "notes"])
+            self.assertEqual([c["name"] for c in calls], ["ListAgents", "SendMessage"])
+            bound = json.loads(record["attempts"][0]["observations"][1]["detail"])
+            self.assertEqual(bound["ignored_fields"], ["complete", "pageInfo", "notes"])
+
+    def test_is_former_name_text_is_linear_and_handles_multiline(self):
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import claude_mcp_sender as sender
+
+        for sample in ("was " * 25000, "note " + "was " * 25000):
+            started = time.monotonic()
+            sender.is_former_name_text(sample)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 0.1)
+        self.assertTrue(sender.is_former_name_text("was beta\nuntil 1m ago"))
+        self.assertTrue(sender.is_cut_short_former_name_text("was alp…\nuntil 1m ago"))
+        self.assertFalse(sender.is_former_name_text("note " + "was " * 100))

@@ -271,21 +271,36 @@ By-name Claude sends use a disposable stdio child that serves a catalog with
 [Claude MCP sender](skills/communicating-with-agents/references/claude-mcp-sender.md)
 documents. Build fixtures from that structure with invented names and
 references only. Cover exactly one `ListAgents` call and one `SendMessage`
-call, with the send reply retained as `unknown`. Check that every invalid
-listing refuses before `SendMessage`, including unsupported rows and statuses
-beside a valid destination, embedded control text, pagination, a caller line or
-footer, blank or extra lines, a peer total that differs from its row count,
-text rows that differ from the structured rows, notes, other sections, and text
-outside the JSON listing object. Show that the `claude mcp serve` layout names
-no caller to refuse as `self_destination` and that a `waiting` or `shell` row is
-an ordinary peer. Exercise no matching row, ambiguous name,
-ambiguous selection, and a selected reference absent from the listing.
-Check that a matching singleton selection sends the bare name and that
+call, with the send reply retained as `unknown`. Cover both legacy listings
+without section `source` (2.1.330 through 2.1.353) and listings carrying
+`source: "peers"` (2.1.358 and later), optional or new status tokens, optional
+or extended trailing display metadata, verified `nobodyListed` empty listings,
+and benign unfamiliar JSON fields whose names—never values—are recorded in
+`ignored_fields` in both CLI output and durable records. Check that every
+listing hazard still refuses before `SendMessage`, including non-`peers`
+`source` (at any scope), unfamiliar completeness, place, `complete`, or
+non-local fields (including nested objects and lists, while empty or
+effectively empty values for those keys pass), unfamiliar changed-name or place
+fields on the target row, normal-shaped or unreadable rows whose names
+ellipsis-truncate the requested name, non-target rows mentioning the requested
+name or an ellipsis-truncated prefix of it in other text fields or unfamiliar
+structured keys or values or carrying a cut-short or truncation-flagged
+former-name field, target-row former-name fields in any position (trailing
+included), contradictory or multi-sentence `nobodyListed`, embedded control
+text, pagination, a caller line or footer, blank or extra lines, a peer total
+that differs from its row count, text rows that contradict the structured rows
+(including exact `name` parity when a six-hex reference is present), notes,
+other sections, and text outside the JSON listing object. Show that the
+`claude mcp serve` layout names no caller to refuse as `self_destination` and
+that a `waiting` or `shell` row is an ordinary peer. Exercise no matching row,
+ambiguous name, ambiguous selection, and a selected reference absent from the
+listing. Check that a matching singleton selection sends the bare name and that
 selection qualifies an address when several rows carry the name. Cover the
 300-UTF-16-unit name and the 4,096-byte bare frame that grows to 4,105 bytes
-with a reference. Check unrelated unreadable titles, the exact skipped-row
-counts in results and durable records, and refusal when an unreadable label
-could carry the requested name.
+with a reference. Check unrelated unreadable titles and unrelated odd rows, the
+exact skipped-row counts and ignored field names in results and durable
+records, and refusal when an odd or unreadable row could carry or truncate the
+requested name.
 Check every parsed field of the example rows and restore the initialized
 mailbox before each listing mutation. Show that the sender and `prepare` refuse
 a name the profile cannot address before any claim. Show that a planned
@@ -306,5 +321,5 @@ input takes no signal, one that outlives it is terminated rather than killed,
 one that writes while it stops is drained within the quotas, and a descendant
 that holds the pipes does not extend the close. On overflow, confirm the first
 error is retained and the other pipe keeps draining. Keep the listing profile and
-its synthetic fixtures tied to the observed layout. The duration units come
-from the Claude Code 2.1.331 formatter.
+its synthetic fixtures tied to the observed layout, and update the provisional
+missing-status text note once a live missing-status text line is observed.
