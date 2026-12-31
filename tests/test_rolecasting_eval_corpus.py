@@ -249,7 +249,14 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Choose the writer first under the published-text rules above whenever all three hold",
                 "hand the writing to the chosen model under authority you already hold ([delegating-cross-agent-work]",
                 "supply the facts, and check the draft against them",
-                "work where a writer is already chosen, including the chosen writer doing the work",
+                # The operator's question reaches prose with a writer already chosen. The covered-work
+                # list, the three conditions, and the exemption each say so, and they must agree.
+                "this check runs even if a writer is already chosen",
+                "no writer has been chosen, or the operator questions who is writing",
+                "work where a writer is already chosen, including the chosen writer doing the work, "
+                "unless the operator questions who is writing",
+                "not for a choice that you only believe was made or that a brief reports",
+                "do not hand the writing over",
                 "Never run a model merely to prove a route",
                 "an agent whose model is on that row of the table writes its own at the effort it is already running at, "
                 "an excluded model still assigns a writer from the row, "

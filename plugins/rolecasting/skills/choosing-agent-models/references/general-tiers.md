@@ -14,7 +14,7 @@ Selection is by the work, whoever does it. Before you do covered work yourself w
 
 **Covered work.** Cast each kind of covered work under its own section:
 
-- **Own selection order:** finished prose for publication or operator approval ([Published text](#published-text), where [When you would write it yourself](#when-you-would-write-it-yourself) keeps its conditions and exemptions); other [creative work](#creative-work); design work, including all 3D work ([Design work](#design-work) and [Creative roles](#creative-roles)); [performance optimization and hill-climbing orchestration](#performance-optimization-and-hill-climbing-orchestration); security work ([classify](classifying-security-work.md), then apply [security routing](daybreak-routing.md)); and [wide synthesis](#economical-frontier-and-task-fit) (pulling many sources together into a conclusion or recommendation). A mechanical merge that draws no conclusion is not synthesis.
+- **Own selection order:** finished prose for publication or operator approval ([Published text](#published-text), where [When you would write it yourself](#when-you-would-write-it-yourself) keeps its conditions and exemptions, except that when the operator questions who is writing, this check runs even if a writer is already chosen); other [creative work](#creative-work); design work, including all 3D work ([Design work](#design-work) and [Creative roles](#creative-roles)); [performance optimization and hill-climbing orchestration](#performance-optimization-and-hill-climbing-orchestration); security work ([classify](classifying-security-work.md), then apply [security routing](daybreak-routing.md)); and [wide synthesis](#economical-frontier-and-task-fit) (pulling many sources together into a conclusion or recommendation). A mechanical merge that draws no conclusion is not synthesis.
 - **Hard or high-stakes:** hard technical problems, unsettled judgment (direction, policy, or framing), and exceptional cognitive work ([Ordinary casting](#ordinary-casting), [Astra in place of Fable](#astra-in-place-of-fable), and [Exceptional cognitive work](#exceptional-cognitive-work)).
 
 Tell hard and high-stakes work in the second group by these facts:
@@ -22,7 +22,7 @@ Tell hard and high-stakes work in the second group by these facts:
 - **Hard** (any one holds): it takes judgment to say what shows the work is done; you know what shows that, but cannot yet say how to get there, even after an attempt failed; or it settles undecided direction, policy, intent, or framing. A failure with a plain cause does not make work hard. That no test can check the work does not make it hard by itself.
 - **High-stakes** (a decision is still yours, and any one holds): acting cannot be cheaply undone (released, published, sent, migrated, or deleted); a mistake costs far more than the work; or other work will build on it (interface, schema, architecture, policy, or plan).
 
-**Not covered.** The routine test separates routine work from hard and high-stakes work only. Finished prose keeps the exemptions in [When you would write it yourself](#when-you-would-write-it-yourself); other creative work, design work, 3D work inside its boundary, performance orchestration, security work, and wide synthesis are never exempt as routine, however specified or testable they are. A UI change whose result is already specified and that a test can check is [ordinary work](#ordinary-casting), not design work, so it can be routine; that rule does not extend to 3D work inside its boundary.
+**Not covered.** The routine test separates routine work from hard and high-stakes work only. Finished prose keeps the exemptions in [When you would write it yourself](#when-you-would-write-it-yourself), with the same exception for the operator's question; other creative work, design work, 3D work inside its boundary, performance orchestration, security work, and wide synthesis are never exempt as routine, however specified or testable they are. A UI change whose result is already specified and that a test can check is [ordinary work](#ordinary-casting), not design work, so it can be routine; that rule does not extend to 3D work inside its boundary.
 
 - **Routine work:** outside those kinds, work is routine when you know what shows it is done, a test or plain look checks it, it is recoverable, and no hard or high-stakes decision remains (carrying out a decision that was already made and checked is routine too, even where the step cannot be undone). It gets no check or record. This check never sends routine work away. Other rules may still delegate it, for example for savings, and [delegating-cross-agent-work](../../delegating-cross-agent-work/SKILL.md) owns that. If you are unsure, run the check.
 - **A role's own duties:** [appointed roles](#coordination-and-intake-roles) do their own duties on role defaults; covered work beyond those duties gets the check.
@@ -121,13 +121,15 @@ Any model may apply a qualified writer's text word for word under the applicable
 
 ### When you would write it yourself
 
-Choose the writer first under the published-text rules above whenever all three hold: you are about to write or substantially rewrite finished prose yourself, no writer has been chosen, and the text will be published or put to the operator for approval.
+Choose the writer first under the published-text rules above whenever all three hold: you are about to write or substantially rewrite finished prose yourself; no writer has been chosen, or the operator questions who is writing; and the text will be published or put to the operator for approval.
 
 If the chosen writer is not your own model, hand the writing to the chosen model under authority you already hold ([delegating-cross-agent-work](../../delegating-cross-agent-work/SKILL.md) owns the handoff), supply the facts, and check the draft against them. Keep the writing local only when the chosen writer is your own model (coordinators still write no published text of their own). If a preferred writer cannot be used now, [record the preferred selection, why it could not be used, and what was selected](capability-probes-and-fallbacks.md#apply-fallbacks).
 
+A choice of writer made in the operator's own words follows [the check](#when-you-would-do-the-work-yourself): when the operator questions it and the writer these rules choose is not your own model, do not hand the writing over. Hold it, tell the operator that you do not fit and which model and effort these rules choose, and let the operator choose.
+
 This check does not apply to:
 
-- work where a writer is already chosen, including the chosen writer doing the work;
+- work where a writer is already chosen, including the chosen writer doing the work, unless the operator questions who is writing;
 - mechanical fixes;
 - applying approved text word for word;
 - chat replies, question cards, messages to other agents, and working notes; or
