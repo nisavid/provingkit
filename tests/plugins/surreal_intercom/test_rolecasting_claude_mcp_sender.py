@@ -2032,7 +2032,7 @@ class ClaudeNameSendTests(unittest.TestCase):
         with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
             import claude_mcp_sender as sender
 
-        self.assertEqual(sender.decode_listing_result(result_text),
+        self.assertEqual(sender.decode_listing_result(result_text, expected[0]["name"]),
                          (serve_text, documented["sections"][0]["rows"]))
         self.assertEqual(list(sender.parse_listing(serve_text, expected[0]["name"])), expected)
         for row in expected:
@@ -3132,3 +3132,54 @@ class ClaudeNameSendTests(unittest.TestCase):
             self.assertEqual([c["name"] for c in calls], ["ListAgents", "SendMessage"])
             bound = json.loads(record["attempts"][0]["observations"][1]["detail"])
             self.assertEqual(bound["ignored_fields"], ["pageInfo", "notes"])
+
+    def assert_row_field_outcomes(self, row_index, refusals, sends):
+        """Add one unfamiliar field to the `alpha` (0) or `beta` (1) row and send to `alpha`."""
+        with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            import claude_mcp_sender as sender
+
+        text = serve_listing(desktop_row("alpha", "aa12bc"), desktop_row("beta", "bb34cd"))
+
+        def payload(key, value):
+            rows = structured_rows(text)
+            rows[row_index][key] = value
+            return listing_object(text, rows=rows)
+
+        with self.in_process_listing_runner(sender, name="alpha") as run:
+            for key, value, field_path in refusals:
+                with self.subTest(refuses=field_path, value=value):
+                    result, record, calls = run(payload(key, value))
+                    self.assertEqual(result["reason"], "unrecognized_listing")
+                    self.assertEqual(result["peer_input"], "not_attempted")
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents"])
+                    self.assertIn(repr(field_path),
+                                  record["attempts"][0]["observations"][1]["detail"])
+            for key, value in sends:
+                with self.subTest(sends=key, value=value):
+                    result, _, calls = run(payload(key, value))
+                    self.assertEqual(result["reason"], "unverified_tool_result")
+                    self.assertEqual(result["ignored_fields"], [key])
+                    self.assertEqual([c["name"] for c in calls], ["ListAgents", "SendMessage"])
+                    self.assertEqual(calls[-1]["arguments"]["to"], "alpha")
+
+    def test_a_target_row_source_other_than_peers_refuses_at_any_depth(self):
+        self.assert_row_field_outcomes(0, refusals=(
+            ("source", "remote-control", "source"),
+            ("origin", {"source": "remote-control"}, "origin.source"),
+            ("origin", [{"via": {"source": "remote-control"}}], "origin[0].via.source"),
+        ), sends=(
+            ("source", "peers"),
+            ("origin", {"source": "peers"}),
+            ("origin", [{"via": {"source": "peers"}}]),
+        ))
+
+    def test_a_nested_changed_name_on_another_row_refuses_only_for_the_requested_name(self):
+        self.assert_row_field_outcomes(1, refusals=(
+            ("previousNames", [{"name": "alp…"}], "previousNames[0].name"),
+            ("rename", {"from": "alp…"}, "rename.from"),
+        ), sends=(
+            ("previousNames", [{"name": "gam…"}]),
+            ("rename", {"from": "gam…"}),
+            # Without a changed-name field above it, a cut-short value is ordinary text.
+            ("meta", [{"name": "alp…"}]),
+        ))

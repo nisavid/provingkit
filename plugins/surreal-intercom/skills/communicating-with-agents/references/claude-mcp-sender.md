@@ -182,9 +182,9 @@ refuses:
   `unrecognized_listing`): words `former`, `formerly`, `previous`,
   `previously`, `renamed`, `rename`, `alias`, `aliases`, `prev`, `prior`. On
   the target row, any non-empty changed-name field refuses. On another row, a
-  changed-name field refuses only when its whole string value equals the
-  requested name or is cut short (`…` / `...`) to a beginning of the requested
-  name.
+  changed-name field refuses only when a whole string value in it, at any
+  depth, equals the requested name or is cut short (`…` / `...`) to a beginning
+  of the requested name.
 - **Unfamiliar JSON values at any depth** (top-level, section, or another row
   -> `unrecognized_listing`): any whole string value that equals the requested
   name or starts with the requested name followed by ` [` refuses.
@@ -196,8 +196,12 @@ refuses:
 Every other unfamiliar JSON field is ignored. Known limits: a name shortened
 in the middle (such as `al…ha`) and a completeness field whose name gives no
 sign of it (such as `limitReached`) are not detected, and only the recorded
-field list shows that an unfamiliar field appeared. Once listing begins, the
-sender records the deduplicated outer names of ignored unfamiliar JSON
+field list shows that an unfamiliar field appeared. If the listing cuts a
+row's own name short (such as `alp…` for `alpha`), the sender treats it as a
+different name. The sender also ignores an unfamiliar `complete`, `local`, or
+`nonLocal` field (or a variant such as `isComplete`), even when it says that
+the listing is incomplete or that a session is not local. Once listing begins,
+the sender records the deduplicated outer names of ignored unfamiliar JSON
 fields—never their values—in `ignored_fields` in both the CLI result and the
 mailbox's `possible_submission` or `not_delivered` evidence (capped at 32 field
 names of at most 64 characters each). When an unfamiliar field (including a

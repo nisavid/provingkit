@@ -522,10 +522,6 @@ def check_container_extra_fields(mapping, known_keys, scope_label, ignored_field
     extra_keys = sorted(mapping.keys() - known_keys)
     for key in extra_keys:
         for subkey, subval, subpath in iter_all_values(key, mapping[key]):
-            if isinstance(subval, dict) or isinstance(subval, list):
-                check_completeness_field(subkey, subval, scope_label, field_path=subpath)
-                check_place_field(subkey, subval, scope_label, field_path=subpath)
-                continue
             check_completeness_field(subkey, subval, scope_label, field_path=subpath)
             check_place_field(subkey, subval, scope_label, field_path=subpath)
             if isinstance(subval, str) and LISTING_CONTROL_TEXT.search(subval) is not None:
@@ -572,11 +568,7 @@ def check_target_row(name, text_status, trailing_fields, s_row, s_status, ignore
     for key in extra_row_keys:
         for subkey, subval, subpath in iter_all_values(key, s_row[key]):
             display = bounded_field_name(subpath)
-            if (field_name_words(subkey) & PLACE_FIELD_WORDS) and not is_effectively_empty(subval):
-                raise PathRefusal(
-                    "unrecognized_listing",
-                    f"The target row carries place field {display!r}; no SendMessage was sent.",
-                )
+            check_place_field(subkey, subval, "The target row", field_path=subpath)
             if (
                 (field_name_words(subkey) & CHANGED_NAME_FIELD_WORDS)
                 and not is_effectively_empty(subval)
@@ -615,7 +607,9 @@ def check_other_row(
             if isinstance(subval, (dict, list)):
                 continue
             check_unfamiliar_value_for_target(subval, name, "Another row", subpath)
-            if (field_name_words(subkey) & CHANGED_NAME_FIELD_WORDS) and isinstance(subval, str):
+            # The path's words include every enclosing key, so a changed-name key covers
+            # the values nested under it.
+            if (field_name_words(subpath) & CHANGED_NAME_FIELD_WORDS) and isinstance(subval, str):
                 if is_truncated_prefix_of(subval, name) or whole_value_matches_target(subval, name):
                     raise PathRefusal(
                         "unrecognized_listing",
@@ -625,7 +619,7 @@ def check_other_row(
         record_ignored_field(ignored_fields, key)
 
 
-def decode_listing_result(text, name="", *, ignored_fields=None):
+def decode_listing_result(text, name, *, ignored_fields=None):
     """Return the listing text and structured rows of the observed JSON tool result.
 
     Requires `listing`, `sections`, and `notes`; empty `notes`; at most one
