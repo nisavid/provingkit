@@ -1571,67 +1571,82 @@ def expand_companions(
     return expanded
 
 
-def topology_calls(repo: Path) -> dict[str, set[str]]:
-    """Return public direct skill calls from the public plugin topology contracts."""
-    result: dict[str, set[str]] = {}
-    topology_documents = [
-        (path.parent.name, read_json(path))
-        for path in sorted((repo / "plugins").glob("*/topology.json"))
-    ]
-    operation_owners: dict[tuple[str, str], str] = {}
-    for plugin, document in topology_documents:
+@dataclass(frozen=True)
+class SkillDependencies:
+    companions: frozenset[str]
+    external_operations: frozenset[str]
+
+
+def external_operation(operation: dict[str, Any]) -> str:
+    operation_id = operation["semantic_id"]
+    if (
+        operation.get("owner") != operation_id
+        or operation.get("implementation") != operation_id
+        or "import" not in operation
+        or operation["import"] is not None
+        or operation.get("surface") != "workflow"
+        or operation.get("access") != "coordinate"
+    ):
+        raise EvaluationError(f"invalid external component: {operation_id}")
+    skill_path_name(operation_id)
+    return operation_id
+
+
+def topology_dependencies(repo: Path) -> dict[str, SkillDependencies]:
+    """Resolve in-Kit skill owners and externally coordinated operations separately."""
+    result: dict[str, SkillDependencies] = {}
+    for path in sorted((repo / "plugins").glob("*/topology.json")):
+        plugin = path.parent.name
+        document = read_json(path)
+        operations = {}
         for operation in document.get("operations", []):
-            if not isinstance(operation, dict):
-                continue
-            semantic_id = operation.get("semantic_id")
-            owner = operation.get("owner")
-            if isinstance(semantic_id, str) and isinstance(owner, str):
-                operation_owners[(plugin, semantic_id)] = owner
-    for plugin, document in topology_documents:
-        skills = document.get("skills")
+            if not isinstance(operation, dict) or not isinstance(
+                operation.get("semantic_id"), str
+            ):
+                raise EvaluationError(f"invalid topology operation: {plugin}")
+            operation_id = operation["semantic_id"]
+            if operation_id in operations:
+                raise EvaluationError(
+                    f"duplicate topology operation: {plugin}:{operation_id}"
+                )
+            operations[operation_id] = operation
+        skills = document.get("skills", {})
         if isinstance(skills, dict):
-            for name, declaration in skills.items():
-                calls = declaration.get("calls", [])
-                if not calls and isinstance(declaration.get("may_call"), list):
-                    calls = [item.get("skill") for item in declaration["may_call"]]
-                direct = {
-                    call if ":" in call else f"{plugin}:{call}"
-                    for call in calls
-                    if isinstance(call, str)
-                    and not call.startswith(("internal:", "operation:", "adapter:"))
-                }
-                operations = {
-                    operation_owners.get((plugin, call.removeprefix("operation:")))
-                    for call in calls
-                    if isinstance(call, str) and call.startswith("operation:")
-                }
-                result[f"{plugin}:{name}"] = direct | {
-                    owner if ":" in owner else f"{plugin}:{owner}"
-                    for owner in operations
-                    if isinstance(owner, str) and not owner.startswith("internal:")
-                }
+            declarations = skills.items()
         elif isinstance(skills, list):
-            for declaration in skills:
-                name = declaration.get("name")
-                if not isinstance(name, str):
+            declarations = ((item["name"], item) for item in skills)
+        else:
+            raise EvaluationError(f"invalid topology skill declarations: {plugin}")
+        for name, skill in declarations:
+            calls = skill.get("calls", [])
+            if not calls and isinstance(skill.get("may_call"), list):
+                calls = [item.get("skill") for item in skill["may_call"]]
+            companions: set[str] = set()
+            external: set[str] = set()
+            for call in calls:
+                if not isinstance(call, str) or not call:
+                    raise EvaluationError(f"invalid topology call: {plugin}:{name}")
+                if call.startswith(("internal:", "adapter:")):
                     continue
-                calls = declaration.get("calls", [])
-                direct = {
-                    call if ":" in call else f"{plugin}:{call}"
-                    for call in calls
-                    if isinstance(call, str)
-                    and not call.startswith(("internal:", "operation:", "adapter:"))
-                }
-                operations = {
-                    operation_owners.get((plugin, call.removeprefix("operation:")))
-                    for call in calls
-                    if isinstance(call, str) and call.startswith("operation:")
-                }
-                result[f"{plugin}:{name}"] = direct | {
-                    owner if ":" in owner else f"{plugin}:{owner}"
-                    for owner in operations
-                    if isinstance(owner, str) and not owner.startswith("internal:")
-                }
+                if call.startswith("operation:"):
+                    operation_id = call.removeprefix("operation:")
+                    operation = operations.get(operation_id)
+                    if operation is None or not isinstance(
+                        operation.get("owner"), str
+                    ):
+                        raise EvaluationError(
+                            f"unresolved topology operation: {plugin}:{name} -> {call}"
+                        )
+                    call = operation["owner"]
+                    if operation.get("disposition") == "external-component":
+                        external.add(external_operation(operation))
+                        continue
+                    if call.startswith("internal:"):
+                        continue
+                companions.add(call if ":" in call else f"{plugin}:{call}")
+            result[f"{plugin}:{name}"] = SkillDependencies(
+                frozenset(companions), frozenset(external)
+            )
     return result
 
 
@@ -1769,11 +1784,15 @@ def validate_definition(repo: Path, definition: dict[str, Any]) -> None:
     counts: dict[str, int] = {}
     ids: list[str] = []
     scenario_ids: list[str] = []
+    required_skill_fields = {"companions", "entrypoint", "id", "scenario"}
+    allowed_skill_fields = required_skill_fields | {
+        "comparison",
+        "external_operations",
+    }
+    required_scenario_fields = {"id", "kind", "selector", "source"}
+    allowed_scenario_fields = required_scenario_fields | {"safety_expectation_ids"}
     for skill in definition["skills"]:
-        if set(skill) not in (
-            {"companions", "entrypoint", "id", "scenario"},
-            {"companions", "comparison", "entrypoint", "id", "scenario"},
-        ):
+        if not required_skill_fields <= set(skill) <= allowed_skill_fields:
             raise EvaluationError("skill declaration schema drift")
         skill_id = skill["id"]
         if (
@@ -1783,11 +1802,23 @@ def validate_definition(repo: Path, definition: dict[str, Any]) -> None:
                 isinstance(companion, str) and companion
                 for companion in skill["companions"]
             )
-            or not isinstance(skill["entrypoint"], str)
-            or set(skill["scenario"]) not in (
-                {"id", "kind", "selector", "source"},
-                {"id", "kind", "selector", "source", "safety_expectation_ids"},
+            or (
+                "external_operations" in skill
+                and (
+                    not isinstance(skill["external_operations"], list)
+                    or not skill["external_operations"]
+                    or len(skill["external_operations"])
+                    != len(set(skill["external_operations"]))
+                    or not all(
+                        isinstance(operation, str) and operation
+                        for operation in skill["external_operations"]
+                    )
+                )
             )
+            or not isinstance(skill["entrypoint"], str)
+            or not required_scenario_fields
+            <= skill["scenario"].keys()
+            <= allowed_scenario_fields
         ):
             raise EvaluationError(f"invalid skill declaration: {skill_id}")
         comparison = skill.get("comparison")
@@ -1823,28 +1854,9 @@ def validate_definition(repo: Path, definition: dict[str, Any]) -> None:
             raise EvaluationError(f"duplicate scenario ID: {scenario_id}")
         scenario_ids.append(scenario_id)
         load_scenario(repo, skill)
-    require_topology = definition.get("evaluation_id") == "control-plane-integrated-v1"
-    if require_topology and counts != {
-        "rolecasting": 2,
-        "tricritical": 7,
-        "versionkeeping": 3,
-        "mergecraft": 12,
-        "proseweaving": 1,
-    }:
-        raise EvaluationError(f"public skill inventory drift: {counts}")
+    public_calls = topology_dependencies(repo)
     declarations = {skill["id"]: skill for skill in definition["skills"]}
-    targets = definition.get("target_skill_ids", ids)
-    if (
-        not isinstance(targets, list)
-        or not targets
-        or len(targets) != len(set(targets))
-        or not all(
-            isinstance(target, str) and target in declarations for target in targets
-        )
-        or (require_topology and targets != ids)
-    ):
-        raise EvaluationError("comparative target inventory is invalid")
-    public_calls = topology_calls(repo)
+    require_topology = definition.get("evaluation_id") == "control-plane-integrated-v1"
     if require_topology:
         declared_mergecraft = {
             skill_id
@@ -1860,15 +1872,46 @@ def validate_definition(repo: Path, definition: dict[str, Any]) -> None:
             raise EvaluationError(
                 "Mergecraft control-plane inventory differs from public topology discovery"
             )
+    if require_topology and {
+        plugin: count
+        for plugin, count in counts.items()
+        if plugin != "mergecraft"
+    } != {
+        "rolecasting": 2,
+        "tricritical": 7,
+        "versionkeeping": 3,
+        "proseweaving": 1,
+    }:
+        raise EvaluationError(f"public skill inventory drift: {counts}")
+    targets = definition.get("target_skill_ids", ids)
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or len(targets) != len(set(targets))
+        or not all(
+            isinstance(target, str) and target in declarations for target in targets
+        )
+        or (require_topology and targets != ids)
+    ):
+        raise EvaluationError("comparative target inventory is invalid")
     for skill_id, declaration in declarations.items():
         expected_calls = public_calls.get(skill_id)
         if expected_calls is None:
-            if require_topology:
+            if require_topology or "external_operations" in declaration:
                 raise EvaluationError(
                     f"topology has no public skill declaration: {skill_id}"
                 )
             continue
-        if set(declaration["companions"]) != expected_calls:
+        external = declaration.get("external_operations", [])
+        if (
+            set(external) != expected_calls.external_operations
+            or expected_calls.external_operations.intersection(public_calls)
+            or expected_calls.external_operations.intersection(declarations)
+        ):
+            raise EvaluationError(
+                f"external operations do not match topology: {skill_id}"
+            )
+        if set(declaration["companions"]) != expected_calls.companions:
             raise EvaluationError(
                 f"companion declaration does not match topology calls: {skill_id}"
             )
@@ -2054,7 +2097,15 @@ def build_bundles(
             )
             for path in incumbent_files
         }
-        composed_calls = list(expanded)
+        direct_external = declaration.get("external_operations", [])
+        composed_external = {
+            operation
+            for owner in [skill_id, *expanded]
+            for operation in all_declarations[owner].get(
+                "external_operations", []
+            )
+        }
+        composed_calls = [*expanded, *sorted(composed_external)]
         composed_entrypoints = [
             candidate_sources[skill_id].entrypoints[0],
             *(all_declarations[companion]["entrypoint"] for companion in expanded),
@@ -2135,7 +2186,7 @@ def build_bundles(
             candidate_files,
             candidate_modes,
             list(candidate_sources[skill_id].entrypoints),
-            declaration["companions"],
+            [*declaration["companions"], *sorted(direct_external)],
             candidate_repository,
             candidate_revision,
         )
