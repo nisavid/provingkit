@@ -118,7 +118,10 @@ identity.
 Retained structural checks bind the selected runtime bytes and policy but do
 not authenticate their external authorization. The shipped evaluation-gate
 executable therefore rejects every invocation before reading evidence and
-grants no evaluation or release authority in this source-stage release.
+grants no evaluation or release authority in this source-stage release. The
+retired evaluation-gate checker remains pinned to the historical 25-skill
+inventory and rejects 26-skill manifests with inventory drift until a
+replacement gate ships.
 
 The production target contract requires 312 current executor coordinates:
 26 skills × 4 conditions × 3 repeats. Its required invalidation drill first

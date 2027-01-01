@@ -1872,11 +1872,14 @@ def validate_definition(repo: Path, definition: dict[str, Any]) -> None:
             raise EvaluationError(
                 "Mergecraft control-plane inventory differs from public topology discovery"
             )
-    if require_topology and counts != {
+    if require_topology and {
+        plugin: count
+        for plugin, count in counts.items()
+        if plugin != "mergecraft"
+    } != {
         "rolecasting": 2,
         "tricritical": 7,
         "versionkeeping": 3,
-        "mergecraft": sum(skill.startswith("mergecraft:") for skill in public_calls),
         "proseweaving": 1,
     }:
         raise EvaluationError(f"public skill inventory drift: {counts}")
@@ -1901,7 +1904,7 @@ def validate_definition(repo: Path, definition: dict[str, Any]) -> None:
             continue
         external = declaration.get("external_operations", [])
         if (
-            external != sorted(expected_calls.external_operations)
+            set(external) != expected_calls.external_operations
             or expected_calls.external_operations.intersection(public_calls)
             or expected_calls.external_operations.intersection(declarations)
         ):
@@ -2183,7 +2186,7 @@ def build_bundles(
             candidate_files,
             candidate_modes,
             list(candidate_sources[skill_id].entrypoints),
-            [*declaration["companions"], *direct_external],
+            [*declaration["companions"], *sorted(direct_external)],
             candidate_repository,
             candidate_revision,
         )

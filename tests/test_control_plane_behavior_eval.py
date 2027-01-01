@@ -492,6 +492,18 @@ def test_initializer_rejects_incorrect_external_bindings(change):
         runner.validate_definition(ROOT, definition)
 
 
+def test_initializer_accepts_external_operations_in_any_order():
+    runner = load_runner()
+    definition = json.loads(DEFINITION.read_text())
+    skill = next(
+        row
+        for row in definition["skills"]
+        if row["id"] == "mergecraft:initializing-repositories"
+    )
+    skill["external_operations"] = list(reversed(skill["external_operations"]))
+    runner.validate_definition(ROOT, definition)
+
+
 def test_missing_mergecraft_skill_triggers_topology_drift_error():
     runner = load_runner()
     definition = json.loads(DEFINITION.read_text())
