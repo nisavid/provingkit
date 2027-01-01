@@ -27,6 +27,8 @@ try:
 except ImportError:  # Python can be built without the lzma module.
     lzma = None
 
+from scripts.evidence_transport import _DISABLED_HOOK_EVENTS
+
 
 ROOT = Path(__file__).resolve().parent
 CLI = ROOT.parent / "scripts" / "member_zip.py"
@@ -704,28 +706,36 @@ class MemberZipContract(unittest.TestCase):
             "record": "derivative record digest differs",
         }
         cases = (
-            ("zip", "record", False),
-            ("checksum", "record", False),
-            ("listing", "record", False),
-            ("record", "zip", True),
+            ("zip", "record"),
+            ("checksum", "record"),
+            ("listing", "record"),
+            ("record", "zip"),
         )
         hook = textwrap.dedent('''
             import json
             import os
             original_open = os.open
-            names = set(json.loads(os.environ["MEMBER_ZIP_SWAP_AFTER"]))
+            target = os.lstat(os.environ["MEMBER_ZIP_OUTPUT"])
+            target_identity = (target.st_dev, target.st_ino)
             def open_with_contender(path, flags, mode=0o777, *, dir_fd=None):
                 descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
-                if os.fspath(path) in names and not os.path.exists(os.environ["MEMBER_ZIP_CONTENDER_EVENT"]):
+                opened = os.fstat(descriptor)
+                if ((opened.st_dev, opened.st_ino) == target_identity
+                        and not os.path.exists(os.environ["MEMBER_ZIP_CONTENDER_EVENT"])):
+                    parent = None if dir_fd is None else os.fstat(dir_fd)
                     os.rename(os.environ["MEMBER_ZIP_OUTPUT"], os.environ["MEMBER_ZIP_DISPLACED"])
                     os.rename(os.environ["MEMBER_ZIP_REPLACEMENT"], os.environ["MEMBER_ZIP_OUTPUT"])
                     with open(os.environ["MEMBER_ZIP_CONTENDER_EVENT"], "x") as stream:
-                        json.dump({"replaced_after_opening": os.fspath(path)}, stream)
+                        json.dump({
+                            "replaced_after_opening": os.fspath(path),
+                            "parent_identity": None if parent is None else [parent.st_dev, parent.st_ino],
+                            "opened_identity": [opened.st_dev, opened.st_ino],
+                        }, stream)
                 return descriptor
             os.open = open_with_contender
             os.supports_dir_fd = (os.supports_dir_fd - {original_open}) | {open_with_contender}
         ''')
-        for original_defect, replacement_defect, swap_on_output in cases:
+        for original_defect, replacement_defect in cases:
             with self.subTest(case=original_defect):
                 case_dir = self.base / original_defect
                 case_dir.mkdir(mode=0o700)
@@ -734,13 +744,14 @@ class MemberZipContract(unittest.TestCase):
                 result = self.invoke(parent, output)
                 self.assert_success(result)
                 pin = json.loads(result.stdout)["record_sha256"]
-                derivative_names = sorted(path.name for path in output.iterdir())
                 replacement = case_dir / "replacement"
                 shutil.copytree(output, replacement)
                 replacement.chmod(0o700)
                 defect(original_defect, output)
                 defect(replacement_defect, replacement)
                 original_names = sorted(path.name for path in output.iterdir())
+                original_stat = output.lstat()
+                parent_stat = output.parent.lstat()
                 for directory, reason in ((output, reasons[original_defect]),
                                           (replacement, reasons[replacement_defect])):
                     with self.subTest(alone=directory.name):
@@ -750,17 +761,20 @@ class MemberZipContract(unittest.TestCase):
                 event = case_dir / "contender.json"
                 displaced = case_dir / "displaced"
                 (hooks / "sitecustomize.py").write_text(hook)
-                triggers = [output.name] if swap_on_output else derivative_names
                 result = subprocess.run(
                     [sys.executable, str(CLI), "verify", "--request", str(parent.request_path),
                      "--output", str(output), "--record-sha256", pin],
                     capture_output=True, text=True, timeout=10,
                     env={**os.environ, "PYTHONPATH": str(hooks), "PYTHONDONTWRITEBYTECODE": "1",
                          "MEMBER_ZIP_CONTENDER_EVENT": str(event),
-                         "MEMBER_ZIP_SWAP_AFTER": json.dumps(triggers),
                          "MEMBER_ZIP_OUTPUT": str(output), "MEMBER_ZIP_DISPLACED": str(displaced),
                          "MEMBER_ZIP_REPLACEMENT": str(replacement)})
                 self.assertTrue(event.exists(), result.stdout + result.stderr)
+                self.assertEqual(json.loads(event.read_bytes()), {
+                    "replaced_after_opening": output.name,
+                    "parent_identity": [parent_stat.st_dev, parent_stat.st_ino],
+                    "opened_identity": [original_stat.st_dev, original_stat.st_ino],
+                })
                 self.assertFalse(replacement.exists())
                 self.assertEqual(sorted(path.name for path in displaced.iterdir()), original_names)
                 self.assertNotIn("Traceback", result.stderr)
@@ -1150,7 +1164,12 @@ class MemberZipContract(unittest.TestCase):
     def test_derives_from_projector_packing_and_issuer_output_that_the_test_produces(self):
         """Bind the helper to the real producers, using only a temporary issuance state."""
         checkout = CLI.parents[1]
-        environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        git_home = self.base / "git-home"
+        git_home.mkdir()
+        environment = {
+            **os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+            "HOME": str(git_home), "XDG_CONFIG_HOME": str(git_home),
+        }
 
         def run(command, cwd=None, **variables):
             result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=120,
@@ -1158,18 +1177,19 @@ class MemberZipContract(unittest.TestCase):
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
             return result.stdout
 
-        git_home = self.base / "git-home"
-        git_home.mkdir()
         git_environment = {
             **{key: value for key, value in environment.items() if not key.startswith("GIT_")},
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
-            "HOME": str(git_home), "XDG_CONFIG_HOME": str(git_home),
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
         }
+        disabled_hooks = [arg for event in _DISABLED_HOOK_EVENTS
+                          for arg in ("-c", f"hook.{event}.enabled=false")]
 
         def git(directory, *arguments):
             result = subprocess.run(
                 ["git", "-c", "user.name=Binding Test", "-c", "user.email=binding@example.invalid",
-                 "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}", *arguments],
+                 "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}",
+                 *disabled_hooks, *arguments],
                 cwd=directory, capture_output=True, timeout=120, env=git_environment)
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
             return result.stdout.decode().strip()
