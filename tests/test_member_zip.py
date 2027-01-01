@@ -27,8 +27,6 @@ try:
 except ImportError:  # Python can be built without the lzma module.
     lzma = None
 
-from scripts.evidence_transport import _DISABLED_HOOK_EVENTS
-
 
 ROOT = Path(__file__).resolve().parent
 CLI = ROOT.parent / "scripts" / "member_zip.py"
@@ -1167,8 +1165,11 @@ class MemberZipContract(unittest.TestCase):
         git_home = self.base / "git-home"
         git_home.mkdir()
         environment = {
-            **os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+            **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+            "PYTHONDONTWRITEBYTECODE": "1",
             "HOME": str(git_home), "XDG_CONFIG_HOME": str(git_home),
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
         }
 
         def run(command, cwd=None, **variables):
@@ -1177,22 +1178,11 @@ class MemberZipContract(unittest.TestCase):
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
             return result.stdout
 
-        git_environment = {
-            **{key: value for key, value in environment.items() if not key.startswith("GIT_")},
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_SYSTEM": os.devnull,
-        }
-        disabled_hooks = [arg for event in _DISABLED_HOOK_EVENTS
-                          for arg in ("-c", f"hook.{event}.enabled=false")]
-
         def git(directory, *arguments):
-            result = subprocess.run(
+            return run(
                 ["git", "-c", "user.name=Binding Test", "-c", "user.email=binding@example.invalid",
-                 "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}",
-                 *disabled_hooks, *arguments],
-                cwd=directory, capture_output=True, timeout=120, env=git_environment)
-            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
-            return result.stdout.decode().strip()
+                 "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}", *arguments],
+                cwd=directory).decode().strip()
 
         policy_bytes = (checkout / "release/artifact-projection-policy-v1.json").read_bytes()
         policy = json.loads(policy_bytes)
@@ -1219,7 +1209,7 @@ class MemberZipContract(unittest.TestCase):
             (member_source / name).parent.mkdir(parents=True, exist_ok=True)
             (member_source / name).write_bytes(data)
         (member_source / "skills/do/run.py").chmod(0o755)
-        git(source, "init", "-q")
+        git(source, "init", "--template=", "-q")
         git(source, "add", ".")
         git(source, "commit", "-qm", "test: binding product source")
         commit = git(source, "rev-parse", "HEAD")
@@ -1247,6 +1237,7 @@ class MemberZipContract(unittest.TestCase):
         targets = ("agent-plugins", "claude", "cursor")
         trees, modes = self.base / "trees", self.base / "modes"
         trees.mkdir()
+        trees.chmod(0o755)
         modes.mkdir()
         for target in targets:
             tree = trees / target
@@ -1271,7 +1262,7 @@ class MemberZipContract(unittest.TestCase):
 
         transport = self.base / "transport"
         transport.mkdir()
-        git(transport, "init", "-q")
+        git(transport, "init", "--template=", "-q")
         git(transport, "commit", "--allow-empty", "-qm", "test: transport base")
         base = git(transport, "rev-parse", "HEAD")
         shutil.copytree(stage / "ad-hoc", transport / "ad-hoc")
