@@ -464,9 +464,11 @@ The helper has these limits:
   establish ancestor ownership.
 - `verify` opens the output directory once and reads every file and the
   directory listing through that opening, so replacing the directory during a
-  run cannot mix files from two directories. It does not detect a process
-  running as the current user that renames or rewrites entries inside the
-  output while `verify` runs, and it cannot prevent changes afterwards.
+  run cannot mix files from two directories; the result describes the directory
+  `verify` opened, which may no longer be the one at that path. It does not
+  detect a process running as the current user that renames or rewrites entries
+  inside the output while `verify` runs, and it cannot prevent changes
+  afterwards.
 - It opens every path it reads or writes, including its own file, without
   following symlinks, and rejects a path with a symlink in any component.
   Relative paths, including those in the request, resolve against the current

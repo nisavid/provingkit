@@ -683,35 +683,37 @@ class MemberZipContract(unittest.TestCase):
                 self.assert_rejected(self.invoke(parent, output, "verify", pin))
 
     def test_verify_reads_one_output_directory_when_it_is_replaced_during_the_run(self):
-        parent = SyntheticParent(self.base / "parent")
-        output = self.base / "output"
-        result = self.invoke(parent, output)
-        self.assert_success(result)
-        pin = json.loads(result.stdout)["record_sha256"]
-        names = sorted(path.name for path in output.iterdir())
-        zip_name = next(name for name in names if name.endswith(".zip"))
-        replacement = self.base / "replacement"
-        shutil.copytree(output, replacement)
-        replacement.chmod(0o700)
-        with (output / zip_name).open("ab") as stream:
-            stream.write(b"trailing bytes")
-        record_path = replacement / "DERIVATIVE.json"
-        record = json.loads(record_path.read_bytes())
-        record["member_root"]["mode"] = "0777"
-        record_path.write_bytes(encoded(record))
-        for directory, reason in ((output, "ZIP digest or sidecar differs"),
-                                  (replacement, "derivative record digest differs")):
-            with self.subTest(alone=directory.name):
-                self.assert_rejected(self.invoke(parent, directory, "verify", pin), reason)
-        hooks = self.base / "hooks"
-        hooks.mkdir()
-        event = self.base / "contender.json"
-        displaced = self.base / "displaced"
-        (hooks / "sitecustomize.py").write_text(textwrap.dedent('''
+        def defect(kind, directory):
+            if kind == "zip":
+                with next(directory.glob("*.zip")).open("ab") as stream:
+                    stream.write(b"trailing bytes")
+            elif kind == "checksum":
+                next(directory.glob("*.sha256")).write_bytes(b"wrong\n")
+            elif kind == "listing":
+                (directory / "unexpected").write_bytes(b"extra")
+            else:
+                record_path = directory / "DERIVATIVE.json"
+                record = json.loads(record_path.read_bytes())
+                record["member_root"]["mode"] = "0777"
+                record_path.write_bytes(encoded(record))
+
+        reasons = {
+            "zip": "ZIP digest or sidecar differs",
+            "checksum": "ZIP digest or sidecar differs",
+            "listing": "derivative output inventory differs",
+            "record": "derivative record digest differs",
+        }
+        cases = (
+            ("zip", "record", False),
+            ("checksum", "record", False),
+            ("listing", "record", False),
+            ("record", "zip", True),
+        )
+        hook = textwrap.dedent('''
             import json
             import os
             original_open = os.open
-            names = set(json.loads(os.environ["MEMBER_ZIP_DERIVATIVE_NAMES"]))
+            names = set(json.loads(os.environ["MEMBER_ZIP_SWAP_AFTER"]))
             def open_with_contender(path, flags, mode=0o777, *, dir_fd=None):
                 descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
                 if os.fspath(path) in names and not os.path.exists(os.environ["MEMBER_ZIP_CONTENDER_EVENT"]):
@@ -722,20 +724,47 @@ class MemberZipContract(unittest.TestCase):
                 return descriptor
             os.open = open_with_contender
             os.supports_dir_fd = (os.supports_dir_fd - {original_open}) | {open_with_contender}
-        '''))
-        result = subprocess.run([sys.executable, str(CLI), "verify", "--request", str(parent.request_path),
-                                 "--output", str(output), "--record-sha256", pin],
-                                capture_output=True, text=True, timeout=10,
-                                env={**os.environ, "PYTHONPATH": str(hooks), "PYTHONDONTWRITEBYTECODE": "1",
-                                     "MEMBER_ZIP_CONTENDER_EVENT": str(event),
-                                     "MEMBER_ZIP_DERIVATIVE_NAMES": json.dumps(names),
-                                     "MEMBER_ZIP_OUTPUT": str(output), "MEMBER_ZIP_DISPLACED": str(displaced),
-                                     "MEMBER_ZIP_REPLACEMENT": str(replacement)})
-        self.assertTrue(event.exists(), result.stdout + result.stderr)
-        self.assertFalse(replacement.exists())
-        self.assertEqual(sorted(path.name for path in displaced.iterdir()), names)
-        self.assertNotIn("Traceback", result.stderr)
-        self.assert_rejected(result, "ZIP")
+        ''')
+        for original_defect, replacement_defect, swap_on_output in cases:
+            with self.subTest(case=original_defect):
+                case_dir = self.base / original_defect
+                case_dir.mkdir(mode=0o700)
+                parent = SyntheticParent(case_dir / "parent")
+                output = case_dir / "derivative-output"
+                result = self.invoke(parent, output)
+                self.assert_success(result)
+                pin = json.loads(result.stdout)["record_sha256"]
+                derivative_names = sorted(path.name for path in output.iterdir())
+                replacement = case_dir / "replacement"
+                shutil.copytree(output, replacement)
+                replacement.chmod(0o700)
+                defect(original_defect, output)
+                defect(replacement_defect, replacement)
+                original_names = sorted(path.name for path in output.iterdir())
+                for directory, reason in ((output, reasons[original_defect]),
+                                          (replacement, reasons[replacement_defect])):
+                    with self.subTest(alone=directory.name):
+                        self.assert_rejected(self.invoke(parent, directory, "verify", pin), reason)
+                hooks = case_dir / "hooks"
+                hooks.mkdir()
+                event = case_dir / "contender.json"
+                displaced = case_dir / "displaced"
+                (hooks / "sitecustomize.py").write_text(hook)
+                triggers = [output.name] if swap_on_output else derivative_names
+                result = subprocess.run(
+                    [sys.executable, str(CLI), "verify", "--request", str(parent.request_path),
+                     "--output", str(output), "--record-sha256", pin],
+                    capture_output=True, text=True, timeout=10,
+                    env={**os.environ, "PYTHONPATH": str(hooks), "PYTHONDONTWRITEBYTECODE": "1",
+                         "MEMBER_ZIP_CONTENDER_EVENT": str(event),
+                         "MEMBER_ZIP_SWAP_AFTER": json.dumps(triggers),
+                         "MEMBER_ZIP_OUTPUT": str(output), "MEMBER_ZIP_DISPLACED": str(displaced),
+                         "MEMBER_ZIP_REPLACEMENT": str(replacement)})
+                self.assertTrue(event.exists(), result.stdout + result.stderr)
+                self.assertFalse(replacement.exists())
+                self.assertEqual(sorted(path.name for path in displaced.iterdir()), original_names)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assert_rejected(result, reasons[original_defect])
 
     def test_verify_rejects_a_damaged_lzma_entry_as_json_and_still_accepts_the_canonical_zip(self):
         if lzma is None:
@@ -1129,9 +1158,21 @@ class MemberZipContract(unittest.TestCase):
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
             return result.stdout
 
+        git_home = self.base / "git-home"
+        git_home.mkdir()
+        git_environment = {
+            **{key: value for key, value in environment.items() if not key.startswith("GIT_")},
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+            "HOME": str(git_home), "XDG_CONFIG_HOME": str(git_home),
+        }
+
         def git(directory, *arguments):
-            return run(["git", "-c", "user.name=Binding Test", "-c", "user.email=binding@example.invalid",
-                        "-c", "commit.gpgsign=false", *arguments], cwd=directory).decode().strip()
+            result = subprocess.run(
+                ["git", "-c", "user.name=Binding Test", "-c", "user.email=binding@example.invalid",
+                 "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}", *arguments],
+                cwd=directory, capture_output=True, timeout=120, env=git_environment)
+            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
+            return result.stdout.decode().strip()
 
         policy_bytes = (checkout / "release/artifact-projection-policy-v1.json").read_bytes()
         policy = json.loads(policy_bytes)
