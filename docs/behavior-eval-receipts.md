@@ -389,6 +389,15 @@ match the selected profile. A prepared Receipt may omit `method`; dispatch does
 not edit its original bytes. P957 also supports normalized descriptors; only P24
 supports per-case delivery declarations.
 
+These are historical compatibility profiles, not profiles for Receipts produced
+by the current processor. A newly produced Receipt can pass ordinary
+`behavior_eval_inventory.py check` at the reviewed head, but will fail
+`check-landed` with `reviewed-receipt-mismatch` (cause `processing-mismatch`)
+when bound to either historical profile. Use the ordinary `check` workflow for
+new Receipts; do not relabel their processor as a historical profile. The
+redesigned landing check is tracked in
+[issue #33](https://github.com/nisavid/provingkit/issues/33).
+
 Historical checking materializes the registered unchanged files, verifies bytes
 and executable modes, and invokes their public `check` at S/S with the selected
 consumer explicitly required. It uses Python 3.13 or later and `jsonschema==4.26.0`,

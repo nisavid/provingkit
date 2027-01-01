@@ -133,9 +133,13 @@ class ProfileCorrespondenceTests(unittest.TestCase):
         for path in ("plugins/{}", "release/plugin-content-locks/{}.json"):
             (case.repo / path.format(old)).rename(case.repo / path.format(new))
 
-    def landed_fixture(self, profile="p24", *, renamed_from=None):
+    def landed_fixture(self, profile="p24", *, renamed_from=None, current_processing=False):
         """Build B, S, H, and C; with a former name, only B still uses it."""
         case = self.fixture(profile)
+        if current_processing:
+            source = Path(__file__).resolve().parents[1]
+            for path in PROCESSING_FILES:
+                (case.repo / path).write_bytes((source / path).read_bytes())
         case.write(inventory.DEFINITION, {"membership": {"members": [
             {"id": "example", "content_identity": {"path": "release/plugin-content-locks/example.json"}}]}})
         case.write("plugins/example/topology.json", {"skills": {"writing": {}}})
@@ -216,6 +220,23 @@ class ProfileCorrespondenceTests(unittest.TestCase):
         for side in ("reviewed", "landed"):
             self.assertEqual([(row["old"], row["new"]) for row in result["comparisons"][side]["applied_renames"]],
                              [("former", "example")])
+
+    def test_current_processing_passes_check_but_not_check_landed(self):
+        """A newly produced Receipt is not a registered historical Receipt."""
+        for profile in PROFILES:
+            for renamed_from in (None, "former"):
+                with self.subTest(profile=profile, renamed_from=renamed_from):
+                    case, context, landing = self.landed_fixture(
+                        profile, renamed_from=renamed_from, current_processing=True)
+                    ordinary = inventory.check(case.repo, context["original_base"],
+                                               context["reviewed_head"], context["receipt_root"])
+                    self.assertEqual(ordinary["status"], "pass", ordinary)
+                    result = inventory.check_landed(case.repo, context=context, landing=landing)
+                    self.assertEqual(result["status"], "fail", result)
+                    self.assertEqual(len(result["skills"]), 1, result)
+                    row = result["skills"][0]
+                    self.assertEqual(row["reason_code"], "reviewed-receipt-mismatch", row)
+                    self.assertEqual(row["cause"], "processing-mismatch", row)
 
     def test_normalized_prepared_p957_executes_its_matching_profile(self):
         case, context, landing = self.landed_fixture("p957")
