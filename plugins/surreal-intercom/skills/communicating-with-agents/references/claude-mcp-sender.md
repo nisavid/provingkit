@@ -92,16 +92,19 @@ evidence before use.
 ## Find the named recipient
 
 A name request makes one `ListAgents` call before it can call `SendMessage`.
-The result's single text item must be a JSON object with exactly `listing`,
+The result's single text item must be a JSON object carrying at least `listing`,
 `sections`, and `notes`, as the sender's own `claude mcp serve` child returns
-it. `notes` must be empty. `sections` must hold exactly one object with exactly
-`kind: "sessions"`, an integer `total` equal to its row count, and `rows`, each
-with exactly the string fields `name`, `ref`, `type`, and `status`. The JSON may
-not repeat a member or carry a non-finite number. The `listing` text is the
-peer heading followed by its rows, one per line, with no caller line, blank
-line, or footer. Its rows must equal the structured rows in order: the same
-name, reference, `interactive` type, and status. The names and references below
-are synthetic.
+it. `notes` must be empty. `sections` must hold at most one object, whose
+`kind` is `sessions`, whose optional `source` (absent from the listings recorded
+through Claude Code 2.1.347, present in those from 2.1.353 on) is `peers` when
+present, whose integer `total` equals its row count, and whose `rows` are JSON
+objects carrying string `name` and optional string or null `ref`, `type`, and
+`status`. The JSON may not repeat a member or carry a non-finite number. The
+`listing` text is the peer heading followed by its rows, one per line, with no
+caller line, blank line, or footer. Each text row must align in order with its
+structured row on name, reference, `interactive` type (for addressable rows),
+and status whenever both sides supply a non-empty status string. The names and
+references below are synthetic.
 
 ```json
 {
@@ -122,59 +125,155 @@ Peer sessions (2):
   Second Peer [bb34cd]  ·  interactive  ·  waiting  ·  Claude Desktop session  ·  started 3m ago
 ```
 
-The first line must be the peer heading, and it must declare the exact
-positive row count. Each row uses two leading spaces, a name and a required
-six-digit lowercase hexadecimal reference, `interactive`, a status,
-`Claude Desktop session`, and `started <age> ago`. The status is `idle`,
-`busy`, `waiting`, or `shell`: the session-registry status domain that
-Claude Code 2.1.330 through 2.1.332 define and that `ListAgents` prints. The
-interactive presence writer reports `shell` for an idle session with an
-unfinished background shell task; the SDK writer reports only `busy`,
-`waiting`, or `idle`. The field separator is a middle dot with two spaces on
-each side. A middle dot with single spaces can be part of a name. Row names
-must fit the name bounds and contain no field separators or listing control
-text, including headings, caller lines, footer text, and notices about
-missing, hidden, or unreadable sessions. Unpaired surrogates in any peer name
-refuse the whole listing.
+When `ListAgents` reports an empty directory with a truthy `nobodyListed`
+marker (`true` or the exact string `No reachable agents.`), `listing` equal to
+exact `No reachable agents.`, empty `notes`, no completeness or place refusal
+fields, and either empty `sections` or a single empty `sessions` section
+(`total: 0`, `rows: []`, optional `source: "peers"`), the sender refuses
+directly as `no_matching_local_row` before any `SendMessage` call. Any extra
+sentence, control phrase, non-empty `notes`, or non-empty section alongside
+`nobodyListed` refuses as `listing_incomplete`.
 
-The Claude Code 2.1.331 duration formatter in `mostSignificantOnly` mode
-emits an integer with an `s`, `m`, `h`, or `d` suffix. The profile keeps
-`0s` and positive integers of up to nine digits without zero padding. The
-section count has the same nine-digit bound.
+The first line of a non-empty listing must be the peer heading, and it must
+declare the exact positive row count (up to nine digits without zero padding).
+Each addressable row uses two leading spaces, a readable name and a required
+six-digit lowercase hexadecimal reference, `interactive`, an optional non-empty
+status segment, and `Claude Desktop session`, followed by optional trailing
+display segments: `started <age> ago`, where the age is one number and any
+duration unit, or other text. The sender does not use `status` or trailing text
+to choose a peer. On the requested row, trailing text other than
+`started <age> ago` changes only the form of the address, as described below.
+Known statuses from Claude Code 2.1.330 through 2.1.332 are `idle`, `busy`,
+`waiting`, and `shell` (the interactive presence writer reports `shell` for an
+idle session with an unfinished background shell task; the SDK writer reports
+only `busy`, `waiting`, or `idle`). A row whose structured `status` is absent or
+`null` is still accepted when both sides verify `name`, six-hex `ref`,
+`interactive`, and `Claude Desktop session`, in either the four-segment layout
+(omitting the status segment) or the five-segment layout (printing a non-empty
+status token). Both missing-status text layouts are provisional guesses until a
+live missing-status text line is observed and recorded. The field separator is a
+middle dot with two spaces on each side; a middle dot with single spaces can be
+part of a name. Row names must fit the name bounds and contain no field
+separators or listing control text, including headings, caller lines, footer
+text, and notices about missing, hidden, or unreadable sessions. Control
+characters, line separators, and unpaired surrogates anywhere in a row refuse
+the whole listing.
 
-An altered, missing, or repeated part, extra line, blank line, caller line,
-footer, unsupported row, other section, note, empty-list form, title block, or
-pagination footer refuses the entire listing before any `SendMessage` call.
-A `ListAgents` call that fails, runs out of time, or returns an outer reply
-with duplicate members or non-finite numbers records `listing_failed`.
-A result outside the supported tool-result shape above, or with other than
-exactly one text item, records `unsupported_listing_result`, and a supported
-result flagged as an error records `listing_error`. The sender then checks the
-result in this order. The first check that fails records its reason, so each
-refused listing has exactly one reason:
+Unfamiliar JSON fields—including keys inside nested objects and lists under
+those fields—are split into words at capital-letter boundaries, underscores,
+hyphens, and non-letter separators and matched by whole word without regard to
+case. Values are compared as whole values rather than searched inside free
+text. An empty or falsy value (`null`, `false`, `0`, `""`, `[]`, `{}`, or a
+nested container whose leaves are all empty/falsy) says nothing and does not
+refuse, except in a `source` field, where any value but `peers` refuses:
+
+- **Completeness** (top-level and section -> `listing_incomplete`): words
+  `cursor`, `next`, `more`, `truncated`, `truncation`, `incomplete`, `partial`,
+  `omitted`, `hidden`, `skipped`, `missing`, `dropped`, `excluded`,
+  `unavailable`, `unreadable`, `failed`, `failure`, `failures`, `error`,
+  `errors`, `warning`, `warnings`, `notes`, `note`, `paging`, `pagination`,
+  `continuation`, `filtered`, `withheld`, `unlisted`, `remaining`, `capped`,
+  `clipped`. Unfamiliar string values at top level or in the section also
+  refuse as `listing_incomplete` if they match `LISTING_CONTROL_TEXT`.
+- **Place** (top-level, section, and target row -> `unrecognized_listing`):
+  words `remote`, `cloud`, `machine`, `host`, `hostname`, `device`, `account`,
+  and any `source` field whose value is not `peers`. On the target row, a whole
+  string value (in an unfamiliar field, an unknown status token, or a trailing
+  segment) that equals one place word also refuses as `unrecognized_listing`.
+- **Changed name** (target row and non-target checks ->
+  `unrecognized_listing`): words `former`, `formerly`, `previous`,
+  `previously`, `renamed`, `rename`, `alias`, `aliases`, `prev`, `prior`. On
+  the target row, any non-empty changed-name field refuses. On another row, a
+  changed-name field refuses only when a whole string value in it, at any
+  depth, equals the requested name or is cut short (`…` / `...`) to a beginning
+  of the requested name.
+- **Unfamiliar JSON values at any depth** (top-level, section, or another row
+  -> `unrecognized_listing`): any whole string value that equals the requested
+  name or starts with the requested name followed by ` [` refuses.
+- **Text fields after the first, on any row** (`unrecognized_listing`): refuse
+  only when the field reads `says it was <name>`, with or without the ending
+  ` until <age> ago`. On the target row, any such field refuses. On another
+  row, it refuses when `<name>`, read with and without that ending, equals the
+  requested name, starts with it followed by ` [`, or is cut short (`…` /
+  `...`) to a beginning of it. A cut inside the ending, after the whole
+  requested name, refuses too. The phrase was recorded from earlier Claude Code
+  versions; the program files of 2.1.347, 2.1.353, and 2.1.358 do not contain
+  it as row text.
+
+Every other unfamiliar JSON field is ignored. Known limits: a name shortened
+in the middle (such as `al…ha`) and a completeness field whose name gives no
+sign of it (such as `limitReached`) are not detected, and only the recorded
+field list shows that an unfamiliar field appeared. If the listing cuts a
+row's own name short (such as `alp…` for `alpha`), the sender treats it as a
+different name. These accepted limits also remain:
+
+- Page counts (such as `page` and `totalPages`), `complete: false`,
+  `isComplete: false`, `local: false`, and `nonLocal: true` are ignored; no
+  Claude Code version is known to send them.
+- Another session whose Claude Desktop title equals the requested name does not
+  refuse the send, because the name is the address and the title is not.
+- A former name used as a JSON key, `Remote Control` as a value, and a note
+  inside a row's JSON that the listing is incomplete are not detected.
+
+Once listing begins, the sender records the deduplicated outer names of
+ignored unfamiliar JSON fields—never their values—in `ignored_fields` in both
+the CLI result and the mailbox's `possible_submission` or `not_delivered`
+evidence (capped at 32 field names of at most 64 characters each). When an
+unfamiliar field (including a nested key) causes refusal, the `refused`
+observation detail names the refusing field or dotted field path without echoing
+its value.
+
+An altered, missing, or repeated required part, extra line, blank line, caller
+line, footer, other section, note, non-empty field named by a completeness word
+above, title block, or unverified empty listing refuses the entire listing
+before any `SendMessage` call. A `ListAgents` call that fails, runs out of
+time, or returns an outer reply with duplicate members or non-finite numbers
+records `listing_failed`. A result outside the supported tool-result shape
+above, or with other than exactly one text item, records
+`unsupported_listing_result`, and a supported result flagged as an error records
+`listing_error`. The sender then checks the result in this order. The first
+check that fails records its reason, so each refused listing has exactly one
+reason:
 
 1. The text item must decode, with no repeated member or non-finite number,
-   to an object with exactly the members and member types above: a string
-   `listing`, `sections` and `notes` lists, each section's string `kind`,
-   integer `total`, and `rows` list, and each row's four string fields.
-   Anything else records `unsupported_listing_result`.
-2. Any entry in `notes` records `listing_incomplete`.
-3. A second section, or a section whose `kind` is not `sessions`, records
-   `unrecognized_listing`.
-4. A missing section, or a section `total` that differs from its row count,
-   records `listing_incomplete`.
+   to an object with the required members and core member types above: string
+   `listing`, `sections` and `notes` lists, optional Boolean, string, or `null`
+   `nobodyListed`, each section's string `kind`, non-negative integer `total`,
+   optional string `source`, and `rows` list of objects whose optional `ref`,
+   `type`, and `status` members are strings or `null`. Anything else records
+   `unsupported_listing_result`.
+2. Any entry in top-level `notes`, or any non-empty unfamiliar completeness
+   field (including nested keys) at top level, records `listing_incomplete`.
+   Any non-empty unfamiliar place field or non-`peers` `source` at top level
+   records `unrecognized_listing`.
+3. A second section, a section whose `kind` is not `sessions`, or a section
+   whose `source` is present and not `peers` records `unrecognized_listing`.
+   Any non-empty unfamiliar completeness field (including section `notes` and
+   nested keys) in the section records `listing_incomplete`; any non-empty
+   unfamiliar place field in the section records `unrecognized_listing`.
+4. A verified empty `nobodyListed` payload records `no_matching_local_row`; a
+   contradictory or embellished `nobodyListed` payload records
+   `listing_incomplete`. Otherwise, a missing section or a section `total` that
+   differs from its row count records `listing_incomplete`.
 5. A first text line that is not a peer heading with a positive count records
    `unrecognized_listing`.
 6. Any empty line, including one left by a trailing newline, records
    `listing_incomplete`.
 7. Row by row, in order, a line that repeats an earlier row records
-   `listing_incomplete`. A line outside the row form, a label outside the
-   profile, or an unreadable label that could carry the requested name records
-   `unrecognized_listing`.
-8. A heading total that differs from the row count records
-   `listing_incomplete`.
-9. Text rows that differ from the structured rows in order, name, reference,
-   type, or status record `listing_incomplete`.
+   `listing_incomplete`. Bad indentation, unsafe characters, embedded control
+   text, or an unsupported label records `unrecognized_listing`. Any mismatch
+   between the text row and its paired structured row (on exact name parity
+   when a six-hex reference is present, label alignment otherwise, both-present
+   reference, normal-row `interactive` type, or both-present non-empty status)
+   records `listing_incomplete`. Any row whose text label or structured name
+   equals the requested name, or starts with it followed by ` [`, must be an
+   exact addressable match for the requested name and pass every check above
+   for the target row, or it records `unrecognized_listing` (even if its layout
+   otherwise looks normal). Any other row records `unrecognized_listing` only
+   when a text field after the first or an unfamiliar JSON field refuses under
+   the rules above.
+8. A heading total or structured row count that differs from the text row count
+   records `listing_incomplete`.
 
 The `claude mcp serve` child has no session of its own, so its layout names
 no caller: the sender has no caller name or reference to compare and refuses
@@ -184,22 +283,41 @@ row is an ordinary peer row, and a request for its name addresses it; the
 caller must not request its own name. A name or selection that matches no
 row, or matches more than one, refuses as described below.
 
-In a row with the complete observed form and a valid reference, a title
-containing a square bracket or starting with `(` is unreadable. The sender
-skips it only when its first field, including the bracketed reference,
-neither equals the requested name nor starts with the requested name
-followed by a space and `[`. Otherwise it refuses the whole send as
-`unrecognized_listing`. A shortened row or one missing its six-digit
-reference is outside the form. Embedded control text causes refusal even on
-rows whose titles are unreadable.
-Skipped rows count toward the peer total. Once listing begins,
-`unreadable_rows` records how many rows were skipped, in the sender result
-and in the possible-submission or `not_delivered` record. A refusal retains
-only the skips already counted.
+A row that fails the normal addressable local-interactive shape—such as a title
+containing a square bracket or starting with `(`, a background row, a row
+missing its six-digit reference or `Claude Desktop session`, or an unfamiliar
+missing-status text layout—is skipped only when all six conditions hold:
+
+1. Whole-row safety passes (no duplicate line, exact two-space indentation
+   followed by a non-space, no control characters or unpaired surrogates, and
+   no embedded listing control text).
+2. The text row and structured row agree on the label and on any six-digit
+   reference present on both sides (any disagreement refuses as
+   `listing_incomplete`).
+3. Its structured name neither equals the requested name nor starts with the
+   requested name followed by a space and `[`.
+4. Its text first field and parsed label satisfy the same non-collision check.
+5. No identity contradiction appears between text and structured fields.
+6. Whole-value checks pass on unfamiliar JSON fields (no whole string equals
+   the requested name or starts with `<name> [`, and no changed-name field
+   matches or cut-short-prefixes the requested name), and no text field after
+   the first refuses under the `says it was <name>` rule above. This sixth
+   condition applies to every non-target row, normal rows included.
+
+Otherwise the sender refuses the whole send as `unrecognized_listing`. On the
+target row itself, a `says it was ...` field refuses wherever it stands,
+including in a trailing segment. Skipped rows count toward the peer total. Once
+listing begins, `unreadable_rows` records how many rows were skipped and
+`ignored_fields` records which unfamiliar field names were ignored, in both the
+sender result and the possible-submission or `not_delivered` record. A refusal
+retains only the skips and ignored field names already recorded.
 
 A name that matches no row records `no_matching_local_row`. If exactly one
-local row carries the name, the sender uses that row's bare name. A selection
-then checks the reference and leaves the address bare. With several rows
+local row carries the name, the sender uses that row's bare name, and a
+selection only checks the reference. If that row carries trailing text other
+than `started <age> ago`, the sender uses `name [ref]` instead, whether or not
+a selection was given. Claude Code can say there that the name alone is not
+enough, and the sender does not depend on its wording. With several rows
 carrying the name, the sender requires a selection and builds `name [ref]`
 from the selected row. It records `ambiguous_name` when no selection is
 given. A selected reference that matches no row for that name records
@@ -214,19 +332,23 @@ shares and its qualified address fits the destination and call-frame limits.
 
 Before listing, `prepare` and the sender check the bare frame without a
 selection and the qualified frame with a selection. This budgets for a
-second row appearing before send. The sender checks the actual frame again
-after resolution. A 300-UTF-16-unit name fits the destination limit bare
-and fails the pre-listing check with a reference. A 4,096-byte bare frame
-fits the pipe limit, and `prepare` refuses the 4,105-byte qualified frame.
+second row appearing before send. After resolution, the sender checks the
+actual address and frame again. If a row's trailing text calls for `name [ref]`
+and that longer address does not fit, the sender refuses before `SendMessage`
+with `destination_constraint_violation` or `control_frame_limit`. A
+300-UTF-16-unit name fits the destination limit bare and fails with a
+reference. A 4,096-byte bare frame fits the pipe limit, and the 4,105-byte
+qualified frame does not.
 
 On the name path the planned recipient's `thread_id` is the name as the listing
 prints it. That name is a label the recipient session chose, not a session
 identifier, and nothing authenticates it: the equality binds the mailbox record
 to the address, not to a session. The attempt's possible-submission record
-keeps the row it addressed, with its name, reference, and kind. A row that alone
-carries its name is addressed by the bare name; another session can take the
-same name between the listing and the call, and what the tool does then is known
-only from its description.
+keeps the row it addressed, with its name, reference, kind, and `extra_text`,
+which says whether the row carried trailing text other than `started <age> ago`.
+When the bare name is the address, another session can take the same name
+between the listing and the call, and what the tool does then is known only from
+its description.
 
 `prepare` and the sender both refuse a name the listing profile cannot read
 as `invalid_name` before publication, claim, or listing. Names must fit within
