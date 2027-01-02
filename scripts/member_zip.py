@@ -56,11 +56,11 @@ def decode(raw, label):
         raise ValueError(f"{label}: {error}") from error
 
 
-def check_output_directory(descriptor, *, immediate):
+def check_output_directory(descriptor, *, immediate, label="output parent"):
     metadata = os.fstat(descriptor)
     if immediate:
         if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
-            raise ValueError("output parent must be owned by the current user and private to that user")
+            raise ValueError(f"{label} must be owned by the current user and private to that user")
     elif metadata.st_mode & 0o022 and not metadata.st_mode & stat.S_ISVTX:
         raise ValueError("output ancestor must exclude non-sticky shared writes")
 
@@ -89,13 +89,17 @@ def parent_descriptor(path, *, for_output=False):
         os.close(descriptor)
 
 
+def read_regular_at(parent, name):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("input evidence must be a regular file")
+        return stream.read()
+
+
 def regular_bytes(path):
     with parent_descriptor(path) as (parent, name):
-        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("input evidence must be a regular file")
-            return stream.read()
+        return read_regular_at(parent, name)
 
 
 def write_fresh(output, files):
@@ -112,11 +116,14 @@ def write_fresh(output, files):
             os.close(directory)
 
 
-def output_inventory(output):
-    with parent_descriptor(Path(output) / "unused", for_output=True) as (parent, _):
-        directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+@contextmanager
+def output_directory(output):
+    """Open the output once, so a replacement at its path cannot mix directories."""
+    with parent_descriptor(output, for_output=True) as (parent, name):
+        directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         try:
-            return set(os.listdir(directory))
+            check_output_directory(directory, immediate=True, label="output directory")
+            yield directory
         finally:
             os.close(directory)
 
@@ -231,10 +238,13 @@ def check_identity(request, receipt, entries):
     identity = request["identity"]
     source = receipt.get("source", {})
     delivery = {key: identity[key] for key in ("version", "request_id", "preparation_sha256")}
+    # The projector abbreviates with `git rev-parse --short=12`, which lengthens an ambiguous prefix.
+    label = source.get("preview_label") if isinstance(source, dict) else None
+    abbreviation = re.fullmatch(r"preview-([0-9a-f]{12,40})", label) if isinstance(label, str) else None
     if (receipt.get("schema") != "provingkit-artifact-receipt-v1"
             or not isinstance(source, dict) or source.get("commit") != identity["source_commit"]
             or source.get("repository") != "https://github.com/nisavid/provingkit"
-            or source.get("preview_label") != "preview-" + identity["source_commit"][:12]
+            or abbreviation is None or not identity["source_commit"].startswith(abbreviation.group(1))
             or source.get("channel") not in ("main", "preview", "release")
             or receipt.get("builder") != {"name": "provingkit-artifact-projector-v1",
                                            "revision": identity["projector_revision"]}
@@ -279,6 +289,43 @@ def check_identity(request, receipt, entries):
             raise ValueError("parent catalog member identity differs")
 
 
+def gzip_payload(raw):
+    """Decompress exactly one complete gzip member, checking its CRC-32 and length trailer."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        payload = decompressor.decompress(raw)
+    except zlib.error as error:
+        raise ValueError(f"parent archive gzip stream is damaged: {error}") from error
+    if not decompressor.eof or decompressor.unused_data:
+        raise ValueError("parent archive must be exactly one complete gzip stream")
+    return payload
+
+
+HEADER_FIELDS = (("type", 156, 157), ("name", 0, 100), ("mode", 100, 108), ("uid", 108, 116),
+                 ("gid", 116, 124), ("size", 124, 136), ("mtime", 136, 148), ("linkname", 157, 257),
+                 ("magic", 257, 265), ("uname", 265, 297), ("gname", 297, 329), ("devmajor", 329, 337),
+                 ("devminor", 337, 345), ("prefix", 345, 500), ("padding", 500, 512), ("checksum", 148, 156))
+
+
+def header_difference(headers, expected):
+    """Name where an entry's header blocks first differ from those the packing recipe writes.
+
+    The type comes first because another header type makes the other fields incomparable, and the
+    checksum last because any other difference changes it too.
+    """
+    block = tarfile.BLOCKSIZE
+    for start in range(0, min(len(headers), len(expected)), block):
+        got, want = headers[start:start + block], expected[start:start + block]
+        if got == want:
+            continue
+        main = start == len(expected) - block
+        if not main and start:
+            return "long name"
+        field = next(name for name, low, high in HEADER_FIELDS if got[low:high] != want[low:high])
+        return ("" if main else "long-name header ") + field + " field"
+    return "number of header blocks"  # Python's reader cannot yield such an entry; never an empty reason.
+
+
 def selected_parent(request):
     parent = request["parent"]
     raw = {label: regular_bytes(row["path"]) for label, row in parent.items()}
@@ -289,14 +336,30 @@ def selected_parent(request):
     entries = {}
     expected_root = (f"provingkit-ad-hoc-{request['identity']['source_commit']}-"
                      f"{request['identity']['version']}-{request['target']}")
-    with tarfile.open(fileobj=io.BytesIO(raw["archive"]), mode="r:gz") as archive:
+    payload = gzip_payload(raw["archive"])
+    position = end = 0
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for entry in archive:
+            if entry.size < 0:  # Some supported Python releases yield such an entry.
+                raise ValueError(f"parent archive entry has a negative size: {entry.name!r}")
             name = entry.name.removesuffix("/") if entry.isdir() else entry.name
-            if (not safe_relative(name) or name.split("/", 1)[0] != expected_root
-                    or not (entry.isdir() or entry.type in (tarfile.REGTYPE, tarfile.AREGTYPE))
-                    or entry.sparse is not None or not 0 <= entry.mode <= 0o7777
-                    or (entry.isdir() and entry.size != 0)):
-                raise ValueError(f"parent archive path, kind, or mode differs: {entry.name!r}")
+            # Every byte from the previous entry's padded data to this entry's data must be the
+            # headers the packing recipe writes.
+            shape = tarfile.TarInfo(name + "/" if entry.isdir() else name)
+            shape.type = tarfile.DIRTYPE if entry.isdir() else tarfile.REGTYPE
+            shape.mode, shape.size = entry.mode, 0 if entry.isdir() else entry.size
+            shape.uid = shape.gid = shape.mtime = 0
+            shape.uname = shape.gname = ""
+            expected, headers = shape.tobuf(tarfile.GNU_FORMAT), payload[position:entry.offset_data]
+            if headers != expected:
+                raise ValueError("parent archive header differs from the packing recipe in its "
+                                 f"{header_difference(headers, expected)}: {entry.name!r}")
+            position = entry.offset_data + -(-entry.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+            end = entry.offset_data + entry.size
+            if payload[end:position].strip(b"\0"):
+                raise ValueError(f"parent archive has nonzero padding after an entry's data: {entry.name!r}")
+            if not safe_relative(name) or name.split("/", 1)[0] != expected_root:
+                raise ValueError(f"parent archive path differs: {entry.name!r}")
             relative = name[len(expected_root):].removeprefix("/")
             if relative in entries or (not entries and (relative or not entry.isdir())):
                 raise ValueError("parent archive repeats an entry or lacks its initial root directory")
@@ -304,6 +367,10 @@ def selected_parent(request):
             data = b"" if entry.isdir() else archive.extractfile(entry).read()
             mode = (stat.S_IFDIR if entry.isdir() else stat.S_IFREG) | entry.mode
             entries[relative] = (mode, data, kind)
+        # However the reader stopped, everything after the last entry's data, its padding included,
+        # must be zero fill.
+        if payload[end:].strip(b"\0"):
+            raise ValueError("parent archive has content after its last entry")
     for relative in entries:
         if relative:
             parent_path = str(PurePosixPath(relative).parent)
@@ -324,7 +391,10 @@ def zip_bytes(selected):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, (mode, data, kind) in sorted(selected.items()):
-            info = zipfile.ZipInfo(name + ("/" if kind == "directory" else ""), EPOCH)
+            entry_name = name + ("/" if kind == "directory" else "")
+            if len(entry_name.encode()) > 0xFFFF:
+                raise ValueError("member path exceeds the 65535-byte ZIP entry name limit")
+            info = zipfile.ZipInfo(entry_name, EPOCH)
             info.create_system = 3
             info.external_attr = (mode << 16) | (0x10 if kind == "directory" else 0)
             archive.writestr(info, data, compress_type=zipfile.ZIP_STORED if kind == "directory"
@@ -360,40 +430,21 @@ def product(request, raw, selected, root_mode):
     return name, archive, sidecar, canonical(record)
 
 
-def verify_zip(raw, selected):
-    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        expected = [name + ("/" if row[2] == "directory" else "")
-                    for name, row in sorted(selected.items())]
-        if archive.namelist() != expected or archive.comment or archive.testzip() is not None:
-            raise ValueError("ZIP inventory, comment, or CRC differs")
-        for entry, (_, (mode, data, kind)) in zip(archive.infolist(), sorted(selected.items())):
-            if (entry.is_dir() != (kind == "directory") or entry.create_system != 3
-                    or entry.external_attr != ((mode << 16) | (0x10 if kind == "directory" else 0))
-                    or entry.compress_type != (zipfile.ZIP_STORED if kind == "directory"
-                                               else zipfile.ZIP_DEFLATED)
-                    or entry.date_time != EPOCH or archive.read(entry) != data
-                    or entry.extra or entry.comment):
-                raise ValueError(f"ZIP entry differs: {entry.filename}")
-    if raw != zip_bytes(selected):
-        raise ValueError("ZIP canonical encoding differs")
-
-
 def verify(request, output, record_pin):
-    with parent_descriptor(output, for_output=True):
-        pass
-    raw, selected, root_mode = selected_parent(request)
-    name, expected_zip, expected_sidecar, expected_record = product(request, raw, selected, root_mode)
-    record = regular_bytes(output / "DERIVATIVE.json")
-    if not record_pin or record_pin != sha(record):
-        raise ValueError("derivative record digest differs or is missing")
-    if record != expected_record:
-        raise ValueError("derivative record differs from original parent selection or recipe")
-    archive = regular_bytes(output / name)
-    verify_zip(archive, selected)
-    if archive != expected_zip or regular_bytes(output / (name + ".sha256")) != expected_sidecar:
-        raise ValueError("ZIP digest or sidecar differs")
-    if output_inventory(output) != {name, name + ".sha256", "DERIVATIVE.json"}:
-        raise ValueError("derivative output inventory differs")
+    with output_directory(output) as directory:
+        raw, selected, root_mode = selected_parent(request)
+        name, expected_zip, expected_sidecar, expected_record = product(request, raw, selected, root_mode)
+        record = read_regular_at(directory, "DERIVATIVE.json")
+        if not record_pin or record_pin != sha(record):
+            raise ValueError("derivative record digest differs or is missing")
+        if record != expected_record:
+            raise ValueError("derivative record differs from original parent selection or recipe")
+        # Compare bytes only; opening a candidate as a ZIP would decompress untrusted entries.
+        archive = read_regular_at(directory, name)
+        if archive != expected_zip or read_regular_at(directory, name + ".sha256") != expected_sidecar:
+            raise ValueError("ZIP digest or sidecar differs")
+        if set(os.listdir(directory)) != {name, name + ".sha256", "DERIVATIVE.json"}:
+            raise ValueError("derivative output inventory differs")
     return {"status": "verified", "scope": "local-derivative-integrity", "record_sha256": sha(record),
             "issuer_exposure": decode(raw["issuer_result"], "issuer result")["exposure"]}
 
@@ -405,21 +456,29 @@ def derive(request, output):
     return verify(request, output, sha(record_bytes))
 
 
+class Parser(argparse.ArgumentParser):
+    """Report a usage error as a rejection instead of argparse's exit with status 2."""
+
+    def error(self, message):
+        raise ValueError(f"command-line usage error: {message}")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = Parser(add_help=False)  # Help would exit 0 without checking anything.
     parser.add_argument("operation", choices=("derive", "verify"))
     parser.add_argument("--request", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--record-sha256")
-    args = parser.parse_args()
     try:
+        args = parser.parse_args()
         request = decode(regular_bytes(args.request), "request")
         check_request(request)
         result = (derive(request, Path(args.output)) if args.operation == "derive" else
                   verify(request, Path(args.output), args.record_sha256))
-    except (ValueError, OSError, KeyError, csv.Error, tarfile.TarError, zipfile.BadZipFile,
-            zlib.error, RuntimeError, EOFError) as error:
-        print(json.dumps({"status": "rejected", "reason": str(error)}))
+    except (ValueError, OSError, KeyError, IndexError, OverflowError, MemoryError, csv.Error,
+            tarfile.TarError, zlib.error, RuntimeError, EOFError) as error:
+        # Python raises some errors, such as a failed memory request, without text.
+        print(json.dumps({"status": "rejected", "reason": str(error) or type(error).__name__}))
         return 1
     print(json.dumps(result, sort_keys=True))
     return 0
