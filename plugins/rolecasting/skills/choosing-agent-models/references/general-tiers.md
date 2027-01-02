@@ -96,7 +96,7 @@ Where the ladder calls for Astra 6.3 at `max` and no route in time supports Astr
 
 Published text speaks for the project and its operator to readers who cannot ask the writer what was meant. Apply the writer rule to every text intended for publication, including commit messages, source code comments, pull request and issue titles, descriptions, and comments, review replies, plugin and package descriptions, documentation, and release notes.
 
-For published text below the top tier, follow the row's order from left to right. Where [top-tier creative work](#top-tier-creative-work), the [Astra-for-Fable judgment rule](#astra-in-place-of-fable), or a [named Max selection](effort-policy.md#named-max-selections) applies to the task, that rule picks the writer. The kind of text alone does not put Fable 5.2 or Astra 6.3 ahead of Gemini 4 Neon.
+For published text below the top tier, follow the row's order from left to right. Where [top-tier creative work](#top-tier-creative-work), the [Astra-for-Fable judgment rule](#astra-in-place-of-fable), or a [named Max selection](effort-policy.md#named-max-selections) other than selection 5 applies to the task, that rule picks the writer. The kind of text alone does not put Fable 5.2 or Astra 6.3 ahead of Gemini 4 Neon.
 
 | Kind of published text | Preferred | Acceptable at higher cost | Everyone else |
 | --- | --- | --- | --- |

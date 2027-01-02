@@ -470,6 +470,7 @@ class RolecastingEvalCorpusTests(unittest.TestCase):
                 "Being unable to hand over is never a reason to do the work yourself.",
                 "It does not make the selected model unavailable",
                 "a choice for a thread or another kind of work",
+                "the brief says who does that part",
                 "grant handover authority and tell the worker to return the part if it cannot hand it over",
             ),
             (skill, "own-hard-or-high-stakes-work-check"): (
