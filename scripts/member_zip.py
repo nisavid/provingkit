@@ -477,7 +477,8 @@ def main():
                   verify(request, Path(args.output), args.record_sha256))
     except (ValueError, OSError, KeyError, IndexError, OverflowError, MemoryError, csv.Error,
             tarfile.TarError, zlib.error, RuntimeError, EOFError) as error:
-        print(json.dumps({"status": "rejected", "reason": str(error)}))
+        # Python raises some errors, such as a failed memory request, without text.
+        print(json.dumps({"status": "rejected", "reason": str(error) or type(error).__name__}))
         return 1
     print(json.dumps(result, sort_keys=True))
     return 0

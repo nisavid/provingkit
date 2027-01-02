@@ -935,6 +935,9 @@ class MemberZipContract(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assert_rejected(result)
         self.assertFalse(output.exists())
+        # Python raises this failed read's error without text; the reason is then the error's name.
+        os.truncate(parent.modes_path, 2 * headroom)
+        self.assert_rejected(self.invoke(parent, output, PYTHONPATH=str(hooks)), "MemoryError")
 
     def test_parent_tar_entry_with_a_negative_size_is_rejected_even_if_the_tar_reader_yields_it(self):
         """Python's tar reader stops at such an entry in some supported releases and yields it in others."""
