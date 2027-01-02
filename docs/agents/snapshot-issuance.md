@@ -486,8 +486,16 @@ The helper has these limits:
   names. It therefore rejects pax extended headers, global or not and even
   without records, and archives in any other tar format. If Python's tar reader
   yields the entry whose headers differ, the rejection names that entry and the
-  header field that differs. It allows only zero bytes after the last tar entry
-  it reads. It does not require an end-of-archive marker.
+  header field that differs. It allows only zero bytes in the padding after each
+  entry's data and after the last tar entry it reads. It does not require an
+  end-of-archive marker.
+- It does not compare the gzip header with the one the packing recipe writes. It
+  therefore does not check that header's optional fields, such as a file name or
+  a comment, or its timestamp.
+- It decompresses the whole parent archive into memory and sets no size limit,
+  so a small archive can expand to more than memory holds. A failed memory
+  request is a rejection, but the operating system can stop the helper first, and
+  then it prints no result.
 - The seven-member slate and this repository's address are written into it.
 - Its tests run on Linux. Most use synthetic evidence; one derives from what the
   projector, the

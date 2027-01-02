@@ -195,13 +195,13 @@ class MemberZipContract(unittest.TestCase):
     def tearDown(self):
         self.scratch.cleanup()
 
-    def invoke(self, parent, output, operation="derive", record_digest=None):
+    def invoke(self, parent, output, operation="derive", record_digest=None, **variables):
         command = [sys.executable, str(CLI), operation, "--request", str(parent.request_path),
                    "--output", str(output)]
         if record_digest is not None:
             command += ["--record-sha256", record_digest]
-        return subprocess.run(command, capture_output=True, text=True,
-                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=10)
+        return subprocess.run(command, capture_output=True, text=True, timeout=10,
+                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **variables})
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -829,11 +829,16 @@ class MemberZipContract(unittest.TestCase):
         parent = SyntheticParent(self.base / "parent")
         output = self.base / "output"
         request = str(parent.request_path)
+        complete = ["verify", "--request", request, "--output", str(output)]
         cases = {
             "no-operation": [],
             "unknown-operation": ["extract", "--request", request, "--output", str(output)],
             "missing-arguments": ["derive"],
-            "unknown-option": ["verify", "--request", request, "--output", str(output), "--unknown"],
+            "unknown-option": [*complete, "--unknown"],
+            # Printing help would exit 0 without checking anything.
+            "help-alone": ["-h"],
+            "help-after-complete-arguments": [*complete, "-h"],
+            "long-help-after-complete-arguments": [*complete, "--help"],
         }
         for case, arguments in cases.items():
             with self.subTest(case=case):
@@ -865,14 +870,19 @@ class MemberZipContract(unittest.TestCase):
             hidden.pax_headers = {"size": "-1", "comment": "hidden content after the last entry"}
             return recompressed(payload[:end] + hidden.tobuf(tarfile.PAX_FORMAT) + payload[end:])
 
-        def nonzero_padding_after_the_last_entry(payload):
+        def nonzero_padding(payload, path):
             with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
-                last = list(archive)[-1]
-            padding_end = last.offset_data + -(-last.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
-            self.assertLess(last.offset_data + last.size, padding_end, "the last entry has no padding")
+                entries = list(archive)
+            index = next(index for index, entry in enumerate(entries) if entry.name.endswith("/" + path))
+            self.assertEqual(index == len(entries) - 1, path == last)
+            entry = entries[index]
+            padding_end = entry.offset_data + -(-entry.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+            self.assertLess(entry.offset_data + entry.size, padding_end, "the entry has no padding")
             return recompressed(payload[:padding_end - 1] + b"\1" + payload[padding_end:])
 
+        middle, last = "plugins/mergecraft/README.md", "plugins/versionkeeping/plugin.json"
         gzip_stream, after_entries = "gzip stream", "content after its last entry"
+        padding = "nonzero padding after an entry's data"
         cases = {
             "recompressed-control": (lambda raw: recompressed(gzip.decompress(raw)), None),
             "trailing-bytes": (lambda raw: raw + b"trailing bytes", gzip_stream),
@@ -883,8 +893,10 @@ class MemberZipContract(unittest.TestCase):
             "content-after-entries": (lambda raw: content_after_entries(gzip.decompress(raw)), after_entries),
             "pax-header-with-invalid-size-after-entries":
                 (lambda raw: pax_header_with_invalid_size_after_entries(gzip.decompress(raw)), after_entries),
+            "nonzero-padding-after-a-middle-entry":
+                (lambda raw: nonzero_padding(gzip.decompress(raw), middle), padding),
             "nonzero-padding-after-the-last-entry":
-                (lambda raw: nonzero_padding_after_the_last_entry(gzip.decompress(raw)), after_entries),
+                (lambda raw: nonzero_padding(gzip.decompress(raw), last), padding),
             "no-entries": (lambda raw: recompressed(b"\0" * (2 * tarfile.BLOCKSIZE)),
                            "lacks the selected member directory"),
         }
@@ -900,6 +912,62 @@ class MemberZipContract(unittest.TestCase):
                     self.assert_success(result)
                     continue
                 self.assert_rejected(result, reason)
+                self.assertFalse(output.exists())
+
+    def test_parent_archive_that_expands_beyond_the_available_memory_gets_the_json_rejection(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the fixture limits the helper's address space through Linux interfaces")
+        headroom = 2 ** 27
+        hooks = self.base / "hooks"
+        hooks.mkdir()
+        (hooks / "sitecustomize.py").write_text(textwrap.dedent(f'''
+            import resource
+            with open("/proc/self/statm") as stream:
+                used = int(stream.read().split()[0]) * resource.getpagesize()
+            resource.setrlimit(resource.RLIMIT_AS, (used + {headroom}, used + {headroom}))
+        '''))
+        parent = SyntheticParent(self.base / "parent")
+        self.assert_success(self.invoke(parent, self.base / "control", PYTHONPATH=str(hooks)))
+        parent.archive_path.write_bytes(gzip.compress(bytes(2 * headroom), compresslevel=1, mtime=0))
+        parent.repin("archive")
+        output = self.base / "output"
+        result = self.invoke(parent, output, PYTHONPATH=str(hooks))
+        self.assertNotIn("Traceback", result.stderr)
+        self.assert_rejected(result)
+        self.assertFalse(output.exists())
+
+    def test_parent_tar_entry_with_a_negative_size_is_rejected_even_if_the_tar_reader_yields_it(self):
+        """Python's tar reader stops at such an entry in some supported releases and yields it in others."""
+        hooks = self.base / "hooks"
+        hooks.mkdir()
+        # Stand in for the releases that yield it: they round a size up without refusing a negative one.
+        (hooks / "sitecustomize.py").write_text(textwrap.dedent('''
+            import tarfile
+            def block(self, count):
+                blocks, remainder = divmod(count, tarfile.BLOCKSIZE)
+                return (blocks + bool(remainder)) * tarfile.BLOCKSIZE
+            tarfile.TarInfo._block = block
+        '''))
+        for case, path in {"middle": "plugins/mergecraft/empty", "last": "plugins/versionkeeping/z"}.items():
+            with self.subTest(case=case):
+                parent = SyntheticParent(self.base / case)
+                parent.files[path], parent.modes[path] = b"", 0o644
+                parent.refresh()
+                payload = gzip.decompress(parent.archive_path.read_bytes())
+                with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+                    entries = list(archive)
+                index = [entry.name for entry in entries].index(parent.root_name + "/" + path)
+                self.assertEqual(index == len(entries) - 1, case == "last")
+                entry = entries[index]
+                entry.size = -1  # GNU base-256 size field; the receipt still matches the empty data.
+                crafted = (payload[:entry.offset] + entry.tobuf(tarfile.GNU_FORMAT)
+                           + payload[entry.offset_data:])
+                parent.archive_path.write_bytes(gzip.compress(crafted, mtime=0))
+                parent.repin("archive")
+                output = self.base / (case + "-out")
+                self.assert_rejected(self.invoke(parent, output))
+                self.assert_rejected(self.invoke(parent, output, PYTHONPATH=str(hooks)),
+                                     f"negative size: {entry.name!r}")
                 self.assertFalse(output.exists())
 
     def test_pinned_parent_with_crafted_tar_headers_gets_the_json_rejection_without_a_traceback(self):

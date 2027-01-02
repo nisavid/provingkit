@@ -340,6 +340,8 @@ def selected_parent(request):
     position = end = 0
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for entry in archive:
+            if entry.size < 0:  # Some supported Python releases yield such an entry.
+                raise ValueError(f"parent archive entry has a negative size: {entry.name!r}")
             name = entry.name.removesuffix("/") if entry.isdir() else entry.name
             # Every byte from the previous entry's padded data to this entry's data must be the
             # headers the packing recipe writes.
@@ -354,6 +356,8 @@ def selected_parent(request):
                                  f"{header_difference(headers, expected)}: {entry.name!r}")
             position = entry.offset_data + -(-entry.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
             end = entry.offset_data + entry.size
+            if payload[end:position].strip(b"\0"):
+                raise ValueError(f"parent archive has nonzero padding after an entry's data: {entry.name!r}")
             if not safe_relative(name) or name.split("/", 1)[0] != expected_root:
                 raise ValueError(f"parent archive path differs: {entry.name!r}")
             relative = name[len(expected_root):].removeprefix("/")
@@ -460,7 +464,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def main():
-    parser = Parser(description=__doc__)
+    parser = Parser(add_help=False)  # Help would exit 0 without checking anything.
     parser.add_argument("operation", choices=("derive", "verify"))
     parser.add_argument("--request", required=True)
     parser.add_argument("--output", required=True)
@@ -471,8 +475,8 @@ def main():
         check_request(request)
         result = (derive(request, Path(args.output)) if args.operation == "derive" else
                   verify(request, Path(args.output), args.record_sha256))
-    except (ValueError, OSError, KeyError, IndexError, OverflowError, csv.Error, tarfile.TarError,
-            zlib.error, RuntimeError, EOFError) as error:
+    except (ValueError, OSError, KeyError, IndexError, OverflowError, MemoryError, csv.Error,
+            tarfile.TarError, zlib.error, RuntimeError, EOFError) as error:
         print(json.dumps({"status": "rejected", "reason": str(error)}))
         return 1
     print(json.dumps(result, sort_keys=True))
