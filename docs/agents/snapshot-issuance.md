@@ -445,7 +445,8 @@ output directory and its parent to stay owned by the current user with no group
 or other permissions; `derive` creates the output that way. A rejection,
 including a command-line usage error, exits nonzero with `"status": "rejected"`
 and a reason; a failed write can leave a partial output that is not a usable
-derivative.
+derivative. Any output of a rejected `derive` is unusable, whether partial or
+complete.
 
 A successful `derive` or `verify` establishes the local integrity of the
 derived files against the pinned snapshot evidence. It does not establish that
@@ -491,7 +492,7 @@ The helper has these limits:
   end-of-archive marker.
 - It does not compare the gzip header with the one the packing recipe writes. It
   therefore does not check that header's optional fields, such as a file name or
-  a comment, or its timestamp.
+  a comment, or its timestamp, or how the data is compressed.
 - It decompresses the whole parent archive into memory and sets no size limit,
   so a small archive can expand to more than memory holds. A failed memory
   request is a rejection, but the operating system can stop the helper first, and
