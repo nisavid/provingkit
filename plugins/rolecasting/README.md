@@ -56,7 +56,13 @@ pull-request work.
 | Public name                                | Responsibility                                                                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `$rolecasting:delegating-cross-agent-work` | Freeze target, relationship, ownership, transport, assurance, and authority; batch same-shape work, use bounded waits, and retain leader integration. |
-| `$rolecasting:choosing-agent-models`       | Select a model-effort pair proven by the live-catalog and target-executor-schema intersection after delegation is settled, including effect-separated Daybreak account-home routing. |
+| `$rolecasting:choosing-agent-models`       | Select a model-effort pair proven by the live-catalog and target-executor-schema intersection after delegation is settled, including effect-separated Daybreak account-home routing and checking whether your model fits before writing finished prose or doing creative, design, 3D, performance orchestration, security, wide synthesis, hard, or high-stakes work yourself with no model chosen for it, or when the operator questions whether your model fits. |
+
+When the skill list is long,
+[Claude Code drops the descriptions of the skills used least](https://code.claude.com/docs/en/skills#skill-descriptions-are-cut-short)
+while keeping every name, so an agent may see only a skill's name; if that
+happens, raise the `skillListingBudgetFraction` setting, or name the skill in
+the brief or in your own instructions.
 
 ## Layout
 

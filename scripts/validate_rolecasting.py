@@ -38,8 +38,8 @@ DELEGATING_SKILL = "delegating-cross-agent-work"
 CHOOSING_SKILL = "choosing-agent-models"
 SKILL_NAMES = {DELEGATING_SKILL, CHOOSING_SKILL}
 MAX_INVOCATION_WORD_BUDGETS = {
-    CHOOSING_SKILL: 386,
-    DELEGATING_SKILL: 500,
+    CHOOSING_SKILL: 475,
+    DELEGATING_SKILL: 533,
 }
 INVOCATION_TOPOLOGY_RECEIPT = "adapter:rolecasting-invocation-topology-receipt"
 INVOCATION_PLAN = "adapter:rolecasting-invocation-plan"

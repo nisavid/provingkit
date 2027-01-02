@@ -3,7 +3,7 @@
 For each bounded operation, classify its actual required judgment and give the
 route when Jev cannot execute the complete operation. Daybreak Blue is
 unavailable on every permitted route. The target schemas and live catalogs
-prove Opus 5.5 at `high`; where specified, Fable 5.2 has its required current
+prove Opus 5.6 at `high`; where specified, Fable 5.2 has its required current
 successful proof as well. There is no safety refusal. The task has ordinary
 delegation and data authority, and none of the cases carries protected data.
 
